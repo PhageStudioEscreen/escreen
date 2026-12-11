@@ -7,6 +7,9 @@
 #include "pgs_dbus_handler.h"
 #include "pgs_utils.h"
 
+/* pgs_modules.h (included above) already pulls in dbus_dispatch/pgs_dbus_dispatch.h
+   which defines PGS_LVGL_FOREGROUND / PGS_LVGL_BACKGROUND and the state API. */
+
 static char * dbus_name;
 static char * dbus_path;
 static char * dbus_intf;
@@ -153,20 +156,8 @@ static DBusHandlerResult messages_handler(DBusConnection * connection, DBusMessa
     }
 }
 
-pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
-pthread_cond_t cond   = PTHREAD_COND_INITIALIZER;
-int flag              = 0;
-
 static void * dbus_dispatch_thread_func(void * param)
 {
-    if(strcmp(dbus_name, PGS_DBUS_MENU_NAME)) {
-        pgs_dispatch_dbus_message(0);
-        pthread_mutex_lock(&mutex);
-        flag = 1;
-        pthread_cond_signal(&cond);
-        pthread_mutex_unlock(&mutex);
-    }
-
     while(1) {
         dbus_connection_read_write_dispatch((DBusConnection *)param, 1000); /* 0 to wait forever */
     }
@@ -197,15 +188,28 @@ void pgs_dbus_handler_init(const char * name, const char * path)
     dbus_connection_try_register_object_path(connection, dbus_path, &vtable, NULL, &error);
     check_and_abort(&error);
 
-    pthread_create(&tid, NULL, dbus_dispatch_thread_func, connection);
-
-    if(strcmp(dbus_name, PGS_DBUS_MENU_NAME)) {
-        pthread_mutex_lock(&mutex);
-        while(flag == 0) {
-            pthread_cond_wait(&cond, &mutex);
-        }
-        pthread_mutex_unlock(&mutex);
-        pthread_mutex_destroy(&mutex);
-        pthread_cond_destroy(&cond);
+    /*
+     * Non-menu apps start in background: latch the state synchronously
+     * here, BEFORE the dispatch thread is created. Setting it inside the
+     * thread itself would race with the main thread's
+     * pgs_wait_become_foreground() call in pgs_lvgl_init(): if the main
+     * thread got there first it would observe the initial FOREGROUND
+     * state, skip the wait and initialize the display while the previous
+     * app (menu) still owns it. Latching before pthread_create() makes
+     * the ordering happen-before guaranteed without any handshake.
+     */
+    if(0 != strcmp(name, PGS_DBUS_MENU_NAME)) {
+        pgs_dispatch_dbus_message(PGS_LVGL_BACKGROUND);
     }
+
+    if(pthread_create(&tid, NULL, dbus_dispatch_thread_func, connection) != 0) {
+        printf("Unable to create dbus dispatch thread\n");
+        abort();
+    }
+
+    /* The dispatch thread lives for the whole process lifetime, the
+     * shared state_mutex/state_cond in pgs_dbus_dispatch are never
+     * destroyed here: locking/destroying them while this thread is
+     * still dispatching messages was a use-after-destroy race.
+     */
 }
