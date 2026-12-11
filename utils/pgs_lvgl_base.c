@@ -112,23 +112,72 @@ static void pgs_menu_clear_current(void)
 
 static lv_display_t * display;
 #if LV_USE_LINUX_FBDEV
-static void lv_linux_disp_init(void)
+static bool lv_linux_disp_init(void)
 {
     const char * device = getenv_default("PGS_FBDEV_DEVICE", "/dev/fb0");
     display             = lv_linux_fbdev_create();
+    if(display == NULL) {
+        return false;
+    }
     lv_display_set_rotation(display, LV_DISPLAY_ROTATION_90);
     lv_linux_fbdev_set_file(display, device);
     lv_display_set_default(display);
+    return true;
 }
 #elif LV_USE_LINUX_DRM
 
-static void lv_linux_disp_init(void)
+/* Acquire the DRM card, retrying with backoff.
+ *
+ * The DRM master handover between two processes is NOT instantaneous: the
+ * previous owner's close(fd) only starts the kernel-side master/CRTC
+ * release asynchronously, so a new process that opens the card immediately
+ * afterwards can still be rejected even though the old process "already
+ * released" it -- this is the "second app grabs the card too fast" race.
+ * Retry with a short backoff so the handover has time to complete instead
+ * of silently rendering into a dead display (black screen).
+ *
+ * On permanent failure the display object is destroyed and NULL is
+ * returned, so callers know initialization did not succeed and must not
+ * make it the default display. */
+static lv_display_t * lv_linux_drm_init_with_retry(const char * device)
+{
+    const int max_attempts = 10;
+    int attempt;
+
+    for(attempt = 0; attempt < max_attempts; attempt++) {
+        lv_display_t * disp = lv_linux_drm_create();
+        if(disp == NULL) {
+            return NULL;
+        }
+
+        lv_display_set_rotation(disp, LV_DISPLAY_ROTATION_270);
+
+        if(lv_linux_drm_set_file(disp, device, -1) == 0) {
+            return disp;
+        }
+
+        /* Setup failed: the previous owner most likely still holds the
+         * card. Tear this attempt down and retry after a short delay. */
+        lv_display_delete(disp);
+
+        usleep(50 * 1000); /* 50 ms backoff per attempt */
+    }
+
+    LV_LOG_ERROR("DRM card %s unavailable after %d attempts", device, max_attempts);
+    return NULL;
+}
+
+static bool lv_linux_disp_init(void)
 {
     const char * device = getenv_default("PGS_DRM_CARD", "/dev/dri/card0");
-    display             = lv_linux_drm_create();
-    lv_display_set_rotation(display, LV_DISPLAY_ROTATION_270);
-    lv_linux_drm_set_file(display, device, -1);
+
+    display = lv_linux_drm_init_with_retry(device);
+    if(display == NULL) {
+        return false;
+    }
+
     lv_display_set_default(display);
+    return true;
 }
 #else
 #error Unsupported configuration
@@ -236,24 +285,51 @@ static void redirection_ttyFIQ0(void)
     setvbuf(stdout, NULL, _IOLBF, 0);
 }
 
-void pgs_cleanup_reboot(void)
+/* The foreground application must never exit by itself (it would leave the
+ * screen black, because menu stays suspended while an app is alive). Its
+ * exit path must therefore hand control back to menu FIRST, so the screen
+ * is never left unowned.
+ *
+ * The previous implementation only sent menu a "resume" States(1) message
+ * and then blocked waiting to be killed, but menu's States handler only
+ * latches the foreground state and broadcasts it -- it NEVER kills the
+ * caller unlessStates(1) explicitly carries the caller pid, which only
+ * happens on app->menu handover. On the exit path menu is already
+ * suspended, nobody kills the app, and the app dies while no process owns
+ * the DRM card: a permanent black screen. The kill-on-handover semantics
+ * are preserved by passing getpid() below; menu then resumes and SIGKILLs
+ * us, but we also re-establish our own display as a fallback so the screen
+ * is restored even if that message is lost or menu is slow. */
+static void pgs_exit_to_menu(void)
 {
-    pgs_lvgl_suspend();
+    /* Tell menu to come back to the foreground and kill this process.
+     * getpid() makes menu SIGKILL us right after resuming. */
+    pgs_dbus_method_call(PGS_DBUS_MENU_NAME, PGS_DBUS_MENU_PATH, 1, getpid());
 
-    /* wake up menu, then kill */
-    pgs_dbus_method_call("com.pgsapp.menu", "/com/pgsapp/menu", 1, getpid());
+    /* Fallback: if menu's kill never arrives (menu already gone/DBus down),
+     * take the foreground back and rebuild our display so the screen is
+     * at least not left black while we wait. */
+    pgs_dispatch_dbus_message(PGS_LVGL_FOREGROUND);
+    if(display == NULL) {
+        pgs_lvgl_resume();
+    }
 
     while(1) {
-        /* wait for kill */
-        sleep(1);
+        /* keep rendering while waiting for the kill */
+        lv_timer_handler();
+        usleep(1000 * 100);
     }
+}
+
+void pgs_cleanup_reboot(void)
+{
+    pgs_exit_to_menu();
 }
 
 void pgs_cleanup(void)
 {
     pgs_menu_clear_current();
-
-    pgs_cleanup_reboot();
+    pgs_exit_to_menu();
 }
 
 static void signal_handler(int signum)
@@ -298,20 +374,55 @@ void pgs_lvgl_init(const char * name)
         pgs_wait_become_foreground();
     }
 
-    lv_linux_disp_init();
-    lv_linux_input_init();
-    lv_font_init();
+    /* Acquire the display. If the DRM card cannot be taken (previous owner
+     * still releasing it), the retry loop inside lv_linux_disp_init() covers
+     * the handover window; only a true hardware/driver failure leaves us
+     * without a display, in which case there is nothing to render and the
+     * process must not pretend to be the foreground. */
+    if(lv_linux_disp_init()) {
+        lv_linux_input_init();
+        lv_font_init();
+    } else {
+        LV_LOG_ERROR("Display initialization failed for %s", name);
+    }
 }
 
 void pgs_lvgl_resume(void)
 {
+    /* Resume only rebuilds a display that was actually suspended (i.e.
+     * destroyed by pgs_lvgl_suspend, leaving display == NULL).
+     *
+     * If a display is already valid, the process never released it (e.g.
+     * menu wakes up after an app exits without ever having suspended its
+     * own display), so tearing it down here would destroy every screen and
+     * widget of the running UI -- the app/menu would come back blank. */
+    if(display != NULL) {
+        return;
+    }
+
     lv_linux_disp_init();
 }
 
 void pgs_lvgl_suspend(void)
 {
-    /* release display */
-    lv_linux_drm_destory(pgs_get_display());
+    if(display == NULL) {
+        return;
+    }
+
+    /* Let pending timers/flushes run once so in-flight frames complete
+     * before the device below is torn down. */
+    lv_timer_handler();
+
+#if LV_USE_LINUX_DRM
+    /* Release the DRM device: the driver blanks the CRTC, waits for the
+     * flip, drops the master lock and closes the fd, making the handover to
+     * the next process deterministic instead of leaving stale hardware
+     * state behind. */
+    lv_linux_drm_destory(display);
+#endif
+
+    lv_display_delete(display);
+    display = NULL;
 }
 
 const char * pgs_get_name(void)
