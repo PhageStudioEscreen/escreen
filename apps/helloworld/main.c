@@ -4,6 +4,7 @@
 
 #include "pgs_modules.h"
 #include "pgs_utils.h"
+#include "pgs_transition.h"
 #include "audio_player.h"
 
 static lv_group_t * gmain;
@@ -102,6 +103,9 @@ int main(void)
             mp3_path = "/usr/share/pgs/apps/helloworld/resources/music.mp3";
         audio_player_start(mp3_path);
     }
+
+    /* Reveal the app UI from black instead of a hard cut. */
+    pgs_transition_fade_in(300);
 
     while(1) {
         usleep(1000 * lv_timer_handler());

@@ -4,6 +4,7 @@
 
 #include "pgs_modules.h"
 #include "pgs_utils.h"
+#include "pgs_transition.h"
 
 static lv_group_t * gmain;
 static lv_group_t * gback;
@@ -43,6 +44,9 @@ int main(void)
 
     lv_indev_set_group(pgs_get_keyboard(), gmain);
     pgs_backlist_hidden(true, true);
+
+    /* Reveal the app UI from black instead of a hard cut. */
+    pgs_transition_fade_in(300);
 
     while(1) {
         usleep(1000 * lv_timer_handler());

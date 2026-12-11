@@ -8,7 +8,10 @@
 
 #include "pgs_modules.h"
 #include "pgs_utils.h"
+#include "pgs_transition.h"
 #include "menu.h"
+
+#define PGS_TRANSITION_MS 300
 
 static lv_group_t * gmain;
 static lv_group_t * gback;
@@ -18,6 +21,9 @@ static void reboot_event_cb(lv_event_t * event)
     lv_event_code_t code = lv_event_get_code(event);
 
     if(code == LV_EVENT_CLICKED) {
+        /* Fade to black before the reboot syscall so the screen does not
+         * hard-cut while the system goes down. */
+        pgs_transition_fade_out(PGS_TRANSITION_MS);
         syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2, LINUX_REBOOT_CMD_RESTART, NULL);
     }
 }
@@ -27,6 +33,7 @@ static void fastboot_event_cb(lv_event_t * event)
     lv_event_code_t code = lv_event_get_code(event);
 
     if(code == LV_EVENT_CLICKED) {
+        pgs_transition_fade_out(PGS_TRANSITION_MS);
         syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2, LINUX_REBOOT_CMD_RESTART2, "loader");
     }
 }
@@ -69,12 +76,18 @@ int main(void)
     lv_indev_set_group(pgs_get_keyboard(), gmain);
     pgs_backlist_hidden(true, true);
 
+    /* Boot / first foreground: reveal the desktop from black. */
+    pgs_transition_fade_in(PGS_TRANSITION_MS);
+
     while(1) {
         if(1 == pgs_get_lvgl_foreground()) {
             usleep(1000 * lv_timer_handler());
         } else {
             pgs_wait_become_foreground();
             pgs_lvgl_resume();
+            /* Coming back from an app that faded out to black: fade the
+             * desktop back in instead of hard-cutting from black. */
+            pgs_transition_fade_in(PGS_TRANSITION_MS);
         }
     }
 

@@ -4,6 +4,7 @@
 
 #include "pgs_modules.h"
 #include "pgs_utils.h"
+#include "pgs_transition.h"
 #include "pgs_app_setting.h"
 
 static lv_group_t * gmain;
@@ -53,6 +54,9 @@ int main(void)
     /* 声音 */
     /* 应用 */
     /* 更多 */
+
+    /* Reveal the app UI from black instead of a hard cut. */
+    pgs_transition_fade_in(300);
 
     while(1) {
         pgs_app_setting_update();
