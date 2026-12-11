@@ -1,83 +1,189 @@
+# =============================================================================
+#  PhageStudio EScreen - thin Makefile wrapper around CMake
 #
-# Makefile
+#  The real build logic lives in CMakeLists.txt. This wrapper only forwards
+#  the common variables and invokes CMake, so the familiar `make` workflow
+#  keeps working while CMake owns configuration, dependency tracking and
+#  install.
 #
-PGS_ESCREEN_DIR 		?= $(shell pwd)
+#  Targets:
+#     make                     configure + build ALL apps (default)
+#     make <app>               build a single app, e.g. `make nes`,
+#                              `make menu` (configures only that app)
+#     make install             build, then install into DESTDIR (or /)
+#     make clean               remove the whole build directory
+#     make clean <app>         remove just one app's artifacts, e.g. `make clean nes`
+#     make rebuild             clean + build
+#
+#  Variables (override on the command line or via the environment):
+#     CC                     C compiler                  (default: gcc)
+#     STAGING_DIR            target sysroot for cross libs (Buildroot staging)
+#     PREFIX                 install prefix              (default: /usr)
+#     DESTDIR                install staging root        (used by `make install`)
+#     BUILD_DIR              build directory             (default: build)
+#     CMAKE                  cmake executable            (default: cmake)
+#     PGS_APPS               space-separated app subset  (default: all)
+#     PGS_JOBS               parallel build jobs         (default: physical cores)
+#
+#  Cross build example (as used by the Buildroot package):
+#     make CC=arm-buildroot-linux-gnueabihf-gcc \
+#          STAGING_DIR=/path/to/staging PREFIX=/usr
+# =============================================================================
 
-prefix 			?= /usr
-bindir 			?= $(prefix)/bin
-sharedir        ?= $(prefix)/share
+CMAKE        ?= cmake
+CC           ?= gcc
+PREFIX       ?= /usr
+DESTDIR      ?=
+BUILD_DIR    ?= build
 
-WARNINGS		:= -Wall -Wshadow -Wundef -Wmissing-prototypes -Wno-discarded-qualifiers -Wextra -Wno-unused-function -Wno-error=strict-prototypes -Wpointer-arith \
-					-fno-strict-aliasing -Wno-error=cpp -Wuninitialized -Wmaybe-uninitialized -Wno-unused-parameter -Wno-missing-field-initializers -Wtype-limits \
-					-Wsizeof-pointer-memaccess -Wno-format-nonliteral -Wno-cast-qual -Wunreachable-code -Wno-switch-default -Wreturn-type -Wmultichar -Wformat-security \
-					-Wno-ignored-qualifiers -Wno-error=pedantic -Wno-sign-compare -Wno-error=missing-prototypes -Wdouble-promotion -Wclobbered -Wdeprecated -Wempty-body \
-					-Wshift-negative-value -Wstack-usage=2048 -Wno-unused-value -std=gnu99
-CFLAGS			?= -O3 -g0 -I$(PGS_ESCREEN_DIR)/ \
-					-I$(STAGING_DIR)/usr/include/freetype2 \
-					-I$(STAGING_DIR)/usr/include/libdrm \
-					-I$(STAGING_DIR)/usr/include/libkms \
-					-I$(STAGING_DIR)/usr/include/cjson \
-					-I$(STAGING_DIR)/usr/include/dbus-1.0/dbus \
-					-I$(STAGING_DIR)/usr/include/dbus-1.0/ \
-					-I$(STAGING_DIR)/usr/lib/dbus-1.0/include \
-					-I$(STAGING_DIR)/usr/include $(WARNINGS)
-LDFLAGS			?= -lm -lz -L$(STAGING_DIR)/usr/lib -ldrm -linput -lxkbcommon -lavformat -lavcodec -lavutil -lswscale -lpthread -ldbus-1 -lpng -ljpeg -lcjson -lfreetype
+# ---- parallel build jobs -------------------------------------------------------
+# Default is -j4. Override precedence:
+#   1. PGS_JOBS on the command line / environment   (PGS_JOBS=0 = serial)
+#   2. PGS_DEFAULT_JOBS environment variable        (per-user preference)
+#   3. .pgs-jobs file in the repo root              (machine-local, not committed)
+#   4. -j4, unless the machine has fewer than 4 cores: then nproc (or physical
+#      cores with HT siblings excluded, when detectable)
+PGS_DEFAULT_JOBS ?=
+PGS_MACHINE_JOBS := $(shell cat $(dir $(lastword $(MAKEFILE_LIST))).pgs-jobs 2>/dev/null \
+    | tr -d '[:space:]')
+PGS_CORES := $(shell nproc 2>/dev/null || echo 1)
+PGS_AUTO_JOBS := $(shell \
+    if [ $(PGS_CORES) -ge 4 ]; then echo 4; \
+    else awk -F': *' '/siblings|cpu cores/{print $$2}' /proc/cpuinfo 2>/dev/null \
+        | sort -un | tail -1 | xargs -I{} expr $(PGS_CORES) - {} 2>/dev/null \
+        || echo $(PGS_CORES); fi)
+PGS_JOBS ?= $(if $(PGS_DEFAULT_JOBS),$(PGS_DEFAULT_JOBS),\
+            $(if $(PGS_MACHINE_JOBS),$(PGS_MACHINE_JOBS),$(PGS_AUTO_JOBS)))
 
-include $(PGS_ESCREEN_DIR)/lvgl/lvgl.mk
-include $(PGS_ESCREEN_DIR)/modules/modules.mk
-include $(PGS_ESCREEN_DIR)/utils/utils.mk
+ifneq ($(strip $(PGS_JOBS)),0)
+  ifneq ($(strip $(PGS_JOBS)),)
+    JOBS_ARG := -j$(PGS_JOBS)
+  endif
+endif
 
-CSRCS 			+=$(PGS_ESCREEN_DIR)/mouse_cursor_icon.c 
-OBJEXT 			?= .o
-AOBJS 			= $(ASRCS:.S=$(OBJEXT))
-COBJS 			= $(CSRCS:.c=$(OBJEXT))
+# Known applications; `make <app>` is sugar for building just one of them.
+# benchmark/template are optional extras (not in the default PGS_APPS build).
+APPS         := menu helloworld keyboard setting flappybird sushi nes \
+                benchmark template
 
-CURRENT 		= $(CURDIR)
-BUILD_DIR 		= $(CURDIR)/build
-BUILD_BIN_DIR 	= $(BUILD_DIR)/bin
+# Enable cross-compile mode automatically when a target staging dir is given.
+ifneq ($(STAGING_DIR),)
+CROSS_ARGS   := -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=arm
+else
+CROSS_ARGS   :=
+endif
 
-SUBDIRS ?= apps/menu apps/helloworld apps/keyboard apps/setting apps/flappybird apps/sushi apps/nes
+CMAKE_ARGS   := -DCMAKE_INSTALL_PREFIX=$(PREFIX) \
+                -DCMAKE_C_COMPILER=$(CC) \
+                $(if $(STAGING_DIR),-DSTAGING_DIR=$(STAGING_DIR),) \
+                $(if $(PGS_APPS),-DPGS_APPS="$(PGS_APPS)",) \
+                $(CROSS_ARGS)
 
-export CC CFLAGS LDFLAGS OBJEXT ASRCS CSRCS AOBJS COBJS BUILD_DIR BUILD_BIN_DIR CURRENT
+.PHONY: all configure build install install/strip clean rebuild pgs-size \
+        $(addprefix clean-,$(APPS))
 
-.PHONY: all clean $(SUBDIRS)
+# Keep nested `make -C` output free of "Entering/Leaving directory" noise for
+# every $(MAKE) recipe line, and remove partial targets on failure.
+MAKEFLAGS += --no-print-directory
+.DELETE_ON_ERROR:
 
-all: $(SUBDIRS)
+all: build pgs-size
 
-$(SUBDIRS):
-	+make -C $@
+# Only re-run CMake when the build dir is missing or the configuration inputs
+# changed. The stamp compares all flags that affect configure: app subset,
+# toolchain, staging, prefix and cross mode.
+STAMP_FILE  := $(BUILD_DIR)/.pgs-configure.stamp
+STAMP_INPUT := $(CMAKE_ARGS) $(CMAKE) Makefile
 
-.PHONY: clean
-clean: 
-	rm -rf $(BUILD_DIR)
+configure:
+	@if [ ! -f $(STAMP_FILE) ] || [ "$$(cat $(STAMP_FILE) 2>/dev/null)" != "$(STAMP_INPUT)" ]; then \
+		mkdir -p $(BUILD_DIR); \
+		( cd $(BUILD_DIR) && $(CMAKE) $(CURDIR) $(CMAKE_ARGS) ); \
+		echo "$(STAMP_INPUT)" > "$(STAMP_FILE)"; \
+	fi
 
-.PHONY: install
-install:
-	@install -d $(TARGET_DIR)$(bindir)
-	@install -d $(TARGET_DIR)$(sharedir)/X11
-	@install -d $(TARGET_DIR)$(sharedir)/pgs
-	@install -d $(TARGET_DIR)$(sharedir)/pgs/menu
-	@install -d $(TARGET_DIR)$(sharedir)/pgs/menu/resources
-	@install -d $(TARGET_DIR)$(sharedir)/pgs/apps
-	@install -d $(TARGET_DIR)$(sharedir)/dbus-1/services
-	@for file in $(BUILD_BIN_DIR)/*; do \
-	 	filename=$$(basename $$file | sed 's/^pgs_//'); \
-	 	if [ "$$filename" != "menu" ]; then \
-	 		install -d $(TARGET_DIR)$(sharedir)/pgs/apps/$$filename; \
-			install -d $(TARGET_DIR)$(sharedir)/pgs/apps/$$filename/resources; \
-			cp $(PGS_ESCREEN_DIR)/apps/$$filename/base/icon.png $(TARGET_DIR)$(sharedir)/pgs/apps/$$filename/icon.png; \
-			cp $(PGS_ESCREEN_DIR)/apps/$$filename/base/info.json $(TARGET_DIR)$(sharedir)/pgs/apps/$$filename/info.json; \
-			cp -r $(PGS_ESCREEN_DIR)/apps/$$filename/resources/. $(TARGET_DIR)$(sharedir)/pgs/apps/$$filename/resources; \
-			cp $(PGS_ESCREEN_DIR)/apps/$$filename/base/com.pgsapp.$$filename.service $(TARGET_DIR)$(sharedir)/dbus-1/services/com.pgsapp.$$filename.service; \
-	 	fi; \
-	 	install $$file $(TARGET_DIR)$(bindir)/; \
-	done
-	@cp -r $(PGS_ESCREEN_DIR)/xkb $(TARGET_DIR)$(sharedir)/X11
-	@cp    $(PGS_ESCREEN_DIR)/apps/menu/base/icon.png $(TARGET_DIR)$(sharedir)/pgs/menu/icon.png; 
-	@cp    $(PGS_ESCREEN_DIR)/apps/menu/base/info.json $(TARGET_DIR)$(sharedir)/pgs/menu/info.json; 
-	@cp -r $(PGS_ESCREEN_DIR)/apps/menu/resources/. $(TARGET_DIR)$(sharedir)/pgs/menu/resources; 
-	@cp    $(PGS_ESCREEN_DIR)/apps/menu/base/com.pgsapp.menu.service $(TARGET_DIR)$(sharedir)/dbus-1/services/com.pgsapp.menu.service; 
+build: configure
+	@$(MAKE) -C $(BUILD_DIR) $(JOBS_ARG)
 
-.PHONY: uninstall
-uninstall:
-	$(RM) -r $(addprefix $(TARGET_DIR)$(bindir)/,$(BIN))
+# Print detailed size info of every produced artifact after a build.
+# The text/data/bss breakdown comes from the toolchain's own `size` tool
+# (CMAKE_SIZE, recorded in the CMake cache); if unavailable, falls back to a
+# plain file-size table.
+pgs-size:
+	@test -d $(BUILD_DIR)/bin || exit 0
+	@size_tool=$$(sed -n 's|^CMAKE_SIZE:FILEPATH=||p' $(BUILD_DIR)/CMakeCache.txt 2>/dev/null); \
+	[ -x "$$size_tool" ] || size_tool=$$(command -v size 2>/dev/null); \
+	echo; \
+	echo "== 编译产物 =="; \
+	if [ -n "$$size_tool" ]; then \
+	    printf "%-26s %8s %8s %8s %9s\n" "文件" "text" "data" "bss" "文件"; \
+	    printf "%-26s %8s %8s %8s %9s\n" "--------------------------" "--------" "--------" "--------" "---------"; \
+	    for f in $(BUILD_DIR)/bin/pgs_* $(BUILD_DIR)/libpgs_core_*.so; do \
+	        [ -f "$$f" ] || continue; \
+	        set -- $$("$$size_tool" "$$f" | tail -1); \
+	        printf "%-26s %7dK %7dK %7dK %9s\n" \
+	            "$$(basename "$$f")" "$$(($$1/1024))" "$$(($$2/1024))" "$$(($$3/1024))" \
+	            "$$(du -h "$$f" | cut -f1)"; \
+	    done; \
+	    printf "%-26s %8s %8s %8s %9s\n" "--------------------------" "--------" "--------" "--------" "---------"; \
+	    total=$$(du -ch $(BUILD_DIR)/bin/pgs_* $(BUILD_DIR)/libpgs_core_*.so 2>/dev/null | tail -1 | cut -f1); \
+	    printf "%-26s %9s\n" "合计(文件占用)" "$${total:-0}"; \
+	else \
+	    printf "%-26s %9s\n" "文件" "尺寸"; \
+	    printf "%-26s %9s\n" "--------------------------" "---------"; \
+	    for f in $(BUILD_DIR)/bin/pgs_* $(BUILD_DIR)/libpgs_core_*.so; do \
+	        [ -f "$$f" ] || continue; \
+	        printf "%-26s %9s\n" "$$(basename "$$f")" "$$(du -h "$$f" | cut -f1)"; \
+	    done; \
+	    printf "%-26s %9s\n" "--------------------------" "---------"; \
+	    total=$$(du -ch $(BUILD_DIR)/bin/pgs_* $(BUILD_DIR)/libpgs_core_*.so 2>/dev/null | tail -1 | cut -f1); \
+	    printf "%-26s %9s\n" "合计(文件占用)" "$${total:-0}"; \
+	fi
+
+.DEFAULT_GOAL := all
+
+install: build
+	@DESTDIR="$(DESTDIR)" $(MAKE) -C $(BUILD_DIR) install $(JOBS_ARG)
+
+install/strip: build
+	@DESTDIR="$(DESTDIR)" $(MAKE) -C $(BUILD_DIR) install/strip $(JOBS_ARG)
+
+# clean           - remove the whole build directory
+# clean-<app>     - remove one app's artifacts, leaving the rest of the tree
+#                   (e.g. `make clean-nes`).  The build dir is a single CMake
+#                   tree, so this drops that app's executable, its CMake
+#                   intermediate dir and the configure stamp (forcing a
+#                   reconfigure next time); other apps stay untouched.
+clean:
+	@rm -rf $(BUILD_DIR)
+	@echo "clean: removed $(BUILD_DIR)"
+
+define PGS_APP_CLEAN
+clean-$(1):
+	@if [ ! -d $(BUILD_DIR) ]; then \
+	    echo "clean-$(1): nothing to clean ($(BUILD_DIR) does not exist)"; \
+	 else \
+	    rm -f  $(BUILD_DIR)/bin/pgs_$(1); \
+	    rm -rf $(BUILD_DIR)/apps/$(1); \
+	    rm -f  $(BUILD_DIR)/CMakeFiles/pgs_$(1).dir; \
+	    rm -f  $(BUILD_DIR)/.pgs-configure.stamp; \
+	    echo "clean-$(1): removed pgs_$(1) artifacts from $(BUILD_DIR)"; \
+	 fi
+endef
+$(foreach app,$(APPS),$(eval $(call PGS_APP_CLEAN,$(app))))
+
+rebuild: clean all
+
+# ---- single-app convenience targets, e.g. `make nes` ------------------------
+# Configures a tree containing only that app, so only its core library and
+# sources get compiled. Note: `make install` afterwards installs only that
+# app - use the default full build for a complete install.
+# The recipes run sequentially (.NOTPARALLEL) so combinations like
+# `make nes rebuild` do not race on nested builds.
+.NOTPARALLEL:
+define PGS_APP_TARGET
+.PHONY: $(1)
+$(1):
+	@$(MAKE) PGS_APPS="$(1)" all
+endef
+$(foreach app,$(APPS),$(eval $(call PGS_APP_TARGET,$(app))))

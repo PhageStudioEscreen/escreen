@@ -1,0 +1,4 @@
+# utils - LVGL bootstrap/transition helpers and shared fonts
+pgs_core_inc(.)
+pgs_core_src(pgs_lvgl_base.c mouse_cursor_icon.c)
+pgs_core_src_glob("lv_font_*.c")
