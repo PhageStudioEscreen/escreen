@@ -21,10 +21,19 @@ static void reboot_event_cb(lv_event_t * event)
     lv_event_code_t code = lv_event_get_code(event);
 
     if(code == LV_EVENT_CLICKED) {
+#if (defined(PC_SIM) && PC_SIM)
+        /* PC simulator: never issue the reboot syscall here - it would
+         * fail with EPERM as a normal user (leaving a permanent black
+         * overlay) or, if run privileged, reboot the host itself. */
+        (void)event;
+        printf("sim: REBOOT requested - ignored on the PC simulator\n");
+        fflush(stdout);
+#else
         /* Fade to black before the reboot syscall so the screen does not
          * hard-cut while the system goes down. */
         pgs_transition_fade_out(PGS_TRANSITION_MS);
         syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2, LINUX_REBOOT_CMD_RESTART, NULL);
+#endif
     }
 }
 
@@ -33,8 +42,14 @@ static void fastboot_event_cb(lv_event_t * event)
     lv_event_code_t code = lv_event_get_code(event);
 
     if(code == LV_EVENT_CLICKED) {
+#if (defined(PC_SIM) && PC_SIM)
+        (void)event;
+        printf("sim: LOADER requested - ignored on the PC simulator\n");
+        fflush(stdout);
+#else
         pgs_transition_fade_out(PGS_TRANSITION_MS);
         syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2, LINUX_REBOOT_CMD_RESTART2, "loader");
+#endif
     }
 }
 

@@ -14,10 +14,34 @@
 #include "pgs_modules.h"
 #include "pgs_utils.h"
 
-#define PGS_SHARE_PATH "/usr/share/pgs/"
-#define PGS_SHARE_MENU_PATH PGS_SHARE_PATH "menu/"
-#define PGS_SHARE_APP_PATH PGS_SHARE_PATH "apps"
-#define PGS_MENU_CONFIG_PATH PGS_SHARE_MENU_PATH "resources/config.json"
+/* Share dir holding menu/ and apps/ (see pgs_share_dir() in pgs_utils.h).
+ * Paths are built at runtime (env PGS_SHARE_DIR overrides the installed
+ * /usr/share/pgs), so they need helper functions - C cannot splice a
+ * function call into a string literal. */
+static char pgs_share_menu_buf[PATH_MAX];
+static char pgs_share_app_buf[PATH_MAX];
+static char pgs_menu_config_buf[PATH_MAX];
+
+const char * pgs_share_menu_path(void)
+{
+    snprintf(pgs_share_menu_buf, sizeof(pgs_share_menu_buf),
+             "%s/menu", pgs_share_dir());
+    return pgs_share_menu_buf;
+}
+
+const char * pgs_share_app_path(void)
+{
+    snprintf(pgs_share_app_buf, sizeof(pgs_share_app_buf),
+             "%s/apps", pgs_share_dir());
+    return pgs_share_app_buf;
+}
+
+const char * pgs_menu_config_path(void)
+{
+    snprintf(pgs_menu_config_buf, sizeof(pgs_menu_config_buf),
+             "%s/resources/config.json", pgs_share_menu_path());
+    return pgs_menu_config_buf;
+}
 #define PGS_MENU_DEFAULT_LANGUAGE "zh-cn"
 
 // static lv_style_t ui_line_style;
@@ -79,7 +103,7 @@ static void str_replace_all(char * str, char old_char, char new_char)
 
 static void load_menu_config(struct pgs_menu_config * config)
 {
-    char * content = read_text_file(PGS_MENU_CONFIG_PATH);
+    char * content = read_text_file(pgs_menu_config_path());
 
     memset(config, 0, sizeof(*config));
     lv_snprintf(config->language, sizeof(config->language), "%s", PGS_MENU_DEFAULT_LANGUAGE);
@@ -133,7 +157,7 @@ static bool save_menu_config(const struct pgs_menu_config * config)
         goto exit;
     }
 
-    result = write_text_file(PGS_MENU_CONFIG_PATH, content);
+    result = write_text_file(pgs_menu_config_path(), content);
 
 exit:
     if(content != NULL) {
@@ -278,13 +302,20 @@ static void apps_event_cb(lv_event_t * event)
 
         lv_label_set_text(ui_label_app, lv_event_get_user_data(event));
     } else if(code == LV_EVENT_CLICKED) {
-        char dbus_name[128] = {0};
-        char dbus_path[128] = {0};
-
         struct pgs_application * app = lv_event_get_user_data(event);
 
         lv_snprintf(global_config.current, sizeof(global_config.current), "%s", app->id);
         save_menu_config(&global_config);
+
+#if (defined(PC_SIM) && PC_SIM)
+        /* PC simulator: no app processes exist - only remember the
+         * selection instead of suspending and handing over via D-Bus. */
+        printf("sim: app \"%s\" (%s) selected - handover skipped on the PC simulator\n",
+               app->name, app->id);
+        fflush(stdout);
+#else
+        char dbus_name[128] = {0};
+        char dbus_path[128] = {0};
 
         lv_snprintf(dbus_name, sizeof(dbus_name), PGS_DBUS_NAME_PREFIX "%s", app->id);
         lv_snprintf(dbus_path, sizeof(dbus_path), PGS_DBUS_PATH_PREFIX "%s", app->id);
@@ -296,6 +327,7 @@ static void apps_event_cb(lv_event_t * event)
             /* wait for kill */
             sleep(1);
         }
+#endif
     } else if(code == LV_EVENT_KEY) {
         lv_group_t * g   = lv_indev_get_group(lv_indev_active());
         uint32_t keycode = lv_indev_get_key(lv_indev_active());
@@ -431,7 +463,7 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     struct dirent * entry;
     struct stat statbuf;
 
-    dir = opendir(PGS_SHARE_APP_PATH);
+    dir = opendir(pgs_share_app_path());
     if(dir == NULL) {
         perror("pgs_apps_menu_init");
         return NULL;
@@ -442,7 +474,7 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
             continue;
         }
 
-        lv_snprintf(full_path, sizeof(full_path), "%s/%s", PGS_SHARE_APP_PATH, entry->d_name);
+        lv_snprintf(full_path, sizeof(full_path), "%s/%s", pgs_share_app_path(), entry->d_name);
 
         if(stat(full_path, &statbuf) == 0 && S_ISDIR(statbuf.st_mode)) {
             struct pgs_app_item * resized_apps;
@@ -491,6 +523,11 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     struct pgs_application * app = PGS_DLIST_ENTRY_FIRST(&global_list, struct pgs_application, list);
     lv_label_set_text(ui_label_app, app->name);
 
+#if !(defined(PC_SIM) && PC_SIM)
+    /* PC simulator: skip the auto handover to a saved app. On target this
+     * resumes the app process via D-Bus and suspends the menu; on PC there
+     * is no app process (and tearing the SDL display down here crashes),
+     * so just show the menu. */
     if(jump) {
         char dbus_name[128] = {0};
         char dbus_path[128] = {0};
@@ -506,6 +543,7 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
             sleep(1);
         }
     }
+#endif
 
     return ui_container;
 }

@@ -848,8 +848,15 @@
 #define LV_USE_LZ4_EXTERNAL  0
 
 /*FFmpeg library for image decoding and playing videos
- *Supports all major image formats so do not enable other image decoder with it*/
+ *Supports all major image formats so do not enable other image decoder with it
+ *
+ * PC simulator: the host usually lacks libavcodec-dev; the menu's video
+ * background is a target-only feature, so disable it for PC_SIM builds. */
+#if defined(PC_SIM) && PC_SIM
+#define LV_USE_FFMPEG 0
+#else
 #define LV_USE_FFMPEG 1
+#endif
 #if LV_USE_FFMPEG
     /*Dump input information to stderr*/
     #define LV_FFMPEG_DUMP_FORMAT 0
@@ -966,8 +973,16 @@
  * DEVICES
  *==================*/
 
+/* PC simulator build (host gcc, no STAGING_DIR): flip the display backend to
+ * SDL2 and drop DRM/libinput; CMake defines PC_SIM via PGS_C_FLAGS. */
+#if defined(PC_SIM) && PC_SIM
+    #define PGS_CONF_USE_SDL 1
+#else
+    #define PGS_CONF_USE_SDL 0
+#endif
+
 /*Use SDL to open window on PC and handle mouse and keyboard*/
-#define LV_USE_SDL              0
+#define LV_USE_SDL              PGS_CONF_USE_SDL
 #if LV_USE_SDL
     #define LV_SDL_INCLUDE_PATH     <SDL2/SDL.h>
     #define LV_SDL_RENDER_MODE      LV_DISPLAY_RENDER_MODE_DIRECT   /*LV_DISPLAY_RENDER_MODE_DIRECT is recommended for best performance*/
@@ -1027,7 +1042,11 @@
 #endif
 
 /*Driver for /dev/dri/card*/
-#define LV_USE_LINUX_DRM        1
+#if defined(PC_SIM) && PC_SIM
+    #define LV_USE_LINUX_DRM        0
+#else
+    #define LV_USE_LINUX_DRM        1
+#endif
 
 /*Interface for TFT_eSPI*/
 #define LV_USE_TFT_ESPI         0
@@ -1036,7 +1055,11 @@
 #define LV_USE_EVDEV    0
 
 /*Driver for libinput input devices*/
-#define LV_USE_LIBINPUT    1
+#if defined(PC_SIM) && PC_SIM
+    #define LV_USE_LIBINPUT    0
+#else
+    #define LV_USE_LIBINPUT    1
+#endif
 
 #if LV_USE_LIBINPUT
     #define LV_LIBINPUT_BSD    0

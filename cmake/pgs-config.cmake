@@ -67,7 +67,17 @@ if(STAGING_DIR)
         "${STAGING_DIR}/usr/include")
     list(APPEND PGS_STAGING_LINK_DIR "${STAGING_DIR}/usr/lib")
 else()
-    message(WARNING "pgs: STAGING_DIR is not set - cross target headers/libraries will not be found")
+    # =====================================================================
+    #  PC simulator build (no STAGING_DIR): the tree builds natively for the
+    #  host with LVGL's SDL2 window driver instead of DRM. Useful for quick
+    #  UI iteration without flashing. See apps/lv_conf.h (PC_SIM switches
+    #  LV_USE_SDL on / LV_USE_LINUX_DRM off) and utils/pgs_lvgl_base.c.
+    #
+    #  Caveat: apps whose sources need host libraries that are not installed
+    #  (ffmpeg for keyboard/sushi) must be excluded:  make PGS_APPS="menu"
+    # =====================================================================
+    message(STATUS "pgs: STAGING_DIR not set - configuring HOST (PC simulator) build with SDL2")
+    set(PC_SIM ON)
 endif()
 
 # ---- compiler flags (replicate the historical Makefile settings) ----------------
@@ -83,6 +93,12 @@ set(PGS_C_FLAGS
     -Wempty-body -Wshift-negative-value -Wstack-usage=2048 -Wno-unused-value
     -O3 -g0)
 
+# PC simulator definition (must come AFTER the set() above, which replaces the
+# list wholesale). apps/lv_conf.h switches LV_USE_SDL on / DRM+libinput off.
+if(PC_SIM)
+    list(APPEND PGS_C_FLAGS -DPC_SIM=1)
+endif()
+
 # Link option: discard shared libraries whose symbols are all unused, so the
 # PGS_EXTERNAL_LIBS superset does not inflate each binary's DT_NEEDED list
 # (and avoid loading ~16 .so files + their transitive deps at startup).
@@ -92,11 +108,40 @@ set(PGS_C_FLAGS
 # the Makefile reports text/data/bss via the toolchain's `size` instead.
 set(PGS_LINK_OPTIONS -Wl,--as-needed)
 
+# ---- PC simulator: SDL2/dbus/freetype via pkg-config, vendored cJSON ----------
+# Must be evaluated BEFORE PGS_EXTERNAL_LIBS below, because the PC library
+# list references ${SDL2_LIBRARIES} (expanded at set() time).
+# NOTE: CMake's pkg_check_modules keeps -I paths out of *_CFLAGS_OTHER, so
+# include ROOTS are appended via *_INCLUDE_DIRS instead (sources use
+# <dbus/dbus.h>, so the root under /usr/include matters).
+if(PC_SIM)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(SDL2 REQUIRED sdl2)
+    pkg_check_modules(DBUS REQUIRED dbus-1)
+    pkg_check_modules(FREETYPE2 REQUIRED freetype2)
+    list(APPEND PGS_BASE_INCLUDES ${SDL2_INCLUDE_DIRS})
+    list(APPEND PGS_BASE_INCLUDES ${DBUS_INCLUDE_DIRS})
+    list(APPEND PGS_BASE_INCLUDES ${FREETYPE2_INCLUDE_DIRS})
+endif()
+
 # ---- external libraries (superset; unused ones are dropped automatically) -------
-set(PGS_EXTERNAL_LIBS
-    m z drm input xkbcommon
-    avformat avcodec avutil swscale swresample
-    pthread dbus-1 png jpeg cjson freetype asound)
+# On the cross target this is a fixed superset of Buildroot staging libs; the
+# linker drops the unused ones (-Wl,--as-needed). On a PC simulator build the
+# set must match what is ACTUALLY installed on the host (no ffmpeg/cjson dev
+# packages assumed), SDL2 comes from pkg-config.
+if(NOT PC_SIM)
+    set(PGS_EXTERNAL_LIBS
+        m z drm input xkbcommon
+        avformat avcodec avutil swscale swresample
+        pthread dbus-1 png jpeg cjson freetype asound)
+else()
+    # vendor cJSON (modules/cjson) is compiled into the core instead of -lcjson.
+    # input/drm/xkbcommon are intentionally absent: their code paths are
+    # disabled by PC_SIM in lv_conf.h (SDL provides window + input) and the
+    # host may not carry their -dev packages.
+    set(PGS_EXTERNAL_LIBS
+        m z pthread dbus-1 png jpeg freetype asound ${SDL2_LIBRARIES})
+endif()
 
 # ---- include paths shared by every target ---------------------------------------
 set(PGS_BASE_INCLUDES
@@ -104,7 +149,16 @@ set(PGS_BASE_INCLUDES
     "${PGS_ROOT}/lvgl"
     "${PGS_ROOT}/modules"
     "${PGS_ROOT}/utils"
-    ${PGS_STAGING_INCLUDES})
+    ${PGS_STAGING_INCLUDES}
+    ${SDL2_INCLUDE_DIRS}
+    ${DBUS_INCLUDE_DIRS}
+    ${FREETYPE2_INCLUDE_DIRS})
+
+if(PC_SIM)
+    list(APPEND PGS_BASE_INCLUDES "${PGS_ROOT}/modules/cjson")
+    pgs_core_inc(modules/cjson)
+    pgs_core_src(modules/cjson/cJSON.c)
+endif()
 
 # ---- collect shared sources: let modules/ and utils/ declare their own files ----
 add_subdirectory("${PGS_ROOT}/modules" "${CMAKE_BINARY_DIR}/modules")

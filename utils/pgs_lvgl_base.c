@@ -11,7 +11,33 @@
 #include "pgs_modules.h"
 #include "pgs_utils.h"
 
-#define PGS_MENU_CONFIG_PATH "/usr/share/pgs/menu/resources/config.json"
+#define PGS_MENU_CONFIG_PATH_PREFIX "/menu/resources/config.json"
+
+/* Share dir holding menu/ and apps/. The target installs everything under
+ * /usr/share/pgs; on a PC the simulator can point PGS_SHARE_DIR at a rootfs
+ * copy (e.g. the Buildroot output target) to preview real app lists. */
+const char * pgs_share_dir(void)
+{
+    static const char * cached = NULL;
+
+    if(cached == NULL) {
+        const char * env = getenv("PGS_SHARE_DIR");
+        cached           = (env && env[0]) ? env : "/usr/share/pgs";
+    }
+    return cached;
+}
+
+/* Full path of the menu config: share dir + suffix. A helper function
+ * instead of a macro because C cannot concatenate a function call with a
+ * string literal. */
+static char pgs_menu_config_path_buf[512];
+
+static const char * pgs_menu_config_path(void)
+{
+    snprintf(pgs_menu_config_path_buf, sizeof(pgs_menu_config_path_buf),
+             "%s" PGS_MENU_CONFIG_PATH_PREFIX, pgs_share_dir());
+    return pgs_menu_config_path_buf;
+}
 
 char * read_text_file(const char * path)
 {
@@ -84,7 +110,7 @@ static void pgs_menu_clear_current(void)
     char * content = NULL;
     cJSON * root = NULL;
 
-    content = read_text_file(PGS_MENU_CONFIG_PATH);
+    content = read_text_file(pgs_menu_config_path());
     if(content != NULL) {
         root = cJSON_Parse(content);
     }
@@ -102,7 +128,7 @@ static void pgs_menu_clear_current(void)
 
     char * output = cJSON_Print(root);
     if(output != NULL) {
-        write_text_file(PGS_MENU_CONFIG_PATH, output);
+        write_text_file(pgs_menu_config_path(), output);
         cJSON_free(output);
     }
 
@@ -121,6 +147,19 @@ static bool lv_linux_disp_init(void)
     }
     lv_display_set_rotation(display, LV_DISPLAY_ROTATION_90);
     lv_linux_fbdev_set_file(display, device);
+    lv_display_set_default(display);
+    return true;
+}
+#elif defined(PC_SIM) && PC_SIM
+/* PC simulator: LVGL's SDL2 window driver. Keyboard/mouse come from SDL
+ * itself, so the libinput init below is skipped (see lv_linux_input_init). */
+static bool lv_linux_disp_init(void)
+{
+    display = lv_sdl_window_create(536, 240);
+    if(display == NULL) {
+        LV_LOG_ERROR("SDL window create failed");
+        return false;
+    }
     lv_display_set_default(display);
     return true;
 }
@@ -188,11 +227,34 @@ static lv_indev_t * indev_mouse;
 
 static void lv_linux_input_init(void)
 {
-    const char * indev_keyboard_path = getenv_default("PGS_KEYBOARD", "/dev/input/event3");
-    const char * indev_mouse_path    = getenv_default("PGS_MOUSE", "/dev/input/event4");
-    lv_group_t * g                   = lv_group_create();
+    lv_group_t * g = lv_group_create();
 
     lv_group_set_default(g);
+
+#if defined(PC_SIM) && PC_SIM
+    /* Create LVGL indevs backed by SDL window events. SDL delivers raw X
+     * events; the LVGL SDL drivers translate them. */
+    indev_keyboard = lv_sdl_keyboard_create();
+    if(!indev_keyboard) {
+        printf("Failed to create SDL keyboard indev\n");
+    }
+
+    indev_mouse = lv_sdl_mouse_create();
+    if(indev_mouse) {
+        LV_IMG_DECLARE(mouse_cursor_icon);
+        lv_obj_t * cursor_obj = lv_image_create(lv_screen_active());
+        lv_image_set_src(cursor_obj, &mouse_cursor_icon);
+        lv_indev_set_cursor(indev_mouse, cursor_obj);
+    } else {
+        printf("Failed to create SDL mouse indev\n");
+    }
+
+    lv_indev_t * indev_wheel = lv_sdl_mousewheel_create();
+    (void)indev_wheel;
+    return;
+#else
+    const char * indev_keyboard_path = getenv_default("PGS_KEYBOARD", "/dev/input/event3");
+    const char * indev_mouse_path    = getenv_default("PGS_MOUSE", "/dev/input/event4");
 
     indev_keyboard = lv_libinput_create(LV_INDEV_TYPE_KEYPAD, indev_keyboard_path);
     if(!indev_keyboard) {
@@ -208,6 +270,7 @@ static void lv_linux_input_init(void)
         lv_image_set_src(cursor_obj, &mouse_cursor_icon);
         lv_indev_set_cursor(indev_mouse, cursor_obj);
     }
+#endif
 }
 
 lv_font_t * base_font_14;
@@ -216,9 +279,24 @@ lv_font_t * base_font_18;
 lv_font_t * base_font_20;
 lv_font_t * base_font_24;
 
+/* Font file location. On target this is the installed shared dir; the
+ * simulator build points PGS_FONT_PATH at a writable checkout so UI tweaks
+ * can be previewed without installing. */
+static const char * pgs_font_path(void)
+{
+    static const char * cached = NULL;
+
+    if(cached == NULL) {
+        cached = getenv_default("PGS_FONT_PATH", "/usr/share/pgs/menu/resources/OPPOSans-M.ttf");
+    }
+    return cached;
+}
+
 static void lv_font_init(void)
 {
-    base_font_14 = lv_freetype_font_create("/usr/share/pgs/menu/resources/OPPOSans-M.ttf",
+    const char * font_path = pgs_font_path();
+
+    base_font_14 = lv_freetype_font_create(font_path,
                                            LV_FREETYPE_FONT_RENDER_MODE_BITMAP, 14, LV_FREETYPE_FONT_STYLE_BOLD);
 
     if(!base_font_14) {
@@ -226,7 +304,7 @@ static void lv_font_init(void)
         base_font_14 = &lv_font_helveticarounded_14;
     }
 
-    base_font_16 = lv_freetype_font_create("/usr/share/pgs/menu/resources/OPPOSans-M.ttf",
+    base_font_16 = lv_freetype_font_create(font_path,
                                            LV_FREETYPE_FONT_RENDER_MODE_BITMAP, 16, LV_FREETYPE_FONT_STYLE_BOLD);
 
     if(!base_font_16) {
@@ -234,7 +312,7 @@ static void lv_font_init(void)
         base_font_16 = &lv_font_helveticarounded_16;
     }
 
-    base_font_18 = lv_freetype_font_create("/usr/share/pgs/menu/resources/OPPOSans-M.ttf",
+    base_font_18 = lv_freetype_font_create(font_path,
                                            LV_FREETYPE_FONT_RENDER_MODE_BITMAP, 18, LV_FREETYPE_FONT_STYLE_BOLD);
 
     if(!base_font_18) {
@@ -242,7 +320,7 @@ static void lv_font_init(void)
         base_font_18 = &lv_font_helveticarounded_18;
     }
 
-    base_font_20 = lv_freetype_font_create("/usr/share/pgs/menu/resources/OPPOSans-M.ttf",
+    base_font_20 = lv_freetype_font_create(font_path,
                                            LV_FREETYPE_FONT_RENDER_MODE_BITMAP, 20, LV_FREETYPE_FONT_STYLE_BOLD);
 
     if(!base_font_20) {
@@ -250,7 +328,7 @@ static void lv_font_init(void)
         base_font_20 = &lv_font_helveticarounded_20;
     }
 
-    base_font_24 = lv_freetype_font_create("/usr/share/pgs/menu/resources/OPPOSans-M.ttf",
+    base_font_24 = lv_freetype_font_create(font_path,
                                            LV_FREETYPE_FONT_RENDER_MODE_BITMAP, 24, LV_FREETYPE_FONT_STYLE_BOLD);
 
     if(!base_font_24) {

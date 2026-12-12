@@ -80,6 +80,7 @@ CMAKE_ARGS   := -DCMAKE_INSTALL_PREFIX=$(PREFIX) \
                 $(CROSS_ARGS)
 
 .PHONY: all configure build install install/strip clean rebuild pgs-size \
+        sim sim-run sim-web sim-stop sim-status \
         $(addprefix clean-,$(APPS))
 
 # Keep nested `make -C` output free of "Entering/Leaving directory" noise for
@@ -141,6 +142,47 @@ pgs-size:
 	fi
 
 .DEFAULT_GOAL := all
+
+# =============================================================================
+#  PC simulator: build (and run) the menu natively with LVGL's SDL2 window.
+#
+#    make sim          configure + build only `menu` (host gcc, no STAGING_DIR)
+#    make sim-run      build, then launch it against the Buildroot rootfs copy
+#                      so the real app list/icons/font are shown:
+#                        PGS_SHARE_DIR=<rootfs>/usr/share/pgs
+#                        PGS_FONT_PATH=<rootfs>/usr/share/pgs/menu/resources/OPPOSans-M.ttf
+#
+#  Override the resource root:  make sim-run PGS_SHARE_DIR=/path/to/share/pgs
+#  Any app can be simulated by passing PGS_APPS:  make sim PGS_APPS="menu setting"
+# =============================================================================
+SIM_BUILD_DIR ?= build-sim
+DEFAULT_SIM_APPS := menu
+SHARE_DIR ?= $(PWD)/../sdk/buildroot/output/rockchip_rk3506_pgs/target/usr/share/pgs
+
+sim:
+	@$(MAKE) BUILD_DIR=$(SIM_BUILD_DIR) PGS_APPS="$(or $(PGS_APPS),$(DEFAULT_SIM_APPS))" all
+
+sim-run: sim
+	@BIN=$(SIM_BUILD_DIR)/bin/pgs_$(or $(firstword $(or $(PGS_APPS),$(DEFAULT_SIM_APPS))),menu); \
+	if [ ! -x "$$BIN" ]; then echo "sim-run: $$BIN not built"; exit 1; fi; \
+	echo "sim-run: $$BIN (PGS_SHARE_DIR=$(SHARE_DIR))"; \
+	PGS_SHARE_DIR=$(SHARE_DIR) PGS_FONT_PATH=$(SHARE_DIR)/menu/resources/OPPOSans-M.ttf exec $$BIN
+
+# Browser-accessible simulator (Xvfb + x11vnc + noVNC/websockify).
+# First-time setup needs root once:  sudo $(CURDIR)/sim/install-sim-deps.sh
+# make sim-web follows the logs in the foreground; Ctrl+C stops everything.
+# Then:  ./sim/sim-web.sh [start|detach|stop|status|restart]
+sim-web: sim
+	@bash $(CURDIR)/sim/sim-web.sh start
+
+sim-web-detach: sim
+	@bash $(CURDIR)/sim/sim-web.sh detach
+
+sim-stop:
+	@bash $(CURDIR)/sim/sim-web.sh stop
+
+sim-status:
+	@bash $(CURDIR)/sim/sim-web.sh status
 
 install: build
 	@DESTDIR="$(DESTDIR)" $(MAKE) -C $(BUILD_DIR) install $(JOBS_ARG)

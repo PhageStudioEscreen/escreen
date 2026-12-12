@@ -9,6 +9,8 @@ demo
 *.obj
 *.elf
 /build/
+/build-sim/
+/.sim-run/
 /bin/
 
 # Linker output

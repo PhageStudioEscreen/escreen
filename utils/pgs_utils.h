@@ -33,6 +33,10 @@ extern lv_font_t * base_font_24;
 char * read_text_file(const char * path);
 bool write_text_file(const char * path, const char * content);
 
+/* Share dir holding menu/ and apps/: /usr/share/pgs on target; overridable
+ * with PGS_SHARE_DIR for the PC simulator build. */
+const char * pgs_share_dir(void);
+
 void pgs_lvgl_init(const char * name);
 const char * pgs_get_name(void);
 const char * pgs_get_path(void);
