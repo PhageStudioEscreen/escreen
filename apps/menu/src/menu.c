@@ -54,6 +54,159 @@ static void (*ui_key_cb)(uint32_t keycode);
 
 static struct _pgs_list global_list;
 
+/* ---- menu v2 selection choreography ---------------------------------------
+ * A single self-driven animation moves the row AND rescales the outgoing /
+ * incoming cards on one timeline, so slide and zoom stay in lock-step:
+ *
+ *   [ 0 .. SEL_MS_MOVE ] row scrolls + cards scale/fade (ease-out cubic)
+ *
+ * LVGL's own smooth slide comes from LV_OBJ_FLAG_SCROLL_ON_FOCUS ->
+ * scroll_to_view(ANIM_ON); this design replaces it (the flag is cleared on
+ * the cards) so only our timeline moves anything. The card visual size is a
+ * render-only TRANSFORM_SCALE - transform does not take part in layout,
+ * which is exactly why the size has to be animated explicitly instead of
+ * being left to a style transition.
+ *
+ * The first/last cards can only be *centered* because the row carries
+ * symmetric side padding of half a card: without it the scroll range ends
+ * before their centering target and lv_obj_scroll_by_bounded() would clamp
+ * the move away (they would "scale but never slide").
+ * -------------------------------------------------------------------------- */
+#define CARD_SCALE_NEIGHBOR 213  /*  80/96 px (LV_SCALE_NONE = 256) */
+#define CARD_SCALE_SELECTED 277  /* 104/96 px */
+#define CARD_OPA_NEIGHBOR   158  /* ~62% */
+#define CARD_OPA_SELECTED   LV_OPA_COVER
+#define CARD_Y_LIFT         (-12)  /* selected card lifted above the middle */
+
+/* Whole selection timeline: row scroll + both cards' scale/opacity on one
+ * clock (see sel_anim_exec). */
+#define SEL_MS_MOVE     240
+
+/* False while the row is still being built: lv_group_add_obj() auto-focuses
+ * the very first button (lv_group_refocus), and that early FOCUSED must not
+ * start a selection transition. The real initial selection is applied at
+ * the end of pgs_apps_menu_init(). */
+static bool menu_ui_ready;
+
+struct sel_anim_ctx
+{
+    lv_obj_t * row;
+    lv_obj_t * from_btn;   /* previous selection -> neighbor look */
+    lv_obj_t * to_btn;     /* new selection      -> selected look */
+    int32_t   scroll_from;
+    int32_t   scroll_to;
+};
+static struct sel_anim_ctx g_sel;
+
+static void card_look(lv_obj_t * btn, bool selected)
+{
+    int32_t scale = selected ? CARD_SCALE_SELECTED : CARD_SCALE_NEIGHBOR;
+    lv_opa_t opa  = selected ? CARD_OPA_SELECTED   : CARD_OPA_NEIGHBOR;
+
+    /* Scale around the card's own center: LVGL's default transform pivot is
+     * the TOP-LEFT corner, which would leave a scaled-down neighbor card
+     * hanging above the row center instead of centered on it. */
+    lv_obj_set_style_transform_pivot_x(btn, LV_PCT(50), 0);
+    lv_obj_set_style_transform_pivot_y(btn, LV_PCT(50), 0);
+
+    lv_obj_set_style_transform_scale_x(btn, scale, 0);
+    lv_obj_set_style_transform_scale_y(btn, scale, 0);
+    /* Lift the selected card a bit so its enlarged bottom edge cannot touch
+     * the app-name label underneath it. */
+    lv_obj_set_y(btn, selected ? CARD_Y_LIFT : 0);
+    lv_obj_set_style_opa(btn, opa, 0);
+}
+
+/* Scroll position that centers `btn` in the row. lv_obj_get_x() reports the
+ * position relative to the parent's padding box (the left padding is already
+ * subtracted), while scrolling spans the full content space including the
+ * padding - so add the padding back before computing the target:
+ *   scroll + row_w/2 == btn center in full content coordinates. */
+static int32_t scroll_centering(lv_obj_t * row, lv_obj_t * btn)
+{
+    int32_t pad_l = lv_obj_get_style_space_left(row, LV_PART_MAIN);
+    int32_t btn_c = lv_obj_get_x(btn) + pad_l + lv_obj_get_width(btn) / 2;
+    return btn_c - lv_obj_get_width(row) / 2;
+}
+
+static void sel_anim_exec(void * var, int32_t v)
+{
+    struct sel_anim_ctx * c = var;
+    int32_t p = v * 1000 / SEL_MS_MOVE;
+    if(p > 1000) p = 1000;
+
+    /* ease-out cubic 1 - (1-p)^3, p scaled to 0..1000 */
+    int32_t q = 1000 - p;
+    int32_t e = 1000 - (q * q * q) / 1000000;
+
+    lv_obj_scroll_to_x(c->row,
+                       c->scroll_from + (c->scroll_to - c->scroll_from) * e / 1000,
+                       LV_ANIM_OFF);
+
+    if(c->from_btn != NULL) {
+        int32_t s = CARD_SCALE_SELECTED +
+                    (CARD_SCALE_NEIGHBOR - CARD_SCALE_SELECTED) * e / 1000;
+        lv_obj_set_style_transform_scale_x(c->from_btn, s, 0);
+        lv_obj_set_style_transform_scale_y(c->from_btn, s, 0);
+        lv_obj_set_style_opa(c->from_btn,
+                             (lv_opa_t)(CARD_OPA_SELECTED +
+                             ((int32_t)CARD_OPA_NEIGHBOR - CARD_OPA_SELECTED) * e / 1000), 0);
+    }
+    if(c->to_btn != NULL) {
+        int32_t s = CARD_SCALE_NEIGHBOR +
+                    (CARD_SCALE_SELECTED - CARD_SCALE_NEIGHBOR) * e / 1000;
+        lv_obj_set_style_transform_scale_x(c->to_btn, s, 0);
+        lv_obj_set_style_transform_scale_y(c->to_btn, s, 0);
+        lv_obj_set_style_opa(c->to_btn,
+                             (lv_opa_t)(CARD_OPA_NEIGHBOR +
+                             ((int32_t)CARD_OPA_SELECTED - CARD_OPA_NEIGHBOR) * e / 1000), 0);
+    }
+
+    if(p >= 1000) {
+        /* snapped endpoints */
+        if(c->from_btn != NULL) card_look(c->from_btn, false);
+        if(c->to_btn != NULL)   card_look(c->to_btn, true);
+    }
+}
+
+static void selection_start(lv_obj_t * row, lv_obj_t * from_btn, lv_obj_t * to_btn)
+{
+    if(row == NULL || to_btn == NULL) return;
+
+    /* Settle the previous endpoints first, but only AFTER a layout pass:
+     * the flex layout re-computes every child's y, so any lift applied by
+     * card_look() beforehand would be wiped. */
+    lv_obj_update_layout(row);
+    lv_anim_del(&g_sel, sel_anim_exec);
+    if(g_sel.to_btn != NULL) {
+        card_look(g_sel.to_btn, true);
+    }
+    if(g_sel.from_btn != NULL) {
+        card_look(g_sel.from_btn, false);
+    }
+    if(from_btn != NULL) {
+        card_look(from_btn, false);
+    }
+
+    g_sel.row         = row;
+    g_sel.from_btn    = from_btn;
+    g_sel.to_btn      = to_btn;
+    g_sel.scroll_from = lv_obj_get_scroll_x(row);
+    g_sel.scroll_to   = scroll_centering(row, to_btn);
+    /* lv_obj_scroll_by_bounded() zeroes negative scroll targets: keep the
+     * same convention here so from/to interpolation never fights the clamp. */
+    if(g_sel.scroll_to < 0) g_sel.scroll_to = 0;
+
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, &g_sel);
+    lv_anim_set_exec_cb(&a, sel_anim_exec);
+    lv_anim_set_values(&a, 0, SEL_MS_MOVE);
+    lv_anim_set_time(&a, SEL_MS_MOVE);
+    lv_anim_set_path_cb(&a, lv_anim_path_linear);
+    lv_anim_start(&a);
+}
+
 static char full_path[PATH_MAX];
 static char icon_path[PATH_MAX];
 static char full_name[PATH_MAX];
@@ -80,6 +233,64 @@ struct pgs_menu_config
 };
 
 static struct pgs_menu_config global_config;
+
+/* menu v2 resources live in <share>/menu/resources/ (generated by
+ * tools/make_menu_assets.py; not tracked in git). All of them are optional:
+ * anything missing degrades to the stock look. */
+static lv_obj_t * create_menu_image(const char * file_name, int x_ofs, int y_ofs)
+{
+    char path[PATH_MAX];
+    lv_snprintf(path, sizeof(path), "%s/resources/%s", pgs_share_menu_path(), file_name);
+
+    const lv_image_dsc_t * img = pgs_libpng_decode(path);
+    if(img == NULL) {
+        return NULL;
+    }
+
+    lv_obj_t * im = lv_image_create(ui_container);
+    lv_image_set_src(im, img);
+    lv_obj_set_width(im, img->header.w);
+    lv_obj_set_height(im, img->header.h);
+    lv_obj_clear_flag(im, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_align(im, LV_ALIGN_TOP_MID, x_ofs, y_ofs);
+    return im;
+}
+
+/* menu v2 animated background: looping aurora mp4 matching the display
+ * resolution (aurora_<W>x<H>.mp4). Requires LV_USE_FFMPEG and a decodable
+ * file; returns NULL to let the caller fall back to the static img_bg. */
+static lv_obj_t * create_video_background(void)
+{
+#if LV_USE_FFMPEG
+    lv_obj_t * video;
+    char video_path[PATH_MAX];
+    int w = lv_disp_get_hor_res(lv_disp_get_default());
+    int h = lv_disp_get_ver_res(lv_disp_get_default());
+
+    lv_snprintf(video_path, sizeof(video_path), "%s/resources/aurora_%dx%d.mp4",
+                pgs_share_menu_path(), w, h);
+    if(access(video_path, R_OK) != 0) {
+        printf("menu: %s missing - using static background\n", video_path);
+        return NULL;
+    }
+
+    video = lv_ffmpeg_player_create(ui_container);
+    lv_obj_set_size(video, w, h);
+    lv_obj_set_pos(video, 0, 0);
+    lv_obj_clear_flag(video, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_ffmpeg_player_set_auto_restart(video, true); /* seamless loop */
+
+    /* set_src() already decodes the first frame; then resume playback so the
+     * auto-restart loop keeps the clip seamless. */
+    lv_ffmpeg_player_set_src(video, video_path);
+    lv_ffmpeg_player_set_cmd(video, LV_FFMPEG_PLAYER_CMD_START);
+
+    printf("menu: video background %s\n", video_path);
+    return video;
+#else
+    return NULL;
+#endif
+}
 
 static void to_uppercase(char * str)
 {
@@ -286,20 +497,12 @@ static void apps_event_cb(lv_event_t * event)
     lv_event_code_t code = lv_event_get_code(event);
 
     if(code == LV_EVENT_FOCUSED) {
-        // uint32_t current_btn_index = lv_obj_get_index(current_btn);
-        // uint32_t mid_btn_index     = (lv_obj_get_child_cnt(ui_container_apps) - 1) / 2;
+        lv_obj_t * btn = lv_event_get_current_target(event);
+        if(!menu_ui_ready) return;   /* registration-time auto-focus, see above */
 
-        // if(current_btn_index > mid_btn_index) {
-        //     lv_obj_scroll_to_view(lv_obj_get_child(ui_container_apps, mid_btn_index - 1), LV_ANIM_OFF);
-        //     lv_obj_scroll_to_view(lv_obj_get_child(ui_container_apps, mid_btn_index), LV_ANIM_ON);
-        //     lv_obj_move_to_index(lv_obj_get_child(ui_container_apps, 0), -1);
-
-        // } else if(current_btn_index < mid_btn_index) {
-        //     lv_obj_scroll_to_view(lv_obj_get_child(ui_container_apps, mid_btn_index + 1), LV_ANIM_OFF);
-        //     lv_obj_scroll_to_view(lv_obj_get_child(ui_container_apps, mid_btn_index), LV_ANIM_ON);
-        //     lv_obj_move_to_index(lv_obj_get_child(ui_container_apps, -1), 0);
-        // }
-
+        /* One timeline drives the row scroll and both cards' scale/opacity
+         * (see selection_start). */
+        selection_start(ui_container_apps, g_sel.to_btn, btn);
         lv_label_set_text(ui_label_app, lv_event_get_user_data(event));
     } else if(code == LV_EVENT_CLICKED) {
         struct pgs_application * app = lv_event_get_user_data(event);
@@ -382,6 +585,13 @@ static void apps_register(const struct pgs_app_item * item)
     lv_obj_add_event_cb(app->button, apps_event_cb, LV_EVENT_KEY, NULL);
     lv_obj_set_size(app->button, 96, 96);
     lv_obj_set_style_bg_opa(app->button, LV_OPA_0, LV_PART_MAIN);
+    /* selection_start() owns the row scroll - LVGL's focus auto-scroll would
+     * fight it. */
+    lv_obj_clear_flag(app->button, LV_OBJ_FLAG_SCROLL_ON_FOCUS);
+
+    /* Cards start in the neighbor look; selection_start() animates the
+     * outgoing/incoming pair whenever the focus moves. */
+    card_look(app->button, false);
 
     LV_IMG_DECLARE(icon_app);
 
@@ -418,14 +628,25 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     lv_obj_set_style_bg_opa(ui_container, LV_OPA_COVER, 0);
     lv_obj_clear_flag(ui_container, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 
-    LV_IMG_DECLARE(img_bg);
-    ui_img_bg = lv_image_create(ui_container);
-    lv_image_set_src(ui_img_bg, &img_bg);
-    lv_obj_set_width(ui_img_bg, LV_SIZE_CONTENT);
-    lv_obj_set_height(ui_img_bg, LV_SIZE_CONTENT);
-    lv_obj_set_x(ui_img_bg, 0);
-    lv_obj_set_y(ui_img_bg, 0);
-    lv_obj_set_align(ui_img_bg, LV_ALIGN_CENTER);
+    ui_img_bg = create_video_background();
+    if(ui_img_bg == NULL) {
+        LV_IMG_DECLARE(img_bg);
+        ui_img_bg = lv_image_create(ui_container);
+        lv_image_set_src(ui_img_bg, &img_bg);
+        lv_obj_set_width(ui_img_bg, LV_SIZE_CONTENT);
+        lv_obj_set_height(ui_img_bg, LV_SIZE_CONTENT);
+        lv_obj_set_x(ui_img_bg, 0);
+        lv_obj_set_y(ui_img_bg, 0);
+        lv_obj_set_align(ui_img_bg, LV_ALIGN_CENTER);
+    }
+
+    int screen_h = lv_disp_get_ver_res(lv_disp_get_default());
+
+    char divider_name[64];
+    lv_snprintf(divider_name, sizeof(divider_name), "divider_%d.png",
+                lv_disp_get_hor_res(lv_disp_get_default()));
+    create_menu_image(divider_name, 0, 0);
+    create_menu_image(divider_name, 0, screen_h - 3);
 
     ui_label_app = lv_label_create(ui_container);
     lv_obj_set_width(ui_label_app, LV_SIZE_CONTENT);
@@ -440,17 +661,43 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
 
     ui_container_apps = lv_obj_create(ui_container);
     lv_obj_set_width(ui_container_apps, 536);
-    lv_obj_set_height(ui_container_apps, 96);
+    /* Row geometry (screen 536x240):
+     *   the row is a scrollable container, so it clips its children to its
+     *   own area. The selected card is scaled to ~104 px and lifted 12 px,
+     *   occupying y=55..159 - a 96 px tall row would clip its top. So the
+     *   row is made 136 px tall (y=51..187) with symmetric 20 px padding:
+     *   the 96 px cards still center on y=119 (51+20+48) and the enlarged
+     *   card has room to overflow without being cut. */
+    lv_obj_set_height(ui_container_apps, 136);
     lv_obj_set_scrollbar_mode(ui_container_apps, LV_SCROLLBAR_MODE_OFF);
-    lv_obj_set_scroll_snap_x(ui_container_apps, LV_SCROLL_SNAP_CENTER);
+    /* clip_corner only rounds corners; it does NOT stop the scroll container
+     * from clipping children - the taller row above (136 px + 20 px padding)
+     * is what actually keeps the enlarged selected card whole. This stays
+     * false purely so no corner shape is drawn around the row. */
+    lv_obj_set_style_clip_corner(ui_container_apps, false, LV_PART_MAIN);
+    /* No scroll snap: the selection timeline (selection_start) already lands
+     * on the exact centering offset, and LVGL's snap-to-center would then
+     * re-scroll ("rubber-band") away from it after every scroll end. */
     lv_obj_set_style_bg_opa(ui_container_apps, LV_OPA_0, LV_PART_MAIN);
     lv_obj_set_style_bg_color(ui_container_apps, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(ui_container_apps, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_column(ui_container_apps, 48, LV_PART_MAIN);
+    /* Half-a-card side padding: without it the scroll range ends before the
+     * first/last card can reach the row center, so selecting an edge card
+     * would scale it in place without ever sliding it to the middle. */
+    lv_obj_set_style_pad_left(ui_container_apps, (536 - 96) / 2, LV_PART_MAIN);
+    lv_obj_set_style_pad_right(ui_container_apps, (536 - 96) / 2, LV_PART_MAIN);
+    lv_obj_set_style_pad_top(ui_container_apps, 20, LV_PART_MAIN);
+    lv_obj_set_style_pad_bottom(ui_container_apps, 20, LV_PART_MAIN);
     lv_obj_set_x(ui_container_apps, 0);
-    lv_obj_set_y(ui_container_apps, 71);
+    lv_obj_set_y(ui_container_apps, 51);
     lv_obj_set_flex_flow(ui_container_apps, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(ui_container_apps, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    /* START, not CENTER: a centered flex row puts overflowed children at
+     * negative x, and LVGL clamps scroll targets there to zero - the row
+     * could then never be scrolled to bring a left-side card to the
+     * center. With START everything has x >= 0 and scrolling is always
+     * expressible; the initial view is centered by scroll_to_view() below. */
+    lv_obj_set_flex_align(ui_container_apps, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
     bool jump                  = false;
     struct pgs_app_item * apps = NULL;
@@ -518,7 +765,20 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     for(uint32_t i = 0; i < mid_btn_index; i++) {
         lv_obj_move_to_index(lv_obj_get_child(ui_container_apps, -1), 0);
     }
-    lv_obj_scroll_to_view(lv_obj_get_child(ui_container_apps, mid_btn_index), LV_ANIM_OFF);
+    lv_obj_t * mid_btn = lv_obj_get_child(ui_container_apps, mid_btn_index);
+    /* Center the initial selection (scroll_to_view() would only scroll it
+     * into view, not to the middle of the row). */
+    lv_obj_update_layout(ui_container_apps);
+    lv_obj_scroll_to_x(ui_container_apps,
+                       scroll_centering(ui_container_apps, mid_btn), LV_ANIM_OFF);
+
+    /* Put the keyboard focus on the initial selection (the FOCUSED event is
+     * ignored while menu_ui_ready is still false), then settle the visuals
+     * into the selected look - no transition. */
+    lv_group_focus_obj(mid_btn);
+    card_look(mid_btn, true);
+    g_sel.to_btn = mid_btn;
+    menu_ui_ready = true;
 
     struct pgs_application * app = PGS_DLIST_ENTRY_FIRST(&global_list, struct pgs_application, list);
     lv_label_set_text(ui_label_app, app->name);

@@ -37,12 +37,18 @@ print("connected", w, h)
 
 px1 = grab_pixels(s, w, h)
 print("frame A:", region_hash(px1, w), len(px1), "bytes")
+s.close()
 
+# NOTE: x11vnc serves a cached snapshot to long-lived connections when the
+# screen updates continuously (e.g. the menu video background), so each grab
+# MUST use a fresh connection to reflect the current framebuffer.
+s, _, _, _ = vncio.handshake()
 vncio.send_keys(s, ["right", "right", "return"])
 time.sleep(1.0)
 
 px2 = grab_pixels(s, w, h)
 print("frame B:", region_hash(px2, w), len(px2), "bytes")
+s.close()
 
 print("REGION CHANGED:", region_hash(px1, w) != region_hash(px2, w))
 # also save both for visual check
@@ -51,4 +57,3 @@ for tag, px in (("a", px1), ("b", px2)):
         f.write(("P6\n%d %d\n255\n" % (w, h)).encode())
         for i in range(0, len(px), 4):
             f.write(px[i:i + 3])
-s.close()

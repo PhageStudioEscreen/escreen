@@ -119,6 +119,29 @@ if(PC_SIM)
     pkg_check_modules(SDL2 REQUIRED sdl2)
     pkg_check_modules(DBUS REQUIRED dbus-1)
     pkg_check_modules(FREETYPE2 REQUIRED freetype2)
+    # Optional: enables the menu video background (LV_USE_FFMPEG in apps/lv_conf.h).
+    # Host without libav*-dev still builds; the menu falls back to a static
+    # background. Install with:
+    #   sudo apt install libavcodec-dev libavformat-dev libswscale-dev
+    # libavutil is listed explicitly: lv_ffmpeg.c uses av_strerror from it and
+    # modern --as-needed linkers require the depending lib on the command line.
+    #
+    # DEFAULT OFF: decoding through LVGL's lv_ffmpeg against the host ffmpeg
+    # (4.4 on Ubuntu 22.04) corrupts the heap - glibc aborts with
+    # "corrupted double-linked list" / "smallbin double linked list corrupted"
+    # from avcodec_flush_buffers, with any input file (also lavfi testsrc).
+    # The target build (Buildroot ffmpeg, keyboard app) is unaffected.
+    # Turn it on once that is fixed:  cmake -DPGS_SIM_FFMPEG=ON ...
+    option(PGS_SIM_FFMPEG "Enable the LVGL ffmpeg video background in the PC simulator" OFF)
+    if(PGS_SIM_FFMPEG)
+        pkg_check_modules(FFMPEG libavcodec libavformat libswscale libavutil)
+        if(FFMPEG_FOUND)
+            message(STATUS "pgs: PGS_SIM_FFMPEG=ON - PC_SIM video background enabled")
+            list(APPEND PGS_C_FLAGS -DPGS_SIM_FFMPEG=1)
+        else()
+            message(WARNING "pgs: PGS_SIM_FFMPEG=ON but ffmpeg dev libraries were not found")
+        endif()
+    endif()
     list(APPEND PGS_BASE_INCLUDES ${SDL2_INCLUDE_DIRS})
     list(APPEND PGS_BASE_INCLUDES ${DBUS_INCLUDE_DIRS})
     list(APPEND PGS_BASE_INCLUDES ${FREETYPE2_INCLUDE_DIRS})
@@ -140,7 +163,7 @@ else()
     # disabled by PC_SIM in lv_conf.h (SDL provides window + input) and the
     # host may not carry their -dev packages.
     set(PGS_EXTERNAL_LIBS
-        m z pthread dbus-1 png jpeg freetype asound ${SDL2_LIBRARIES})
+        m z pthread dbus-1 png jpeg freetype asound ${SDL2_LIBRARIES} ${FFMPEG_LIBRARIES})
 endif()
 
 # ---- include paths shared by every target ---------------------------------------
@@ -152,7 +175,8 @@ set(PGS_BASE_INCLUDES
     ${PGS_STAGING_INCLUDES}
     ${SDL2_INCLUDE_DIRS}
     ${DBUS_INCLUDE_DIRS}
-    ${FREETYPE2_INCLUDE_DIRS})
+    ${FREETYPE2_INCLUDE_DIRS}
+    ${FFMPEG_INCLUDE_DIRS})
 
 if(PC_SIM)
     list(APPEND PGS_BASE_INCLUDES "${PGS_ROOT}/modules/cjson")

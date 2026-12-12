@@ -850,10 +850,15 @@
 /*FFmpeg library for image decoding and playing videos
  *Supports all major image formats so do not enable other image decoder with it
  *
- * PC simulator: the host usually lacks libavcodec-dev; the menu's video
- * background is a target-only feature, so disable it for PC_SIM builds. */
+ * PC simulator: enabled only when cmake detected host ffmpeg dev libraries
+ * (PGS_SIM_FFMPEG defined by cmake/pgs-config.cmake); otherwise the menu
+ * video background falls back to the static img_bg. */
 #if defined(PC_SIM) && PC_SIM
+#if defined(PGS_SIM_FFMPEG) && PGS_SIM_FFMPEG
+#define LV_USE_FFMPEG 1
+#else
 #define LV_USE_FFMPEG 0
+#endif
 #else
 #define LV_USE_FFMPEG 1
 #endif
