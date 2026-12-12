@@ -65,6 +65,39 @@ make install DESTDIR=<rootfs>
 完整构建说明(Buildroot 包集成、独立目录构建、应用子集)见
 [docs/build.md](docs/build.md)。
 
+## 本机模拟器(无开发板的 UI 预览)
+
+`PC_SIM` 构建分支用 SDL2 窗口替代 DRM/libinput,在 PC 上原生运行 menu 等应用,
+资源路径可通过环境变量覆盖(`PGS_SHARE_DIR` 指向 Buildroot target 的
+`usr/share/pgs` 即可显示真实应用列表和字体)。
+
+```sh
+make sim                                  # 主机构建 menu(默认 build-sim/)
+make sim-run                              # 本机启动(需图形会话)
+```
+
+### 浏览器查看(主机无显示器时)
+
+主机没有图形界面时,可用 Xvfb(虚拟显示)+ x11vnc + noVNC 把 SDL 窗口暴露到
+网页,局域网内任意设备用浏览器查看并操作(键盘鼠标双向):
+
+```sh
+sudo ./sim/install-sim-deps.sh            # 一次性安装依赖(需要 root)
+make sim-web                              # 启动:构建 + 虚拟显示 + VNC + 网页,
+                                          # 前台实时打印日志,Ctrl+C 全部停止
+make sim-web-detach                       # 启动后立刻返回(后台运行)
+make sim-status                           # 查看各组件状态
+make sim-stop                             # 停止全部
+```
+
+> 安全提示:默认 VNC 无密码、网页端口无认证,只应在可信局域网使用;需要认证时
+> `PGS_SIM_VNC_PASSWORD=xxx make sim-web`。
+
+> 交互说明:`make sim-web` 启动后会自动编译一个小工具把 X 焦点设到 SDL 窗口
+> (虚拟显示没有窗口管理器,不设焦点则按键/鼠标到不了窗口)。浏览器里直接点
+> 画面、按键盘即可操作;若按键失灵,手动执行
+> `.sim-run/xfocus :99 LVGL --wait 10` 重新聚焦。
+
 ## 文档
 
 | 文档 | 内容 |
