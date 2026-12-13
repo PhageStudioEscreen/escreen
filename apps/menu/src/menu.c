@@ -48,7 +48,6 @@ const char * pgs_menu_config_path(void)
 static lv_obj_t * ui_container;
 static lv_obj_t * ui_img_bg;
 static lv_obj_t * ui_container_apps;
-static lv_obj_t * ui_label_app;
 static lv_group_t * ui_group;
 static void (*ui_key_cb)(uint32_t keycode);
 
@@ -87,6 +86,24 @@ static struct _pgs_list global_list;
  * start a selection transition. The real initial selection is applied at
  * the end of pgs_apps_menu_init(). */
 static bool menu_ui_ready;
+
+/* App-name render stack: 4 black labels (diagonally offset, forming a
+ * 1 px pseudo outline / soft shadow around the glyphs) + the white
+ * foreground label. LVGL 9.2 has no native label outline, so the stack is
+ * refreshed by app_name_set_text() instead of one widget holding one text. */
+#define OUTLINE_COUNT 4
+static lv_obj_t * ui_label_app_outline[OUTLINE_COUNT];
+static lv_obj_t * ui_label_app;
+
+static void app_name_set_text(const char * text)
+{
+    /* The foreground label keeps its own LV_SIZE_CONTENT sizing and position;
+     * the outline copies just mirror its (content-sized) box so both align. */
+    lv_label_set_text(ui_label_app, text);
+    for(int i = 0; i < OUTLINE_COUNT; i++) {
+        lv_label_set_text(ui_label_app_outline[i], text);
+    }
+}
 
 struct sel_anim_ctx
 {
@@ -536,7 +553,7 @@ static void apps_event_cb(lv_event_t * event)
         /* One timeline drives the row scroll and both cards' scale/opacity
          * (see selection_start). */
         selection_start(ui_container_apps, g_sel.to_btn, btn);
-        lv_label_set_text(ui_label_app, lv_event_get_user_data(event));
+        app_name_set_text(lv_event_get_user_data(event));
     } else if(code == LV_EVENT_CLICKED) {
         struct pgs_application * app = lv_event_get_user_data(event);
 
@@ -695,8 +712,32 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     create_menu_image(divider_name, 0, 0);
     create_menu_image(divider_name, 0, screen_h - 3);
 
+    /* App name with a 1 px pseudo outline: four black copies offset by
+     * 1 px (left/right/up/down), then the white foreground on top. This
+     * LVGL 9.2 build has no native label outline; app_name_set_text()
+     * refreshes the whole stack. Created before the card row so the
+     * outlines sit above the background/scrim but under the cards. */
+    static const int8_t outline_dx[OUTLINE_COUNT] = {-1, 1, 0, 0};
+    static const int8_t outline_dy[OUTLINE_COUNT] = {0, 0, -1, 1};
+
+    for(int i = 0; i < OUTLINE_COUNT; i++) {
+        lv_obj_t * ol = lv_label_create(ui_container);
+        /* Same content box as the foreground label: all copies share the
+         * anchor (TOP_MID + x/y offset) so they stay centered together. */
+        lv_obj_set_width(ol, LV_SIZE_CONTENT);
+        lv_obj_set_height(ol, LV_SIZE_CONTENT);
+        lv_obj_set_x(ol, outline_dx[i]);
+        lv_obj_set_y(ol, 175 + outline_dy[i]);
+        lv_obj_set_align(ol, LV_ALIGN_TOP_MID);
+        lv_label_set_text(ol, "???");
+        lv_obj_set_style_text_color(ol, lv_color_black(), 0);
+        lv_obj_set_style_text_align(ol, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_text_font(ol, base_font_20, 0);
+        ui_label_app_outline[i] = ol;
+    }
+
+    /* Foreground label (created last -> on top): white, crisp. */
     ui_label_app = lv_label_create(ui_container);
-    lv_obj_add_event_cb(ui_label_app, ui_label_delete_cb, LV_EVENT_DELETE, NULL);
     lv_obj_set_width(ui_label_app, LV_SIZE_CONTENT);
     lv_obj_set_height(ui_label_app, LV_SIZE_CONTENT);
     lv_obj_set_x(ui_label_app, 0);
@@ -706,6 +747,7 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     lv_obj_set_style_text_color(ui_label_app, lv_color_hex(0xffffff), LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_align(ui_label_app, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_font(ui_label_app, base_font_20, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_add_event_cb(ui_label_app, ui_label_delete_cb, LV_EVENT_DELETE, NULL);
 
     ui_container_apps = lv_obj_create(ui_container);
     lv_obj_set_width(ui_container_apps, 536);
@@ -805,7 +847,7 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     free(apps);
 
     if(lv_obj_get_child_cnt(ui_container_apps) == 0) {
-        lv_label_set_text(ui_label_app, "???");
+        app_name_set_text("???");
         return ui_container;
     }
 
@@ -829,7 +871,7 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     menu_ui_ready = true;
 
     struct pgs_application * app = PGS_DLIST_ENTRY_FIRST(&global_list, struct pgs_application, list);
-    lv_label_set_text(ui_label_app, app->name);
+    app_name_set_text(app->name);
 
 #if !(defined(PC_SIM) && PC_SIM)
     /* PC simulator: skip the auto handover to a saved app. On target this
