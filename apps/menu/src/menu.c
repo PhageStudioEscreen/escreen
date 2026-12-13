@@ -75,6 +75,13 @@ static struct _pgs_list global_list;
 #define CARD_SCALE_SELECTED 277  /* 104/96 px */
 #define CARD_OPA_NEIGHBOR   158  /* ~62% */
 #define CARD_OPA_SELECTED   LV_OPA_COVER
+
+/* Press feedback: the selected card shrinks to ~90% while held, then springs
+ * back with an ease-out curve on release. PRESS_MS is the fast shrink-down;
+ * SPRING_MS is the slightly slower, softer return. */
+#define PRESS_SCALE  250   /* ~90% of selected (277 * 0.9 ~= 250) */
+#define PRESS_MS     80
+#define SPRING_MS    180
 #define CARD_Y_LIFT         (-12)  /* selected card lifted above the middle */
 
 /* Whole selection timeline: row scroll + both cards' scale/opacity on one
@@ -394,6 +401,8 @@ static int32_t scroll_centering(lv_obj_t * row, lv_obj_t * btn)
     return btn_c - lv_obj_get_width(row) / 2;
 }
 
+static void press_anim_exec(void * var, int32_t v);  /* fwd decl: used in selection_start */
+
 static void sel_anim_exec(void * var, int32_t v)
 {
     struct sel_anim_ctx * c = var;
@@ -446,6 +455,14 @@ static void selection_start(lv_obj_t * row, lv_obj_t * from_btn, lv_obj_t * to_b
     /* Stop the previous card's breathing before it gets demoted to the
      * neighbor look - breath_stop() snaps the opacity back first. */
     breath_stop();
+
+    /* Kill any running press-feedback spring on the OLD selected card:
+     * if the user was holding it when the selection moved (e.g. via a
+     * remote key while the finger was still down), the shrink animation
+     * would fight the selection timeline's scale. */
+    if(g_sel.to_btn != NULL) {
+        lv_anim_del(g_sel.to_btn, press_anim_exec);
+    }
 
     /* Settle the previous endpoints first, but only AFTER a layout pass:
      * the flex layout re-computes every child's y, so any lift applied by
@@ -798,6 +815,15 @@ static bool load_app_item(const char * path, const char * dir_name, const char *
     return true;
 }
 
+/* Press-feedback scale animation: drives transform_scale_x/y on the button.
+ * The value space is LV_SCALE_NONE=256 scaled (same units as card_look). */
+static void press_anim_exec(void * var, int32_t v)
+{
+    lv_obj_t * btn = var;
+    lv_obj_set_style_transform_scale_x(btn, v, 0);
+    lv_obj_set_style_transform_scale_y(btn, v, 0);
+}
+
 static void apps_event_cb(lv_event_t * event)
 {
     // lv_obj_t * current_btn = lv_event_get_current_target(event);
@@ -824,6 +850,40 @@ static void apps_event_cb(lv_event_t * event)
             }
         }
         pos_dots_update(idx);
+    } else if(code == LV_EVENT_PRESSED) {
+        /* Press feedback: shrink the selected card slightly while held.
+         * Only react if this button is the current selection - pressing a
+         * neighbor would fight the selection timeline's scale animation. */
+        lv_obj_t * btn = lv_event_get_current_target(event);
+        if(!menu_ui_ready || btn != g_sel.to_btn) return;
+
+        /* Kill any running spring-back from a previous press. */
+        lv_anim_del(btn, press_anim_exec);
+
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, btn);
+        lv_anim_set_exec_cb(&a, press_anim_exec);
+        lv_anim_set_values(&a, CARD_SCALE_SELECTED, PRESS_SCALE);
+        lv_anim_set_time(&a, PRESS_MS);
+        lv_anim_set_path_cb(&a, lv_anim_path_linear);
+        lv_anim_start(&a);
+    } else if(code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        /* Spring back to the selected size. */
+        lv_obj_t * btn = lv_event_get_current_target(event);
+        if(!menu_ui_ready || btn != g_sel.to_btn) return;
+
+        lv_anim_del(btn, press_anim_exec);
+
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, btn);
+        lv_anim_set_exec_cb(&a, press_anim_exec);
+        lv_anim_set_values(&a, PRESS_SCALE, CARD_SCALE_SELECTED);
+        lv_anim_set_time(&a, SPRING_MS);
+        /* ease-out cubic for a soft landing */
+        lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+        lv_anim_start(&a);
     } else if(code == LV_EVENT_CLICKED) {
         struct pgs_application * app = lv_event_get_user_data(event);
 
@@ -926,6 +986,12 @@ static void apps_register(const struct pgs_app_item * item)
     lv_obj_add_event_cb(app->button, apps_event_cb, LV_EVENT_FOCUSED, app);
     lv_obj_add_event_cb(app->button, apps_event_cb, LV_EVENT_CLICKED, app);
     lv_obj_add_event_cb(app->button, apps_event_cb, LV_EVENT_KEY, NULL);
+    /* Press feedback: shrink the card while held, spring it back on release.
+     * Only the selected card reacts (a neighbor press would fight the
+     * selection timeline's scale animation). */
+    lv_obj_add_event_cb(app->button, apps_event_cb, LV_EVENT_PRESSED, app);
+    lv_obj_add_event_cb(app->button, apps_event_cb, LV_EVENT_RELEASED, app);
+    lv_obj_add_event_cb(app->button, apps_event_cb, LV_EVENT_PRESS_LOST, app);
     lv_obj_set_size(app->button, 96, 96);
     lv_obj_set_style_bg_opa(app->button, LV_OPA_0, LV_PART_MAIN);
     /* selection_start() owns the row scroll - LVGL's focus auto-scroll would
