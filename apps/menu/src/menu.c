@@ -555,6 +555,18 @@ static void apps_event_cb(lv_event_t * event)
     }
 }
 
+/* Shutdown guard: during lv_deinit() (window close / timeout exit) the app
+ * buttons are removed from the group one by one, and each removal fires a
+ * FOCUSED event on the next focused button. The widgets that handler uses
+ * (the label, the card row) may already be destroyed by then - a
+ * use-after-free caught by ASan at exit. Clearing the ready flag from the
+ * label's own delete event makes every later event bail out early. */
+static void ui_label_delete_cb(lv_event_t * e)
+{
+    (void)e;
+    menu_ui_ready = false;
+}
+
 static void apps_register(const struct pgs_app_item * item)
 {
     struct pgs_application * app = lv_malloc(sizeof(struct pgs_application));
@@ -649,6 +661,7 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     create_menu_image(divider_name, 0, screen_h - 3);
 
     ui_label_app = lv_label_create(ui_container);
+    lv_obj_add_event_cb(ui_label_app, ui_label_delete_cb, LV_EVENT_DELETE, NULL);
     lv_obj_set_width(ui_label_app, LV_SIZE_CONTENT);
     lv_obj_set_height(ui_label_app, LV_SIZE_CONTENT);
     lv_obj_set_x(ui_label_app, 0);
