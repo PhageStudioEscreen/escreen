@@ -87,13 +87,22 @@ static struct _pgs_list global_list;
  * the end of pgs_apps_menu_init(). */
 static bool menu_ui_ready;
 
-/* App-name render stack: 4 black labels (diagonally offset, forming a
- * 1 px pseudo outline / soft shadow around the glyphs) + the white
- * foreground label. LVGL 9.2 has no native label outline, so the stack is
- * refreshed by app_name_set_text() instead of one widget holding one text. */
+/* App-name render stack: 4 black labels (offset 1 px L/R/U/D, forming a
+ * pseudo outline / soft shadow around the glyphs) + the white foreground
+ * label. LVGL 9.2 has no native label outline, so the stack is refreshed by
+ * app_name_set_text() instead of one widget holding one text. */
 #define OUTLINE_COUNT 4
+#define APP_NAME_Y 175 /* label top edge; matches the card-row geometry */
+static const int8_t OUTLINE_DX[OUTLINE_COUNT] = {-1, 1, 0, 0};
+static const int8_t OUTLINE_DY[OUTLINE_COUNT] = {0, 0, -1, 1};
 static lv_obj_t * ui_label_app_outline[OUTLINE_COUNT];
 static lv_obj_t * ui_label_app;
+
+/* Name-change transition state: the stack content is g_name_shown (pointer
+ * compare; the names are stable strdup()s owned by the app entries), and a
+ * running transition targets g_name_pending until it swaps at its midpoint. */
+static const char * g_name_shown;
+static const char * g_name_pending;
 
 static void app_name_set_text(const char * text)
 {
@@ -103,6 +112,98 @@ static void app_name_set_text(const char * text)
     for(int i = 0; i < OUTLINE_COUNT; i++) {
         lv_label_set_text(ui_label_app_outline[i], text);
     }
+    g_name_shown = text;
+}
+
+/* Put the stack back to its resting look (fully opaque, no sink) - used to
+ * abort/cancel a running transition. */
+static void app_name_settle(void)
+{
+    for(int i = 0; i < OUTLINE_COUNT; i++) {
+        lv_obj_set_style_text_opa(ui_label_app_outline[i], LV_OPA_COVER, 0);
+        lv_obj_set_y(ui_label_app_outline[i], APP_NAME_Y + OUTLINE_DY[i]);
+    }
+    lv_obj_set_style_text_opa(ui_label_app, LV_OPA_COVER, 0);
+    lv_obj_set_y(ui_label_app, APP_NAME_Y);
+}
+
+/* ---- name transition timeline ---------------------------------------------
+ * Fades the whole stack out while sinking it 6 px, swaps the text at the
+ * invisible midpoint, then fades back in - one lv_anim clock, same 240 ms as
+ * the card timeline, so the name stays in step with the carousel. */
+#define NAME_ANIM_MS SEL_MS_MOVE
+#define NAME_ANIM_SINK 6
+
+static void name_anim_exec(void * var, int32_t v)
+{
+    (void)var;
+
+    /* v is elapsed ms on the NAME_ANIM_MS timeline (linear path). */
+    int32_t p = v * 1000 / NAME_ANIM_MS;
+    if(p > 1000) p = 1000;
+
+    int32_t opa;   /* thousandths */
+    int32_t y_ofs;
+
+    if(p <= 500) {
+        opa   = 1000 - p * 2;                 /* 1000 -> 0 */
+        y_ofs = p * NAME_ANIM_SINK / 500;     /* 0 -> 6   */
+    }
+    else {
+        int32_t q = p - 500;
+        opa   = q * 2;                        /* 0 -> 1000 */
+        y_ofs = NAME_ANIM_SINK - q * NAME_ANIM_SINK / 500;
+
+        /* swap exactly once, at the invisible midpoint */
+        if(g_name_pending != NULL) {
+            app_name_set_text(g_name_pending);
+            g_name_pending = NULL;
+        }
+    }
+
+    lv_opa_t opa8 = (lv_opa_t)(opa * LV_OPA_COVER / 1000);
+    lv_obj_set_style_text_opa(ui_label_app, opa8, 0);
+    for(int i = 0; i < OUTLINE_COUNT; i++) {
+        lv_obj_set_style_text_opa(ui_label_app_outline[i], opa8, 0);
+    }
+    lv_obj_set_y(ui_label_app, APP_NAME_Y + y_ofs);
+    for(int i = 0; i < OUTLINE_COUNT; i++) {
+        lv_obj_set_y(ui_label_app_outline[i], APP_NAME_Y + OUTLINE_DY[i] + y_ofs);
+    }
+}
+
+/* Kick off (or retime) a name transition from a FOCUSED event. */
+static void app_name_switch(const char * text)
+{
+    if(text == NULL) return;
+
+    if(text == g_name_shown) {
+        /* Already showing this name: cancel any in-flight transition and
+         * settle back to the resting look. */
+        g_name_pending = NULL;
+        lv_anim_del(ui_label_app, name_anim_exec);
+        app_name_settle();
+        return;
+    }
+    if(text == g_name_pending) {
+        /* Already heading to this name: just let the running clock continue. */
+        return;
+    }
+
+    /* New target. Drop any running anim so two execs never interleave; if
+     * the old one had not swapped yet the label still shows g_name_shown,
+     * which is exactly where the new fade starts from. */
+    lv_anim_del(ui_label_app, name_anim_exec);
+    g_name_pending = text;
+
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, ui_label_app);
+    lv_anim_set_exec_cb(&a, name_anim_exec);
+    lv_anim_set_values(&a, 0, NAME_ANIM_MS);
+    lv_anim_set_time(&a, NAME_ANIM_MS);
+    lv_anim_set_path_cb(&a, lv_anim_path_linear);
+    lv_anim_start(&a);
 }
 
 struct sel_anim_ctx
@@ -551,9 +652,10 @@ static void apps_event_cb(lv_event_t * event)
         if(!menu_ui_ready) return;   /* registration-time auto-focus, see above */
 
         /* One timeline drives the row scroll and both cards' scale/opacity
-         * (see selection_start). */
+         * (see selection_start); the app name runs its own matching fade
+         * transition (app_name_switch) on the same 240 ms clock. */
         selection_start(ui_container_apps, g_sel.to_btn, btn);
-        app_name_set_text(lv_event_get_user_data(event));
+        app_name_switch(lv_event_get_user_data(event));
     } else if(code == LV_EVENT_CLICKED) {
         struct pgs_application * app = lv_event_get_user_data(event);
 
@@ -717,17 +819,14 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
      * LVGL 9.2 build has no native label outline; app_name_set_text()
      * refreshes the whole stack. Created before the card row so the
      * outlines sit above the background/scrim but under the cards. */
-    static const int8_t outline_dx[OUTLINE_COUNT] = {-1, 1, 0, 0};
-    static const int8_t outline_dy[OUTLINE_COUNT] = {0, 0, -1, 1};
-
     for(int i = 0; i < OUTLINE_COUNT; i++) {
         lv_obj_t * ol = lv_label_create(ui_container);
         /* Same content box as the foreground label: all copies share the
          * anchor (TOP_MID + x/y offset) so they stay centered together. */
         lv_obj_set_width(ol, LV_SIZE_CONTENT);
         lv_obj_set_height(ol, LV_SIZE_CONTENT);
-        lv_obj_set_x(ol, outline_dx[i]);
-        lv_obj_set_y(ol, 175 + outline_dy[i]);
+        lv_obj_set_x(ol, OUTLINE_DX[i]);
+        lv_obj_set_y(ol, APP_NAME_Y + OUTLINE_DY[i]);
         lv_obj_set_align(ol, LV_ALIGN_TOP_MID);
         lv_label_set_text(ol, "???");
         lv_obj_set_style_text_color(ol, lv_color_black(), 0);
@@ -741,7 +840,7 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     lv_obj_set_width(ui_label_app, LV_SIZE_CONTENT);
     lv_obj_set_height(ui_label_app, LV_SIZE_CONTENT);
     lv_obj_set_x(ui_label_app, 0);
-    lv_obj_set_y(ui_label_app, 175);
+    lv_obj_set_y(ui_label_app, APP_NAME_Y);
     lv_obj_set_align(ui_label_app, LV_ALIGN_TOP_MID);
     lv_label_set_text(ui_label_app, "???");
     lv_obj_set_style_text_color(ui_label_app, lv_color_hex(0xffffff), LV_PART_MAIN | LV_STATE_DEFAULT);
