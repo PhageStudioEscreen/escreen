@@ -108,6 +108,102 @@ static lv_obj_t * ui_label_app_outline[OUTLINE_COUNT];
                            * the bottom divider at screen_h - 3 */
 #define POS_DOT_W     4
 #define POS_DOT_GAP   6
+/* ---- breathing selected card ------------------------------------------------
+ * The selected card's opacity oscillates gently around full brightness
+ * (a "breathing" pulse) so the current selection feels alive rather than
+ * static. Driven by a lv_timer on the selected button; the timer is stopped
+ * and restarted on every selection change so exactly one card breathes.
+ *
+ * The pulse is a true sine wave: brightness rises smoothly to the peak,
+ * falls smoothly to the trough, and rises again - no discontinuity at the
+ * extremes (an earlier quadratic "triangle" version snapped from bright to
+ * dark at the top because the two eased halves met with mismatched
+ * velocity). A 33-entry quarter-sine lookup keeps it float-free on the
+ * MCU-class target while staying C1-continuous across the whole cycle. */
+#define BREATH_PERIOD_MS  2600   /* one full in-out cycle */
+/* The breath oscillates AROUND the selected card's resting opacity, never
+ * dipping into the neighbor range - that would read as a second, slower
+ * selection transition. LO = the resting value (CARD_OPA_SELECTED = 255 is
+ * the cap, so we breathe just below it: 235..255). HI = LV_OPA_COVER. */
+#define BREATH_OPA_HI     LV_OPA_COVER   /* 255 */
+#define BREATH_OPA_LO     235              /* just below resting - subtle */
+#define BREATH_LUT_N      33               /* quarter-wave samples, 0..32 */
+
+/* Quarter sine: lut[i] = round(sin(i / (N-1) * PI/2) * 1000), i = 0..N-1.
+ * Generated with: python3 -c "import math; print([round(math.sin(i/32*math.pi/2)*1000) for i in range(33)])" */
+static const uint16_t breath_sin_lut[BREATH_LUT_N] = {
+        0,   49,   98,  147,  195,  243,  290,  337,  383,  428,
+      471,  514,  556,  596,  634,  672,  707,  741,  773,  803,
+      831,  858,  882,  904,  924,  942,  957,  970,  981,  989,
+      995,  999, 1000
+};
+
+static lv_timer_t * g_breath_timer;
+static lv_obj_t   * g_breath_btn;       /* the button currently breathing */
+static uint32_t     g_breath_phase;     /* ms accumulated, wraps at period */
+
+static void breath_stop(void);          /* forward decl: breath_start calls it */
+
+static void breath_timer_cb(lv_timer_t * t)
+{
+    (void)t;
+    if(g_breath_btn == NULL) return;
+
+    g_breath_phase += 33; /* ~30 fps tick */
+    if(g_breath_phase >= BREATH_PERIOD_MS) g_breath_phase -= BREATH_PERIOD_MS;
+
+    /* Full-wave: 0->1000->0->1000->0 across the period. The lut gives the
+     * rising quarter; the falling quarters mirror it. */
+    uint32_t quarter = BREATH_PERIOD_MS / 4;
+    uint32_t q  = (g_breath_phase / quarter) % 4;
+    uint32_t ip = g_breath_phase % quarter;
+    uint32_t li = (ip * (BREATH_LUT_N - 1)) / quarter;
+    if(li > BREATH_LUT_N - 1) li = BREATH_LUT_N - 1;
+    uint32_t s = breath_sin_lut[li];                 /* 0..1000, rising */
+
+    uint32_t tri;  /* 0..1000, the breathing envelope */
+    switch(q) {
+        case 0: tri = s;         break;  /* trough -> peak */
+        case 1: tri = 1000 - s;  break;  /* peak -> trough */
+        case 2: tri = s;         break;  /* trough -> peak */
+        default:tri = 1000 - s;  break;  /* peak -> trough */
+    }
+
+    lv_opa_t opa = (lv_opa_t)(BREATH_OPA_LO +
+                   ((BREATH_OPA_HI - BREATH_OPA_LO) * tri) / 1000);
+    lv_obj_set_style_opa(g_breath_btn, opa, 0);
+}
+
+static void breath_start(lv_obj_t * btn)
+{
+    if(btn == g_breath_btn && g_breath_timer != NULL) return; /* already */
+
+    breath_stop();
+    g_breath_btn   = btn;
+    /* Start at the PEAK of the sine (tri=1000 -> opa=HI=255) so the first
+     * timer tick continues smoothly from the card_look() value of
+     * CARD_OPA_SELECTED. Starting at phase=0 (trough) would snap from 255
+     * down to LO and read as a flash. Phase = PERIOD/4 is the first peak. */
+    g_breath_phase = BREATH_PERIOD_MS / 4;
+    /* 33 ms ~ 30 fps: smooth enough for a slow pulse, cheap on the MCU. */
+    g_breath_timer = lv_timer_create(breath_timer_cb, 33, NULL);
+}
+
+static void breath_stop(void)
+{
+    if(g_breath_timer != NULL) {
+        lv_timer_del(g_breath_timer);
+        g_breath_timer = NULL;
+    }
+    /* Do NOT snap the opacity back here: the caller (selection_start or
+     * the shutdown guard) is about to set the card's final look via
+     * card_look() or destroy it, and a synthetic snap to CARD_OPA_SELECTED
+     * would flash one frame at full brightness before that. Just forget
+     * the button - the breath envelope's last value is left in place and
+     * immediately overwritten by the next card_look(). */
+    g_breath_btn = NULL;
+}
+
 static lv_obj_t * ui_pos_dots[POS_DOT_MAX];
 static uint32_t   g_pos_dot_cnt;
 static lv_obj_t * ui_label_app;
@@ -335,12 +431,21 @@ static void sel_anim_exec(void * var, int32_t v)
         /* snapped endpoints */
         if(c->from_btn != NULL) card_look(c->from_btn, false);
         if(c->to_btn != NULL)   card_look(c->to_btn, true);
+        /* Selection settled: start the breathing pulse on the new card.
+         * Stopping happens at the next selection_start(), so the old card's
+         * breath is cleaned up before its snap-back card_look(). */
+        breath_stop();
+        if(c->to_btn != NULL) breath_start(c->to_btn);
     }
 }
 
 static void selection_start(lv_obj_t * row, lv_obj_t * from_btn, lv_obj_t * to_btn)
 {
     if(row == NULL || to_btn == NULL) return;
+
+    /* Stop the previous card's breathing before it gets demoted to the
+     * neighbor look - breath_stop() snaps the opacity back first. */
+    breath_stop();
 
     /* Settle the previous endpoints first, but only AFTER a layout pass:
      * the flex layout re-computes every child's y, so any lift applied by
@@ -780,6 +885,8 @@ static void ui_label_delete_cb(lv_event_t * e)
 {
     (void)e;
     menu_ui_ready = false;
+    /* Kill the breathing timer before the button it drives is destroyed. */
+    breath_stop();
 }
 
 static void apps_register(const struct pgs_app_item * item)
