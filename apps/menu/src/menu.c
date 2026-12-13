@@ -292,6 +292,39 @@ static lv_obj_t * create_video_background(void)
 #endif
 }
 
+/* Bottom vignette (scrim): darken the lower band of the background so the
+ * app name, the bottom divider and the lower card edges stay readable on
+ * bright frames. Vertical two-stop gradient - fully transparent at the top
+ * edge of the band ramping to ~75% black at the screen bottom. Must be
+ * created after the background and before the label/card row: creation
+ * order = z-order inside ui_container. Works for the static-image fallback
+ * too. */
+static lv_obj_t * create_bottom_scrim(void)
+{
+    int w = lv_disp_get_hor_res(lv_disp_get_default());
+    int h = lv_disp_get_ver_res(lv_disp_get_default());
+    const int scrim_h = 96;
+
+    if(scrim_h > h) {
+        return NULL;
+    }
+
+    lv_obj_t * scrim = lv_obj_create(ui_container);
+    lv_obj_remove_style_all(scrim);
+    lv_obj_set_size(scrim, w, scrim_h);
+    lv_obj_set_pos(scrim, 0, h - scrim_h);
+
+    lv_obj_set_style_bg_opa(scrim, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(scrim, lv_color_black(), 0);      /* top stop */
+    lv_obj_set_style_bg_grad_color(scrim, lv_color_black(), 0); /* bottom stop */
+    lv_obj_set_style_bg_main_opa(scrim, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_bg_grad_opa(scrim, 191, 0);
+    lv_obj_set_style_bg_grad_dir(scrim, LV_GRAD_DIR_VER, 0);
+
+    lv_obj_clear_flag(scrim, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    return scrim;
+}
+
 static void to_uppercase(char * str)
 {
     while(*str) {
@@ -653,6 +686,8 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     }
 
     int screen_h = lv_disp_get_ver_res(lv_disp_get_default());
+
+    create_bottom_scrim();
 
     char divider_name[64];
     lv_snprintf(divider_name, sizeof(divider_name), "divider_%d.png",
