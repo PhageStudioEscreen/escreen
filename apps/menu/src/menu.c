@@ -98,6 +98,18 @@ static bool menu_ui_ready;
 static const int8_t OUTLINE_DX[OUTLINE_COUNT] = {-1, 1, 0, 0};
 static const int8_t OUTLINE_DY[OUTLINE_COUNT] = {0, 0, -1, 1};
 static lv_obj_t * ui_label_app_outline[OUTLINE_COUNT];
+
+/* Position indicator: one small dot under the carousel showing WHICH card is
+ * selected (window-page style cue without the "6/9" digits). Dots are static
+ * per row; only brightness follows the selection. Skipped for single-app or
+ * oversized (> POS_DOT_MAX) rows. */
+#define POS_DOT_MAX   12
+#define POS_DOT_Y     208 /* clear of the name glyphs + outline (<= 200) and
+                           * the bottom divider at screen_h - 3 */
+#define POS_DOT_W     4
+#define POS_DOT_GAP   6
+static lv_obj_t * ui_pos_dots[POS_DOT_MAX];
+static uint32_t   g_pos_dot_cnt;
 static lv_obj_t * ui_label_app;
 static lv_obj_t * ui_label_app_sub;
 
@@ -236,6 +248,42 @@ static void card_look(lv_obj_t * btn, bool selected)
      * the app-name label underneath it. */
     lv_obj_set_y(btn, selected ? CARD_Y_LIFT : 0);
     lv_obj_set_style_opa(btn, opa, 0);
+}
+
+/* ---- position dots ---------------------------------------------------------
+ * One dot per card under the carousel (only for rows with 2..POS_DOT_MAX
+ * cards). The dot of the selected card is bright, all others dim - a window-
+ * page style position cue. Dots are static (created once); only their
+ * brightness changes with the selection. */
+static void pos_dots_create(uint32_t n_cards)
+{
+    if(n_cards < 2 || n_cards > POS_DOT_MAX) return; /* nothing / overflow: skip */
+
+    const int32_t total_w = POS_DOT_W * n_cards + POS_DOT_GAP * (n_cards - 1);
+    const int32_t row_w   = lv_obj_get_width(ui_container_apps);
+    const int32_t start_x = (row_w - total_w) / 2;
+
+    for(uint32_t i = 0; i < n_cards; i++) {
+        lv_obj_t * dot = lv_obj_create(ui_container);
+        lv_obj_remove_style_all(dot);
+        lv_obj_set_size(dot, POS_DOT_W, POS_DOT_W);
+        lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(dot, lv_color_hex(0xffffff), 0);
+        lv_obj_set_style_bg_opa(dot, i == 0 ? LV_OPA_COVER : 80, 0);
+        lv_obj_set_pos(dot, start_x + i * (POS_DOT_W + POS_DOT_GAP), POS_DOT_Y);
+        lv_obj_clear_flag(dot, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        ui_pos_dots[i] = dot;
+    }
+    g_pos_dot_cnt = n_cards;
+}
+
+/* Light dot `sel` (the currently selected card's position, 0-based). */
+static void pos_dots_update(uint32_t sel)
+{
+    if(g_pos_dot_cnt < 2 || sel >= g_pos_dot_cnt) return;
+    for(uint32_t i = 0; i < g_pos_dot_cnt; i++) {
+        lv_obj_set_style_bg_opa(ui_pos_dots[i], i == sel ? LV_OPA_COVER : 80, 0);
+    }
 }
 
 /* Scroll position that centers `btn` in the row. lv_obj_get_x() reports the
@@ -661,6 +709,16 @@ static void apps_event_cb(lv_event_t * event)
         selection_start(ui_container_apps, g_sel.to_btn, btn);
         app_name_switch(app->name);
         lv_label_set_text(ui_label_app_sub, app->subtitle != NULL ? app->subtitle : "");
+        /* Position cue: dot of the newly selected card (index in the visual
+         * row order == registration order, buttons were reordered to match). */
+        uint32_t idx = 0;
+        for(uint32_t i = 0; i < lv_obj_get_child_cnt(ui_container_apps) && i < POS_DOT_MAX; i++) {
+            if(lv_obj_get_child(ui_container_apps, i) == btn) {
+                idx = i;
+                break;
+            }
+        }
+        pos_dots_update(idx);
     } else if(code == LV_EVENT_CLICKED) {
         struct pgs_application * app = lv_event_get_user_data(event);
 
@@ -981,6 +1039,11 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     for(uint32_t i = 0; i < mid_btn_index; i++) {
         lv_obj_move_to_index(lv_obj_get_child(ui_container_apps, -1), 0);
     }
+
+    /* Position dots under the carousel, one per card. Creation order is the
+     * visual (sorted) row order, so the initial-selection dot lights after
+     * the initial focus is set below (mid_btn_index). */
+    pos_dots_create(lv_obj_get_child_cnt(ui_container_apps));
     lv_obj_t * mid_btn = lv_obj_get_child(ui_container_apps, mid_btn_index);
     /* Center the initial selection (scroll_to_view() would only scroll it
      * into view, not to the middle of the row). */
@@ -995,6 +1058,7 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     card_look(mid_btn, true);
     g_sel.to_btn = mid_btn;
     menu_ui_ready = true;
+    pos_dots_update(mid_btn_index);
 
     struct pgs_application * app = PGS_DLIST_ENTRY_FIRST(&global_list, struct pgs_application, list);
     app_name_set_text(app->name);
