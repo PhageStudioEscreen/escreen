@@ -10,6 +10,7 @@ struct pgs_application
     struct _pgs_list list;
     const char * id;
     const char * name;
+    const char * subtitle; /* "author · version", shown in the top-right corner */
     const char * path;
     lv_obj_t * button;
     lv_obj_t * icon;

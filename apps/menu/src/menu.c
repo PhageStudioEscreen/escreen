@@ -90,29 +90,32 @@ static bool menu_ui_ready;
 /* App-name render stack: 4 black labels (offset 1 px L/R/U/D, forming a
  * pseudo outline / soft shadow around the glyphs) + the white foreground
  * label. LVGL 9.2 has no native label outline, so the stack is refreshed by
- * app_name_set_text() instead of one widget holding one text. */
+ * app_name_set_text() instead of one widget holding one text.
+ * The subtitle ("author · version") lives separately in the top-right
+ * corner - secondary info, kept out of the central reading zone. */
 #define OUTLINE_COUNT 4
 #define APP_NAME_Y 175 /* label top edge; matches the card-row geometry */
 static const int8_t OUTLINE_DX[OUTLINE_COUNT] = {-1, 1, 0, 0};
 static const int8_t OUTLINE_DY[OUTLINE_COUNT] = {0, 0, -1, 1};
 static lv_obj_t * ui_label_app_outline[OUTLINE_COUNT];
 static lv_obj_t * ui_label_app;
+static lv_obj_t * ui_label_app_sub;
 
 /* Name-change transition state: the stack content is g_name_shown (pointer
- * compare; the names are stable strdup()s owned by the app entries), and a
+ * compare; the name is a stable strdup() owned by the app entry), and a
  * running transition targets g_name_pending until it swaps at its midpoint. */
 static const char * g_name_shown;
 static const char * g_name_pending;
 
-static void app_name_set_text(const char * text)
+static void app_name_set_text(const char * name)
 {
     /* The foreground label keeps its own LV_SIZE_CONTENT sizing and position;
      * the outline copies just mirror its (content-sized) box so both align. */
-    lv_label_set_text(ui_label_app, text);
+    lv_label_set_text(ui_label_app, name);
     for(int i = 0; i < OUTLINE_COUNT; i++) {
-        lv_label_set_text(ui_label_app_outline[i], text);
+        lv_label_set_text(ui_label_app_outline[i], name);
     }
-    g_name_shown = text;
+    g_name_shown = name;
 }
 
 /* Put the stack back to its resting look (fully opaque, no sink) - used to
@@ -654,8 +657,10 @@ static void apps_event_cb(lv_event_t * event)
         /* One timeline drives the row scroll and both cards' scale/opacity
          * (see selection_start); the app name runs its own matching fade
          * transition (app_name_switch) on the same 240 ms clock. */
+        struct pgs_application * app = lv_event_get_user_data(event);
         selection_start(ui_container_apps, g_sel.to_btn, btn);
-        app_name_switch(lv_event_get_user_data(event));
+        app_name_switch(app->name);
+        lv_label_set_text(ui_label_app_sub, app->subtitle != NULL ? app->subtitle : "");
     } else if(code == LV_EVENT_CLICKED) {
         struct pgs_application * app = lv_event_get_user_data(event);
 
@@ -728,10 +733,17 @@ static void apps_register(const struct pgs_app_item * item)
         return;
     }
 
-    app->id   = strdup(item->id);
-    app->name = strdup(item->meta.name);
-    app->path = strdup(item->path);
-    if(!app->id || !app->name || !app->path) {
+    app->id       = strdup(item->id);
+    app->name     = strdup(item->meta.name);
+    app->path     = strdup(item->path);
+    /* Subtitle: "author · version" - load_app_meta() guarantees both fields
+     * are non-empty, so the combined string always renders. */
+    {
+        char sub_buf[128];
+        lv_snprintf(sub_buf, sizeof(sub_buf), "%s \xC2\xB7 %s", item->meta.author, item->meta.version);
+        app->subtitle = strdup(sub_buf);
+    }
+    if(!app->id || !app->name || !app->path || !app->subtitle) {
         perror("apps_register");
         return;
     }
@@ -744,7 +756,9 @@ static void apps_register(const struct pgs_app_item * item)
 
     app->button = lv_button_create(ui_container_apps);
     lv_obj_remove_style_all(app->button);
-    lv_obj_add_event_cb(app->button, apps_event_cb, LV_EVENT_FOCUSED, app->name);
+    /* FOCUSED carries the app struct: the handler reads both name and
+     * subtitle (stable pointers double as the transition's compare keys). */
+    lv_obj_add_event_cb(app->button, apps_event_cb, LV_EVENT_FOCUSED, app);
     lv_obj_add_event_cb(app->button, apps_event_cb, LV_EVENT_CLICKED, app);
     lv_obj_add_event_cb(app->button, apps_event_cb, LV_EVENT_KEY, NULL);
     lv_obj_set_size(app->button, 96, 96);
@@ -847,6 +861,19 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     lv_obj_set_style_text_align(ui_label_app, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_font(ui_label_app, base_font_20, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_add_event_cb(ui_label_app, ui_label_delete_cb, LV_EVENT_DELETE, NULL);
+
+    /* Subtitle line ("author · version"): secondary info, parked in the
+     * top-right corner so it stays out of the central reading zone and
+     * cannot collide with the (centered) app name. */
+    ui_label_app_sub = lv_label_create(ui_container);
+    lv_obj_set_width(ui_label_app_sub, LV_SIZE_CONTENT);
+    lv_obj_set_height(ui_label_app_sub, LV_SIZE_CONTENT);
+    lv_obj_align(ui_label_app_sub, LV_ALIGN_TOP_RIGHT, -8, 6);
+    lv_label_set_text(ui_label_app_sub, "");
+    lv_obj_set_style_text_color(ui_label_app_sub, lv_color_hex(0xd8d8d8), LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_text_opa(ui_label_app_sub, LV_OPA_80, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_text_align(ui_label_app_sub, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_text_font(ui_label_app_sub, base_font_14, LV_PART_MAIN | LV_STATE_DEFAULT);
 
     ui_container_apps = lv_obj_create(ui_container);
     lv_obj_set_width(ui_container_apps, 536);
@@ -971,6 +998,7 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
 
     struct pgs_application * app = PGS_DLIST_ENTRY_FIRST(&global_list, struct pgs_application, list);
     app_name_set_text(app->name);
+    lv_label_set_text(ui_label_app_sub, app->subtitle);
 
 #if !(defined(PC_SIM) && PC_SIM)
     /* PC simulator: skip the auto handover to a saved app. On target this
