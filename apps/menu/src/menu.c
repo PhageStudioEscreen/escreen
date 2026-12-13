@@ -993,7 +993,18 @@ static void apps_register(const struct pgs_app_item * item)
     lv_obj_add_event_cb(app->button, apps_event_cb, LV_EVENT_RELEASED, app);
     lv_obj_add_event_cb(app->button, apps_event_cb, LV_EVENT_PRESS_LOST, app);
     lv_obj_set_size(app->button, 96, 96);
-    lv_obj_set_style_bg_opa(app->button, LV_OPA_0, LV_PART_MAIN);
+    /* Rounded backing plate: the icon PNGs are 96x96 RGBA with ~48..82%
+     * transparent pixels (rounded-corner artwork), so without a plate the
+     * background video shines straight through the icon's own transparent
+     * areas and each card looks independently cut out. A dark, slightly
+     * transparent rounded square (same 96 px footprint, radius matched to
+     * the icon artwork) gives every card a unified base. card_look()'s
+     * whole-object opacity fades the plate together with the icon. */
+    lv_obj_set_style_bg_color(app->button, lv_color_hex(0x101418), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(app->button, 166, LV_PART_MAIN);   /* ~65% */
+    lv_obj_set_style_radius(app->button, 20, LV_PART_MAIN);
+    lv_obj_set_style_border_width(app->button, 0, LV_PART_MAIN);
+    lv_obj_set_style_shadow_width(app->button, 0, LV_PART_MAIN);
     /* selection_start() owns the row scroll - LVGL's focus auto-scroll would
      * fight it. */
     lv_obj_clear_flag(app->button, LV_OBJ_FLAG_SCROLL_ON_FOCUS);
