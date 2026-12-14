@@ -12,6 +12,7 @@
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <arpa/inet.h>
+#include <signal.h>
 #include <dirent.h>
 #include <math.h>
 #include <unistd.h>
@@ -226,26 +227,28 @@ static lv_obj_t * ui_label_model;
 
 /* Live network status, top-right corner (chosen from a 10-way comparison,
  * later swapped with the author/version subtitle by request): auto-detects
- * every non-loopback IPv4 interface and shows "IFACE IP  IFACE IP ..." -
- * typically the usb gadget nic and the wifi station at the same time, each
- * with its own address. The little hand-drawn icon distinguishes the link
- * type: wifi arcs for wireless interfaces, an up/down "transfer" arrow pair
- * for wired (ethernet / usb gadget); grey + "Offline" when no link is up.
- * OPPOSans has no such glyphs, so both are rasterised pixel art. Refreshed
- * by a slow lv_timer only when the reading actually changes. */
+ * every physical link (wired + wifi) and shows "NAME IP" per connection -
+ * NAME is the CONNECTED NETWORK's name (the wifi SSID, or the wired
+ * connection name via NetworkManager) rather than the kernel interface
+ * name, falling back to the interface name when no manager answer exists.
+ * The Windows-style glyph pair distinguishes the link kind (monitor =
+ * ethernet, arcs = wifi) and is rendered in a neutral grey, never colour.
+ * "Offline" when no link is up. Refreshed by a slow lv_timer only when
+ * the reading actually changes. */
 #define NETREFRESH_MS     5000
 #define NET_MAX_ROWS      4
 #define NET_TEXT_MAX     192
 
-static lv_obj_t * ui_net_text;     /* "usb0 192.168.3.1  wlan0 10.0.0.8" */
+static lv_obj_t * ui_net_text;     /* "MyWiFi 10.0.0.8  Wired 192.168.3.1" */
 static lv_obj_t * ui_net_icon;     /* wifi / ethernet glyph, pixel art */
 static char       g_net_text[NET_TEXT_MAX];
 
 typedef struct {
-    char     name[16];
-    uint32_t ip;       /* network order, as returned by inet_ntop */
+    char     name[16];   /* kernel interface name (sort/lookup key) */
+    uint32_t ip;         /* network order, as returned by inet_ntop */
     char     ip_str[24];
-    bool     wifi;     /* wireless interface (vs wired/usb-gadget) */
+    bool     wifi;       /* wireless interface (vs wired/usb-gadget) */
+    char     label[40];  /* displayed network name (SSID / NM name) */
 } net_row_t;
 
 /* Interface-name heuristics for the icon: common wireless prefixes first,
@@ -330,12 +333,14 @@ static int net_list_rows(net_row_t * rows, int max)
     return n;
 }
 
-/* Link-type glyphs, hand-drawn into a raw ARGB8888 source buffer (wrapped
- * by an lv_image_dsc_t, drawn 1x): three arcs + a pivot dot for wifi, or a
- * Windows-style ethernet "monitor" glyph for wired links. Repainted
- * whenever the link KIND or the online/offline TINT changes; OPPOSans has
- * no wifi/globe glyphs, so nothing depends on the font. LV_COLOR_FORMAT_
- * ARGB8888 is little-endian byte order A,R,G,B per pixel. */
+/* Windows-style link-type glyphs, hand-drawn into a raw ARGB8888 source
+ * buffer (wrapped by an lv_image_dsc_t, drawn 1x): an ethernet "monitor"
+ * (PC) glyph for wired links, radiating arcs + pivot dot for wifi. Rendered
+ * in one neutral grey regardless of state (no coloured icons by request);
+ * offline is conveyed by the greyed "Offline" text alone. Repainted only
+ * when the glyph KIND changes; OPPOSans has no wifi/monitor glyphs, so
+ * nothing depends on the font. LV_COLOR_FORMAT_ARGB8888 is little-endian
+ * byte order A,R,G,B per pixel. */
 #define NET_ICON_W 16
 #define NET_ICON_H 12
 
@@ -356,6 +361,49 @@ static lv_image_dsc_t g_net_icon_dsc = {
 };
 static uint32_t g_net_icon_rgb  = 0;   /* last painted ink colour */
 static int      g_net_icon_kind = -1;  /* last painted glyph (-1 = none) */
+
+/* Fetch the connection name of an interface from NetworkManager (the wifi
+ * SSID or the wired profile name). Blocking with a short timeout; SIGCHLD
+ * is ignored process-wide (harmless: apps launch through D-Bus). Empty
+ * string when nmcli is missing, the manager is absent, or the query fails.
+ * Returns true when a non-empty label was written into out. */
+static bool net_query_label(const char * ifname, char * out, size_t out_sz)
+{
+    char cmd[256];
+    char line[128];
+    FILE * f;
+
+    out[0] = '\0';
+    lv_snprintf(cmd, sizeof(cmd),
+                "timeout 1 nmcli -g GENERAL.CONNECTION device show %s 2>/dev/null",
+                ifname);
+    signal(SIGCHLD, SIG_IGN);
+    f = popen(cmd, "r");
+    if(f == NULL) {
+        return false;
+    }
+    if(fgets(line, sizeof(line), f) != NULL) {
+        line[strcspn(line, "\r\n")] = '\0';
+        if(line[0] != '\0' && strcmp(line, "--") != 0) {
+            strncpy(out, line, out_sz - 1);
+            out[out_sz - 1] = '\0';
+        }
+    }
+    pclose(f);
+    return out[0] != '\0';
+}
+
+/* Fill each row's display label: NetworkManager connection name when
+ * available, else the kernel interface name. */
+static void net_label_fill(net_row_t * rows, int n)
+{
+    for(int i = 0; i < n; i++) {
+        if(!net_query_label(rows[i].name, rows[i].label, sizeof(rows[i].label))) {
+            strncpy(rows[i].label, rows[i].name, sizeof(rows[i].label) - 1);
+            rows[i].label[sizeof(rows[i].label) - 1] = '\0';
+        }
+    }
+}
 
 static void net_icon_paint(int kind, lv_color_t col)
 {
@@ -409,9 +457,13 @@ static void net_refresh(void)
     char buf[NET_TEXT_MAX] = "";
     int  n = net_list_rows(rows, NET_MAX_ROWS);
 
+    /* Display names come from NetworkManager (SSID / profile name), not
+     * the kernel interface names. */
+    net_label_fill(rows, n);
+
     for(int i = 0; i < n; i++) {
-        char chunk[48];
-        lv_snprintf(chunk, sizeof(chunk), "%s %s", rows[i].name, rows[i].ip_str);
+        char chunk[72];
+        lv_snprintf(chunk, sizeof(chunk), "%s %s", rows[i].label, rows[i].ip_str);
         if(buf[0] != '\0') {
             strncat(buf, "   ", sizeof(buf) - strlen(buf) - 1);
         }
@@ -421,8 +473,10 @@ static void net_refresh(void)
         strcpy(buf, "Offline");
     }
 
-    /* Icon follows the link: wifi arcs when ANY wireless interface is up,
-     * transfer arrows otherwise; offline keeps the last shape, greyed. */
+    /* Icon glyph follows the link kind (wifi arcs when ANY wireless
+     * interface is up, monitor otherwise) but is ALWAYS the same neutral
+     * grey - coloured icons were explicitly rejected. Offline keeps the
+     * last glyph and relies on the greyed "Offline" text. */
     int kind = NET_ICON_ETH;
     for(int i = 0; i < n; i++) {
         if(rows[i].wifi) {
@@ -433,8 +487,7 @@ static void net_refresh(void)
     if(n == 0 && g_net_icon_kind >= 0) {
         kind = g_net_icon_kind;
     }
-    lv_color_t want = (n > 0) ? lv_color_hex(0x9fd0b8)   /* dusty green  */
-                              : lv_color_hex(0x8a8a96);  /* offline grey */
+    lv_color_t want = lv_color_hex(0xc4c8d2);  /* neutral grey, any state */
     if(kind != g_net_icon_kind || lv_color_to_u32(want) != g_net_icon_rgb) {
         net_icon_paint(kind, want);
         lv_image_cache_drop(ui_net_icon);
