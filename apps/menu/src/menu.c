@@ -228,11 +228,13 @@ static lv_obj_t * ui_label_model;
 /* Live network status, top-right corner: one line laid out as
  * [accent bar] [wifi name · wifi IP] [wifi glyph]  [accent bar] [wired
  * IP] [wired glyph], right-anchored. EVERY entry carries its own accent
- * bar. NO connection -> ONLY the struck-through wifi glyph (wifi_off):
- * names, IPs and every bar disappear entirely. The bars are the same slim
- * VERTICAL gradient ones as the ESCREEN lockup top-left (3x16, #6f9fe8 ->
- * #c07098); they mirror that corner so the top of the screen reads as one
- * design language. (Horizontal underlines were rejected.)
+ * bar. A slot shows when its NIC hardware physically exists (even with
+ * no carrier link): NIC present but NOT LINKED -> texts hide and the
+ * bar turns dusty red (wifi side swaps to the struck-through glyph);
+ * NIC absent -> the slot hides entirely (no wifi content without a wifi
+ * NIC). Linked bars are the azure->rose pair sampled from the aurora
+ * background (same as the ESCREEN lockup top-left #6f9fe8 -> #c07098);
+ * down bars are the dusty red #e07070 -> #902f2f.
  * Refreshed by a slow lv_timer. */
 #define NETREFRESH_MS     5000
 #define NET_MAX_ROWS      4
@@ -253,11 +255,18 @@ static lv_obj_t * ui_label_model;
                                      * 8 px left inset, clears the bezel/housing
                                      * overlap at the screen edge */
 
+/* Accent bar palettes: linked = the aurora-sampled azure->rose pair
+ * (identical to the ESCREEN lockup bar); NIC present but not linked =
+ * dusty red, staying in the same desaturated family. */
+#define NET_BAR_HOT       0x6f9fe8 /* linked: dusty azure (top)    */
+#define NET_BAR_DEEP      0xc07098 /* linked: dusty rose  (bottom) */
+#define NET_BAR_DOWN_HOT  0xe07070 /* down: dusty red     (top)    */
+#define NET_BAR_DOWN_DEEP 0x902f2f /* down: dark red      (bottom) */
+
 static lv_obj_t * ui_net_label_wifi;   /* "SSID · IP" */
-static lv_obj_t * ui_net_icon_wifi;    /* 3-arc wifi glyph */
+static lv_obj_t * ui_net_icon_wifi;    /* 3-arc wifi glyph / wifi_off when down */
 static lv_obj_t * ui_net_label_wired;  /* wired IP only */
 static lv_obj_t * ui_net_icon_wired;   /* globe glyph */
-static lv_obj_t * ui_net_icon_off;     /* wifi_off glyph (no connection) */
 static lv_obj_t * ui_net_bar_wifi;     /* accent bar leading the wifi entry */
 static lv_obj_t * ui_net_bar_wired;    /* accent bar leading the wired entry */
 
@@ -300,6 +309,41 @@ static bool net_link_up(const char * ifname)
     }
     fclose(f);
     return(strcmp(state, "up") == 0 || strcmp(state, "dormant") == 0);
+}
+
+/* Physical-NIC presence scan (carrier-independent): /sys/class/net entries
+ * owning a "device" symlink are real hardware - lo, veth, tun/tap and the
+ * other virtual nics have none. wifi vs wired by the same name-prefix
+ * heuristic. Lets net_refresh distinguish "no such NIC" (the slot hides
+ * entirely) from "NIC present, no carrier link" (slot shows the down state
+ * with a red bar). */
+static void net_scan_hw(bool *wifi, bool *wired)
+{
+    *wifi  = false;
+    *wired = false;
+
+    DIR * d = opendir("/sys/class/net");
+    if(d == NULL) {
+        return;
+    }
+    struct dirent * de;
+    while((de = readdir(d)) != NULL) {
+        char path[256];
+        if(de->d_name[0] == '.') {
+            continue;
+        }
+        lv_snprintf(path, sizeof(path), "/sys/class/net/%s/device",
+                    de->d_name);
+        if(access(path, F_OK) != 0) {
+            continue;                       /* virtual interface */
+        }
+        if(net_name_is_wifi(de->d_name)) {
+            *wifi = true;
+        } else {
+            *wired = true;   /* eth/enp/usb/...: wired or usb-gadget nic */
+        }
+    }
+    closedir(d);
 }
 
 static int net_list_rows(net_row_t * rows, int max)
@@ -440,16 +484,23 @@ static bool net_query_label(const char * ifname, char * out, size_t out_sz)
     return out[0] != '\0';
 }
 
-/* One ESCREEN-lockup-identical accent bar (3x16, rounded, azure top ->
- * rose bottom, opa 90), hidden until net_refresh shows/anchors it. */
+/* Recolour an accent bar (its gradient stays vertical). */
+static void net_bar_set(lv_obj_t * bar, uint32_t hot, uint32_t deep)
+{
+    lv_obj_set_style_bg_color(bar, lv_color_hex(hot), 0);
+    lv_obj_set_style_bg_grad_color(bar, lv_color_hex(deep), 0);
+}
+
+/* One ESCREEN-lockup-identical accent bar (3x16, rounded, opa 90), hidden
+ * until net_refresh shows/anchors it; per-state colours via net_bar_set. */
 static lv_obj_t * create_net_accent_bar(lv_obj_t * parent)
 {
     lv_obj_t * nb = lv_obj_create(parent);
     lv_obj_remove_style_all(nb);
     lv_obj_set_size(nb, 3, 16);
     lv_obj_set_style_radius(nb, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(nb, lv_color_hex(0x6f9fe8), 0);   /* dusty azure */
-    lv_obj_set_style_bg_grad_color(nb, lv_color_hex(0xc07098), 0); /* dusty rose */
+    lv_obj_set_style_bg_color(nb, lv_color_hex(NET_BAR_HOT), 0);
+    lv_obj_set_style_bg_grad_color(nb, lv_color_hex(NET_BAR_DEEP), 0);
     lv_obj_set_style_bg_grad_dir(nb, LV_GRAD_DIR_VER, 0);
     lv_obj_set_style_bg_opa(nb, LV_OPA_90, 0);
     lv_obj_clear_flag(nb, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
@@ -460,10 +511,11 @@ static lv_obj_t * create_net_accent_bar(lv_obj_t * parent)
 /* Rebuild the corner from a fresh interface scan.
  * One line, left-to-right: [accent bar] [wifi name · wifi IP] [wifi glyph]
  * then [accent bar] [wired IP] [wired glyph], right-anchored. Each entry
- * carries its OWN glyph AND its own accent bar (user: "usb 的也要竖条").
- * No connection at all: name, IPs and every bar hide, only the
- * struck-through wifi glyph remains. Each bar anchors to the left edge of
- * its entry and mirrors the ESCREEN lockup. */
+ * carries its OWN glyph AND its own accent bar. Slot visibility follows
+ * HARDWARE presence (net_scan_hw): no such NIC -> the slot hides
+ * completely; NIC present without a carrier link -> texts hide, the wifi
+ * side swaps to the struck-through glyph and the bar shows dusty red.
+ * Each bar anchors to the left edge of its entry. */
 static void net_toggle(lv_obj_t * o, bool show)
 {
     if(show) {
@@ -482,7 +534,10 @@ static void net_refresh(void)
      * of the wifi entry the corner shows on a real wifi device). The sort
      * puts wifi first, so the fake row is picked up as the wifi entry. */
     const char * fake_ssid = getenv("PGS_FAKE_WIFI");
-    if(n > 0 && n < NET_MAX_ROWS && fake_ssid != NULL &&
+    /* "down" previews the NIC-present-but-not-linked red-bar state a real
+     * unassociated wifi device hits (sim-only). */
+    bool fake_down = (fake_ssid != NULL && strcmp(fake_ssid, "down") == 0);
+    if(!fake_down && n > 0 && n < NET_MAX_ROWS && fake_ssid != NULL &&
        fake_ssid[0] != '\0' && fake_ssid[0] != '0') {
         strncpy(rows[n].name, "wlan0", sizeof(rows[n].name) - 1);
         rows[n].name[sizeof(rows[n].name) - 1] = '\0';
@@ -523,54 +578,73 @@ static void net_refresh(void)
             have_wired = true;
         }
     }
-    bool off = !have_wifi && !have_wired;
-
-    /* Visibility: offline shows ONLY the wifi_off glyph. */
-    net_toggle(ui_net_label_wifi,  have_wifi);
-    net_toggle(ui_net_icon_wifi,   have_wifi);
-    net_toggle(ui_net_label_wired, have_wired);
-    net_toggle(ui_net_icon_wired,  have_wired);
-    net_toggle(ui_net_bar_wifi,    have_wifi);
-    net_toggle(ui_net_bar_wired,   have_wired);
-    net_toggle(ui_net_icon_off,    off);
-    if(off) {
-        return;
+    /* Hardware presence decides what shows (NIC absent -> slot hides;
+     * NIC present but unlinked -> down state). */
+    bool hw_wifi = false, hw_wired = false;
+    net_scan_hw(&hw_wifi, &hw_wired);
+    if(fake_down) {
+        hw_wifi = true;
     }
+    bool wifi_shown  = have_wifi  || hw_wifi;
+    bool wired_shown = have_wired || hw_wired;
 
-    /* Right-anchored chain. Rightmost glyph first, then entries align to
-     * its left edge (align_to recomputes when label widths change). */
-    if(have_wired) {
+    net_toggle(ui_net_label_wifi,  have_wifi);
+    net_toggle(ui_net_icon_wifi,   wifi_shown);
+    net_toggle(ui_net_bar_wifi,    wifi_shown);
+    net_toggle(ui_net_label_wired, have_wired);
+    net_toggle(ui_net_icon_wired,  wired_shown);
+    net_toggle(ui_net_bar_wired,   wired_shown);
+    if(!wifi_shown && !wired_shown) {
+        return;   /* no NIC hardware present: corner stays empty */
+    }
+    /* Unlinked wifi side swaps to the struck-through glyph. */
+    lv_image_set_src(ui_net_icon_wifi,
+                     have_wifi ? &g_net_icon_wifi : &g_net_icon_off);
+
+    /* Right-anchored chain, wired entry rightmost; every entry reads
+     * [bar] [label] [glyph], down entries have no label so their bar
+     * anchors to the glyph instead. */
+    if(wired_shown) {
         lv_obj_align(ui_net_icon_wired, LV_ALIGN_TOP_RIGHT,
                      -NET_EDGE, NET_ICON_TOP);
-        lv_obj_align_to(ui_net_label_wired, ui_net_icon_wired,
-                        LV_ALIGN_OUT_LEFT_MID, -NET_GAP_TI, 0);
-    }
-    if(have_wifi) {
         if(have_wired) {
-            lv_obj_align_to(ui_net_icon_wifi, ui_net_label_wired,
+            lv_label_set_text(ui_net_label_wired, wired_txt);
+            lv_obj_align_to(ui_net_label_wired, ui_net_icon_wired,
+                            LV_ALIGN_OUT_LEFT_MID, -NET_GAP_TI, 0);
+            net_bar_set(ui_net_bar_wired, NET_BAR_HOT, NET_BAR_DEEP);
+            lv_obj_align_to(ui_net_bar_wired, ui_net_label_wired,
+                            LV_ALIGN_OUT_LEFT_MID, -NET_GAP_BAR, 0);
+        } else {
+            net_bar_set(ui_net_bar_wired,
+                        NET_BAR_DOWN_HOT, NET_BAR_DOWN_DEEP);
+            lv_obj_align_to(ui_net_bar_wired, ui_net_icon_wired,
+                            LV_ALIGN_OUT_LEFT_MID, -NET_GAP_TI, 0);
+        }
+    }
+    if(wifi_shown) {
+        if(wired_shown) {
+            lv_obj_t * anchor = have_wired
+                ? (lv_obj_t *) ui_net_label_wired
+                : (lv_obj_t *) ui_net_bar_wired;
+            lv_obj_align_to(ui_net_icon_wifi, anchor,
                             LV_ALIGN_OUT_LEFT_MID, -NET_GAP_ENTRY, 0);
         } else {
             lv_obj_align(ui_net_icon_wifi, LV_ALIGN_TOP_RIGHT,
                          -NET_EDGE, NET_ICON_TOP);
         }
-        lv_label_set_text(ui_net_label_wifi, wifi_txt);
-        lv_obj_align_to(ui_net_label_wifi, ui_net_icon_wifi,
-                        LV_ALIGN_OUT_LEFT_MID, -NET_GAP_TI, 0);
-    }
-    if(have_wired) {
-        lv_label_set_text(ui_net_label_wired, wired_txt);
-    }
-
-    /* Each entry leads its own accent bar: aligned left of the entry's
-     * label, vertically centered - the same OUT_LEFT_MID + gap treatment
-     * as the ESCREEN lockup (user: wired/usb entry gets one too). */
-    if(have_wifi) {
-        lv_obj_align_to(ui_net_bar_wifi, ui_net_label_wifi,
-                        LV_ALIGN_OUT_LEFT_MID, -NET_GAP_BAR, 0);
-    }
-    if(have_wired) {
-        lv_obj_align_to(ui_net_bar_wired, ui_net_label_wired,
-                        LV_ALIGN_OUT_LEFT_MID, -NET_GAP_BAR, 0);
+        if(have_wifi) {
+            lv_label_set_text(ui_net_label_wifi, wifi_txt);
+            lv_obj_align_to(ui_net_label_wifi, ui_net_icon_wifi,
+                            LV_ALIGN_OUT_LEFT_MID, -NET_GAP_TI, 0);
+            net_bar_set(ui_net_bar_wifi, NET_BAR_HOT, NET_BAR_DEEP);
+            lv_obj_align_to(ui_net_bar_wifi, ui_net_label_wifi,
+                            LV_ALIGN_OUT_LEFT_MID, -NET_GAP_BAR, 0);
+        } else {
+            net_bar_set(ui_net_bar_wifi,
+                        NET_BAR_DOWN_HOT, NET_BAR_DOWN_DEEP);
+            lv_obj_align_to(ui_net_bar_wifi, ui_net_icon_wifi,
+                            LV_ALIGN_OUT_LEFT_MID, -NET_GAP_TI, 0);
+        }
     }
 }
 
@@ -1680,12 +1754,13 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     }
 
     /* Network status, top-right corner. One line, right-anchored chain:
-     *   [accent bar] [wifi "SSID · IP"] [wifi glyph]  [wired "IP"]
-     *   [wired glyph]
-     * The 3x16 vertical gradient bar leading the group mirrors the ESCREEN
-     * lockup accent (#6f9fe8 -> #c07098). No connection: text/glyphs/bar
-     * hide and
-     * only the wifi_off glyph shows at the top-right.
+     *   [accent bar] [wifi "SSID · IP"] [wifi glyph]  [accent bar]
+     *   [wired "IP"] [wired glyph]
+     * Each entry leads its own 3x16 vertical gradient bar (azure->rose,
+     * mirroring the ESCREEN lockup). A present-but-unlinked NIC hides its
+     * texts and shows a red bar with the struck-through wifi glyph (wifi
+     * side); an absent NIC hides the whole slot - net_refresh drives all
+     * of this from a hardware scan.
      * Positioning: everything is align-based (plain lv_obj_align for the
      * right-anchored glyphs + lv_obj_align_to OUT_LEFT_MID chains for the
      * following elements); the underline's width is driven by net_refresh
@@ -1729,15 +1804,6 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     lv_obj_clear_flag(niw, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(niw, LV_OBJ_FLAG_HIDDEN);
     ui_net_icon_wifi = niw;
-
-    lv_obj_t * nio = lv_image_create(ui_container);
-    lv_obj_set_size(nio, NET_ICON_SIZE, NET_ICON_SIZE);
-    lv_image_set_scale(nio, 256);
-    lv_image_set_src(nio, &g_net_icon_off);
-    lv_obj_clear_flag(nio, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(nio, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_align(nio, LV_ALIGN_TOP_RIGHT, -NET_EDGE, NET_ICON_TOP);
-    ui_net_icon_off = nio;
 
     /* Per-entry accent bars - slim vertical bars identical to the ESCREEN
      * lockup (3x16, rounded, azure top -> rose bottom, opa 90), so the
