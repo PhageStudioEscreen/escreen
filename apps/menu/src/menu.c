@@ -331,8 +331,8 @@ static int net_list_rows(net_row_t * rows, int max)
 }
 
 /* Link-type glyphs, hand-drawn into a raw ARGB8888 source buffer (wrapped
- * by an lv_image_dsc_t, drawn 1x): three arcs + a pivot dot for wifi, or an
- * up-arrow / down-arrow pair (data transfer) for wired links. Repainted
+ * by an lv_image_dsc_t, drawn 1x): three arcs + a pivot dot for wifi, or a
+ * Windows-style ethernet "monitor" glyph for wired links. Repainted
  * whenever the link KIND or the online/offline TINT changes; OPPOSans has
  * no wifi/globe glyphs, so nothing depends on the font. LV_COLOR_FORMAT_
  * ARGB8888 is little-endian byte order A,R,G,B per pixel. */
@@ -379,22 +379,16 @@ static void net_icon_paint(int kind, lv_color_t col)
                     }
                 }
             } else {
-                /* Wired: left arrow up + right arrow down (transfer). */
-                int ax = (x < 8) ? 4 : 11;          /* arrow centre column */
-                if(x >= ax - 1 && x <= ax + 1) {
-                    /* shaft */
-                    if((ax == 4  && y >= 4 && y <= 10) ||
-                       (ax == 11 && y >= 1 && y <=  7)) {
-                        on = true;
+                /* Wired: the Windows-style ethernet glyph - a monitor/PC.
+                 * 1 px frame screen (x 2..13, y 0..8), short neck (y 9)
+                 * and a base bar (x 5..10, y 10). */
+                if(x >= 2 && x <= 13 && y >= 0 && y <= 8) {
+                    if(x == 2 || x == 13 || y == 0 || y == 8) {
+                        on = true;                  /* 1 px frame */
                     }
                 }
-                /* heads */
-                if(ax == 4 && y >= 1 && y <= 3 && abs(x - 4)  <= y - 1) {
-                    on = true;                      /* up: grows downward */
-                }
-                if(ax == 11 && y >= 8 && y <= 10 && abs(x - 11) <= 10 - y) {
-                    on = true;                      /* down: shrinks downward */
-                }
+                if(y == 9  && x >= 7 && x <=  8) on = true;   /* neck  */
+                if(y == 10 && x >= 5 && x <= 10) on = true;   /* base  */
             }
 
             g_net_icon_argb[y * NET_ICON_W + x] = on
