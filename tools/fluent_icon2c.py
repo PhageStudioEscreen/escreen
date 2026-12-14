@@ -241,10 +241,13 @@ if __name__ == "__main__":
                              out_px, ink, ss=8), out_px)
     wifi = centre_h(rasterise(open(base+"wifi_1_24_regular.svg").read(),
                               out_px, ink, ss=8), out_px)
+    off = centre_h(rasterise(open(base+"wifi_off_24_regular.svg").read(),
+                             out_px, ink, ss=8), out_px)
     out = ["/* Generated from Microsoft Fluent System Icons (MIT License).",
            " * Source: @fluentui/svg-icons npm package (registry.npmjs.org),",
-           " * icons virtual_network_24_regular.svg (USB/adapter) and",
-           " * wifi_1_24_regular.svg (full 3-arc wifi, Win11 tray glyph).",
+           " * icons virtual_network_24_regular.svg (wired),",
+           " * wifi_1_24_regular.svg (3-arc wifi, Win11 tray glyph) and",
+           " * wifi_off_24_regular.svg (struck-through wifi, disconnected).",
            " * Rasterised offline to ARGB8888 u32, " + str(out_px) + "x" +
            str(out_px) + ", ink #c4c8d2.",
            " * Regenerate rather than edit by hand. */",
@@ -256,6 +259,7 @@ if __name__ == "__main__":
            "",
            emit_c("g_fluent_eth_argb", eth),
            emit_c("g_fluent_wifi_argb", wifi),
+           emit_c("g_fluent_wifi_off_argb", off),
            "#endif /* __NET_ICONS_H__ */",
            ""]
     open("/home/egahp/rk3506/escreen/apps/menu/src/net_icons.h", "w").write(
