@@ -215,15 +215,15 @@ def emit_c(name, arr, per_line=4):
 if __name__ == "__main__":
     base = "/tmp/fluent_icons/package/icons/"
     ink = (0xc4, 0xc8, 0xd2)     # neutral grey, matches net text colour
-    out_px = 32                  # rasterise 2x the 16-viewbox glyph
-    eth = rasterise(open(base+"network_adapter_16_regular.svg").read(),
+    out_px = 32                  # rasterise 2x the 16/24-viewbox glyph
+    eth = rasterise(open(base+"virtual_network_24_regular.svg").read(),
                     out_px, ink, ss=8)
     wifi = rasterise(open(base+"wifi_1_24_regular.svg").read(),
                      out_px, ink, ss=8)
     out = ["/* Generated from Microsoft Fluent System Icons (MIT License).",
            " * Source: @fluentui/svg-icons npm package (registry.npmjs.org),",
-           " * icons network_adapter_16_regular.svg and wifi_1_24_regular.svg",
-           " * (full 3-arc wifi glyph, same as the Win11 tray icon).",
+           " * icons virtual_network_24_regular.svg (USB/adapter) and",
+           " * wifi_1_24_regular.svg (full 3-arc wifi, Win11 tray glyph).",
            " * Rasterised offline to ARGB8888 u32, " + str(out_px) + "x" +
            str(out_px) + ", ink #c4c8d2.",
            " * Regenerate rather than edit by hand. */",

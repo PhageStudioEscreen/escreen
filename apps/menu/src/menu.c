@@ -227,14 +227,13 @@ static lv_obj_t * ui_label_model;
 
 /* Live network status, top-right corner (chosen from a 10-way comparison,
  * later swapped with the author/version subtitle by request): auto-detects
- * every physical link (wired + wifi) and shows "NAME IP" per connection -
- * NAME is the CONNECTED NETWORK's name (the wifi SSID, or the wired
- * connection name via NetworkManager) rather than the kernel interface
- * name, falling back to the interface name when no manager answer exists.
- * The Windows-style glyph pair distinguishes the link kind (monitor =
- * ethernet, arcs = wifi) and is rendered in a neutral grey, never colour.
- * "Offline" when no link is up. Refreshed by a slow lv_timer only when
- * the reading actually changes. */
+ * every physical link (usb/wired + wifi), sorted usb-first / wifi-last.
+ * Per-row text: usb/wired rows show ONLY the IP (no network name), wifi
+ * rows show "SSID · IP" (SSID from NetworkManager, interface name as
+ * fallback; middle dot separates the two fields). Icon kind follows the
+ * link: virtual_network glyph for usb/wired, 3-arc wifi glyph for wifi;
+ * neutral grey, never colour. "Offline" when no link is up. Refreshed by
+ * a slow lv_timer only when the reading actually changes. */
 #define NETREFRESH_MS     5000
 #define NET_MAX_ROWS      4
 #define NET_TEXT_MAX     192
@@ -320,11 +319,21 @@ static int net_list_rows(net_row_t * rows, int max)
     }
     freeifaddrs(ifa);
 
-    /* Simple insertion sort by name (a handful of rows at most). */
+    /* Sort: USB/wired rows first (top of the corner), wifi rows last.
+     * Same kind keeps interface name as a stable tie-breaker. */
     for(int i = 1; i < n; i++) {
         net_row_t key = rows[i];
         int j = i - 1;
-        while(j >= 0 && strcmp(rows[j].name, key.name) > 0) {
+        bool row_after_key = false;
+        while(j >= 0) {
+            if(rows[j].wifi != key.wifi) {
+                row_after_key = rows[j].wifi;  /* wifi rows sink to bottom */
+            } else {
+                row_after_key = strcmp(rows[j].name, key.name) > 0;
+            }
+            if(!row_after_key) {
+                break;
+            }
             rows[j + 1] = rows[j];
             j--;
         }
@@ -334,13 +343,14 @@ static int net_list_rows(net_row_t * rows, int max)
 }
 
 /* Link-type glyphs are genuine Microsoft Fluent System Icons (MIT license,
- * @fluentui/svg-icons package: network_adapter_16 + the full 3-arc wifi_1
- * glyph - the same shape the Win11 network tray shows), rasterised offline
- * into net_icons.h as raw ARGB8888 arrays. Same neutral grey ink regardless
- * of state (no coloured icons by request); offline keeps the last glyph and
- * is conveyed by the greyed "Offline" text alone. OPPOSans has no icon
- * glyphs, so nothing depends on the font. */
-enum { NET_ICON_WIFI = 0, NET_ICON_ETH = 1 };
+ * @fluentui/svg-icons package: virtual_network_24 for usb/wired - the
+ * globe-with-meridians "network" glyph chosen over the PCI-looking
+ * network_adapter - plus wifi_1, the full 3-arc tray glyph), rasterised
+ * offline into net_icons.h as raw ARGB8888 arrays. Same neutral grey ink
+ * regardless of state (no coloured icons by request); offline keeps the
+ * last glyph and is conveyed by the greyed "Offline" text alone. OPPOSans
+ * has no icon glyphs, so nothing depends on the font. */
+enum { NET_ICON_WIFI = 0, NET_ICON_ETH = 1 };  /* ETH slot = usb/wired */
 
 static lv_image_dsc_t g_net_icon_eth = {
     .header = {
@@ -368,8 +378,9 @@ static lv_image_dsc_t g_net_icon_wifi = {
 };
 static int g_net_icon_kind = -1;  /* glyph kind last shown (-1 = none) */
 
-/* Fetch the connection name of an interface from NetworkManager (the wifi
- * SSID or the wired profile name). Blocking with a short timeout; SIGCHLD
+/* Fetch the wifi SSID of an interface from NetworkManager (GENERAL.CONNECTION
+ * on a wifi device IS the SSID; wired profile names are never shown).
+ * Blocking with a short timeout; SIGCHLD
  * is ignored process-wide (harmless: apps launch through D-Bus). Empty
  * string when nmcli is missing, the manager is absent, or the query fails.
  * Returns true when a non-empty label was written into out. */
@@ -399,18 +410,6 @@ static bool net_query_label(const char * ifname, char * out, size_t out_sz)
     return out[0] != '\0';
 }
 
-/* Fill each row's display label: NetworkManager connection name when
- * available, else the kernel interface name. */
-static void net_label_fill(net_row_t * rows, int n)
-{
-    for(int i = 0; i < n; i++) {
-        if(!net_query_label(rows[i].name, rows[i].label, sizeof(rows[i].label))) {
-            strncpy(rows[i].label, rows[i].name, sizeof(rows[i].label) - 1);
-            rows[i].label[sizeof(rows[i].label) - 1] = '\0';
-        }
-    }
-}
-
 /* Rebuild the corner text from a fresh interface scan; only touch LVGL
  * state when the rendered string / icon kind actually differ. */
 static void net_refresh(void)
@@ -419,13 +418,19 @@ static void net_refresh(void)
     char buf[NET_TEXT_MAX] = "";
     int  n = net_list_rows(rows, NET_MAX_ROWS);
 
-    /* Display names come from NetworkManager (SSID / profile name), not
-     * the kernel interface names. */
-    net_label_fill(rows, n);
-
+    /* Only wifi rows show a network name (the SSID from NetworkManager,
+     * falling back to the interface name); USB/wired rows show just the
+     * IP. SSID and IP are separated by a middle dot so the two fields
+     * never blur together. */
     for(int i = 0; i < n; i++) {
         char chunk[72];
-        lv_snprintf(chunk, sizeof(chunk), "%s %s", rows[i].label, rows[i].ip_str);
+        if(rows[i].wifi) {
+            net_query_label(rows[i].name, rows[i].label, sizeof(rows[i].label));
+            const char * name = rows[i].label[0] ? rows[i].label : rows[i].name;
+            lv_snprintf(chunk, sizeof(chunk), "%s · %s", name, rows[i].ip_str);
+        } else {
+            lv_snprintf(chunk, sizeof(chunk), "%s", rows[i].ip_str);
+        }
         if(buf[0] != '\0') {
             strncat(buf, "   ", sizeof(buf) - strlen(buf) - 1);
         }
@@ -435,17 +440,13 @@ static void net_refresh(void)
         strcpy(buf, "Offline");
     }
 
-    /* Icon glyph follows the link kind (wifi arcs when ANY wireless
-     * interface is up, network adapter otherwise) but is ALWAYS the same
-     * neutral grey - coloured icons were explicitly rejected. Offline
-     * keeps the last glyph and relies on the greyed "Offline" text. */
-    int kind = NET_ICON_ETH;
-    for(int i = 0; i < n; i++) {
-        if(rows[i].wifi) {
-            kind = NET_ICON_WIFI;
-            break;
-        }
-    }
+    /* Icon glyph = the FIRST row's kind (rows are usb-first / wifi-last,
+     * so the icon matches the top line): virtual_network globe for usb/
+     * wired, wifi arcs for wifi. ALWAYS the same neutral grey - coloured
+     * icons were explicitly rejected. Offline keeps the last glyph and
+     * relies on the greyed "Offline" text. */
+    int kind = n > 0 ? (rows[0].wifi ? NET_ICON_WIFI : NET_ICON_ETH)
+                     : NET_ICON_ETH;
     if(n == 0 && g_net_icon_kind >= 0) {
         kind = g_net_icon_kind;
     }
@@ -1564,12 +1565,14 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     }
 
     /* Network status, top-right corner (swapped with the author/version
-     * subtitle, which moved to the bottom-left): pixel-art link-type icon
-     * (wifi arcs / wired transfer arrows, grey when offline) + one "iface
-     * ip" pair per up, non-loopback IPv4 interface. Right-anchored via
-     * TOP_RIGHT align so the growing text extends leftwards without any
-     * manual reposition (align stays the ONLY placement here - mixing
-     * set_pos afterwards would be overridden, see repo notes). */
+     * subtitle, which moved to the bottom-left): Fluent link-type icon
+     * (virtual_network globe for usb/wired, wifi arcs for wifi, neutral
+     * grey) + one text row per up, non-loopback IPv4 interface: usb rows
+     * show the IP only, wifi rows show "SSID · IP". Sorted usb-first,
+     * wifi-last. Right-anchored via TOP_RIGHT align so the growing text
+     * extends leftwards without any manual reposition (align stays the
+     * ONLY placement here - mixing set_pos afterwards would be
+     * overridden, see repo notes). */
     lv_obj_t * net_icon = lv_image_create(ui_container);
     lv_obj_set_size(net_icon, NET_ICON_W, NET_ICON_H);
     lv_obj_align(net_icon, LV_ALIGN_TOP_RIGHT, -4, 3); /* 240p 右上, 32px */
