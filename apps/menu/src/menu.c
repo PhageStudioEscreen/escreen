@@ -653,6 +653,44 @@ static lv_obj_t * create_top_scrim(void)
     return scrim;
 }
 
+/* PS5-style focus band: two stacked half-bands (upper half fades in, lower
+ * half fades out) that darken ~35 % across the card row so the cards and
+ * the large app title pop against bright aurora mids. Pure decoration -
+ * click-through, no layout impact. Same creation-order contract as the
+ * scrims: after the background, before the corner widgets. */
+static lv_obj_t * create_focus_band(void)
+{
+    const int w     = lv_disp_get_hor_res(lv_disp_get_default());
+    const int half  = 55;            /* total band 110 px */
+    const int top_y = 58;            /* card row spans y=51..187 */
+    const uint8_t peak = 90;         /* opacity at the centre seam (~35 %) */
+
+    lv_obj_t * up = lv_obj_create(ui_container);
+    lv_obj_remove_style_all(up);
+    lv_obj_set_size(up, w, half);
+    lv_obj_set_pos(up, 0, top_y);
+    lv_obj_set_style_bg_opa(up, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(up, lv_color_black(), 0);
+    lv_obj_set_style_bg_grad_color(up, lv_color_black(), 0);
+    lv_obj_set_style_bg_main_opa(up, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_bg_grad_opa(up, peak, 0);
+    lv_obj_set_style_bg_grad_dir(up, LV_GRAD_DIR_VER, 0);
+    lv_obj_clear_flag(up, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t * dn = lv_obj_create(ui_container);
+    lv_obj_remove_style_all(dn);
+    lv_obj_set_size(dn, w, half);
+    lv_obj_set_pos(dn, 0, top_y + half);
+    lv_obj_set_style_bg_opa(dn, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(dn, lv_color_black(), 0);
+    lv_obj_set_style_bg_grad_color(dn, lv_color_black(), 0);
+    lv_obj_set_style_bg_main_opa(dn, peak, 0);
+    lv_obj_set_style_bg_grad_opa(dn, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_bg_grad_dir(dn, LV_GRAD_DIR_VER, 0);
+    lv_obj_clear_flag(dn, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    return up;
+}
+
 static void to_uppercase(char * str)
 {
     while(*str) {
@@ -1095,6 +1133,7 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
 
     create_top_scrim();
     create_bottom_scrim();
+    create_focus_band();
 
     char divider_name[64];
     lv_snprintf(divider_name, sizeof(divider_name), "divider_%d.png",
@@ -1271,6 +1310,39 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
             hx -= w + hint_gap;
         }
     }
+
+    /* Brand signature, bottom-left corner: a faint gradient tick + the
+     * tracked-out "PhageStudio" wordmark - the static counterpart of the
+     * key-hint bar (a live clock was tried and removed by request). The
+     * tick echoes the top-left accent bar at lower opacity. Pure set_pos
+     * placement: this lvgl branch keeps a persistent align style once
+     * lv_obj_align() runs and later set_pos() cannot override it, so these
+     * objects are never aligned. */
+    lv_obj_t * sig_tick = lv_obj_create(ui_container);
+    lv_obj_remove_style_all(sig_tick);
+    lv_obj_set_size(sig_tick, 3, 10);
+    lv_obj_set_pos(sig_tick, 8, 216); /* key-hint band y=212..230, centred */
+    lv_obj_set_style_radius(sig_tick, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(sig_tick, lv_color_hex(0x6f9fe8), 0);
+    lv_obj_set_style_bg_grad_color(sig_tick, lv_color_hex(0xc07098), 0);
+    lv_obj_set_style_bg_grad_dir(sig_tick, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_bg_opa(sig_tick, LV_OPA_60, 0);
+    lv_obj_clear_flag(sig_tick, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t * sig_text = lv_label_create(ui_container);
+    lv_obj_set_size(sig_text, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_label_set_text(sig_text, "PhageStudio");
+    lv_obj_set_style_text_color(sig_text, lv_color_hex(0xbcc0cc), 0);
+    lv_obj_set_style_text_opa(sig_text, LV_OPA_70, 0);
+    lv_obj_set_style_text_font(sig_text, base_font_14, 0);
+    lv_obj_set_style_text_letter_space(sig_text, 1, 0);
+    lv_obj_clear_flag(sig_text, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+
+    /* Centre the signature text vertically in the hint band (y-centre 221)
+     * and pin it right of the tick, using measured label height. */
+    lv_obj_update_layout(ui_container);
+    lv_obj_set_x(sig_text, 8 + 3 + 7);
+    lv_obj_set_y(sig_text, 221 - lv_obj_get_height(sig_text) / 2);
 
 
     ui_container_apps = lv_obj_create(ui_container);
