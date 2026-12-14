@@ -213,9 +213,10 @@ static void breath_stop(void)
 static lv_obj_t * ui_pos_dots[POS_DOT_MAX];
 static uint32_t   g_pos_dot_cnt;
 
-/* Screen chrome: brand lockup (top-left: round badge + wordmark), the live
- * clock (bottom-left) and the key-hint bar (bottom-right; the key glyphs sit
- * on tinted rounded keycaps). All are static once created in init. */
+/* Screen chrome: brand lockup (top-left: gradient accent bar + tracked-out
+ * wordmark + spec tag), the live clock (bottom-left) and the key-hint bar
+ * (bottom-right; the key glyphs sit on tinted rounded keycaps). All are
+ * static once created in init. */
 static lv_obj_t * ui_label_model;
 
 /* Live clock, bottom-left corner (the macOS / PS5 status element), balancing
@@ -650,7 +651,7 @@ static lv_obj_t * create_bottom_scrim(void)
 }
 
 /* Top vignette (scrim), the macOS-menu-bar counterpart of create_bottom_scrim:
- * ~50% black at the very top edge fading to fully transparent over 44 px, so
+ * soft black at the very top edge fading to fully transparent over 34 px, so
  * the brand lockup and the app subtitle stay readable on bright aurora frames
  * and the top band reads as deliberate chrome instead of floating text. Same
  * creation-order contract: after the background, before the corner widgets. */
@@ -658,7 +659,7 @@ static lv_obj_t * create_top_scrim(void)
 {
     int w = lv_disp_get_hor_res(lv_disp_get_default());
     int h = lv_disp_get_ver_res(lv_disp_get_default());
-    const int scrim_h = 44;
+    const int scrim_h = 34;
 
     if(scrim_h > h) {
         return NULL;
@@ -672,7 +673,7 @@ static lv_obj_t * create_top_scrim(void)
     lv_obj_set_style_bg_opa(scrim, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(scrim, lv_color_black(), 0);       /* top stop */
     lv_obj_set_style_bg_grad_color(scrim, lv_color_black(), 0);  /* bottom stop */
-    lv_obj_set_style_bg_main_opa(scrim, 128, 0);                 /* ~50 % */
+    lv_obj_set_style_bg_main_opa(scrim, 96, 0);                  /* ~38 %, light touch */
     lv_obj_set_style_bg_grad_opa(scrim, LV_OPA_TRANSP, 0);
     lv_obj_set_style_bg_grad_dir(scrim, LV_GRAD_DIR_VER, 0);
 
@@ -1176,40 +1177,47 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     lv_obj_set_style_text_align(ui_label_app_sub, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_font(ui_label_app_sub, base_font_14, LV_PART_MAIN | LV_STATE_DEFAULT);
 
-    /* Brand lockup, top-left corner - PS5-style identity anchor (avatar +
-     * name) instead of a lone text label: a 20 px round badge carrying an
-     * "E" monogram, then the "ESCREEN 1.91\"" wordmark vertically centred
-     * on the badge. The badge echoes the keycap plate styling (dark tint,
-     * rounded, hairline border) so the corners read as one design family
-     * with the bottom-right hint bar. */
-    lv_obj_t * badge = lv_obj_create(ui_container);
-    lv_obj_remove_style_all(badge);
-    lv_obj_set_size(badge, 20, 20);
-    lv_obj_set_pos(badge, 8, 5);
-    lv_obj_set_style_radius(badge, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(badge, lv_color_hex(0x2a3238), 0);
-    lv_obj_set_style_bg_opa(badge, LV_OPA_80, 0);
-    lv_obj_set_style_border_width(badge, 1, 0);
-    lv_obj_set_style_border_color(badge, lv_color_hex(0xa8b0c0), 0);
-    lv_obj_set_style_border_opa(badge, LV_OPA_50, 0);
-    lv_obj_clear_flag(badge, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-
-    lv_obj_t * badge_letter = lv_label_create(badge);
-    lv_label_set_text(badge_letter, "E");
-    lv_obj_center(badge_letter);
-    lv_obj_set_style_text_color(badge_letter, lv_color_hex(0xe8e8e8), 0);
-    lv_obj_set_style_text_font(badge_letter, base_font_14, 0);
+    /* Brand lockup, top-left corner - flat typographic treatment. The
+     * earlier round "E" monogram badge read as clipart at this size, so
+     * instead: a slim 3 px vertical accent bar with a violet -> teal
+     * gradient (echoing the aurora background), then the tracked-out
+     * "ESCREEN" wordmark and a dimmer "1.91\"" spec tag. All baseline-
+     * aligned by content box, no plates/borders - light and clean. */
+    lv_obj_t * accent = lv_obj_create(ui_container);
+    lv_obj_remove_style_all(accent);
+    lv_obj_set_size(accent, 3, 16);
+    lv_obj_set_pos(accent, 8, 5);
+    lv_obj_set_style_radius(accent, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(accent, lv_color_hex(0x8a63ff), 0);   /* violet top */
+    lv_obj_set_style_bg_grad_color(accent, lv_color_hex(0x3fd6c6), 0); /* teal bottom */
+    lv_obj_set_style_bg_grad_dir(accent, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_bg_opa(accent, LV_OPA_COVER, 0);
+    lv_obj_clear_flag(accent, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 
     ui_label_model = lv_label_create(ui_container);
     lv_obj_set_width(ui_label_model, LV_SIZE_CONTENT);
     lv_obj_set_height(ui_label_model, LV_SIZE_CONTENT);
-    lv_obj_align_to(ui_label_model, badge, LV_ALIGN_LEFT_MID, 6, 0);
-    lv_label_set_text(ui_label_model, "ESCREEN 1.91\"");
-    lv_obj_set_style_text_color(ui_label_model, lv_color_hex(0xc8ccd8), 0);
-    lv_obj_set_style_text_opa(ui_label_model, LV_OPA_70, 0);
+    lv_obj_align_to(ui_label_model, accent, LV_ALIGN_OUT_RIGHT_MID, 6, 0);
+    lv_label_set_text(ui_label_model, "ESCREEN");
+    lv_obj_set_style_text_color(ui_label_model, lv_color_hex(0xe8eaf2), 0);
+    lv_obj_set_style_text_opa(ui_label_model, LV_OPA_90, 0);
     lv_obj_set_style_text_font(ui_label_model, base_font_14, 0);
-    lv_obj_set_style_text_letter_space(ui_label_model, 1, 0);
+    lv_obj_set_style_text_letter_space(ui_label_model, 2, 0);
     lv_obj_clear_flag(ui_label_model, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+
+    /* Spec tag on the shared baseline: right of the wordmark with a wide
+     * gap, dimmer colour, tighter tracking - reads as metadata, not part
+     * of the brand name. Anchored to the wordmark's right edge so any
+     * font-metric change cannot cause an overlap. */
+    lv_obj_t * spec = lv_label_create(ui_container);
+    lv_obj_set_width(spec, LV_SIZE_CONTENT);
+    lv_obj_set_height(spec, LV_SIZE_CONTENT);
+    lv_obj_align_to(spec, ui_label_model, LV_ALIGN_OUT_RIGHT_MID, 14, 0);
+    lv_label_set_text(spec, "1.91\"");
+    lv_obj_set_style_text_color(spec, lv_color_hex(0xb4b4c0), 0);
+    lv_obj_set_style_text_opa(spec, LV_OPA_60, 0);
+    lv_obj_set_style_text_font(spec, base_font_14, 0);
+    lv_obj_clear_flag(spec, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 
     /* Live clock, bottom-left corner - the macOS / PS5 status element that
      * balances the key-hint bar and fills the last empty corner. Same size
