@@ -1572,7 +1572,7 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
      * set_pos afterwards would be overridden, see repo notes). */
     lv_obj_t * net_icon = lv_image_create(ui_container);
     lv_obj_set_size(net_icon, NET_ICON_W, NET_ICON_H);
-    lv_obj_align(net_icon, LV_ALIGN_TOP_RIGHT, -8, 7); /* centre y=15 */
+    lv_obj_align(net_icon, LV_ALIGN_TOP_RIGHT, -4, 3); /* 240p 右上, 32px */
     lv_image_set_src(net_icon, &g_net_icon_eth); /* default glyph */
     lv_obj_clear_flag(net_icon, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 
@@ -1583,8 +1583,8 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     lv_obj_set_style_text_opa(net_text, LV_OPA_80, 0);
     lv_obj_set_style_text_font(net_text, base_font_14, 0);
     lv_obj_set_style_text_letter_space(net_text, 0, 0);
-    /* Right edge parked left of the icon (8 margin + 16 icon + 8 gap). */
-    lv_obj_align(net_text, LV_ALIGN_TOP_RIGHT, -32, 6);
+    /* Right edge parked left of the icon (4 margin + 32 icon + 10 gap). */
+    lv_obj_align(net_text, LV_ALIGN_TOP_RIGHT, -46, 6);
     lv_obj_clear_flag(net_text, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 
     ui_net_text = net_text;

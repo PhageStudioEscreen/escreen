@@ -211,19 +211,23 @@ def emit_c(name, arr, per_line=4):
 if __name__ == "__main__":
     base = "/tmp/fluent_icons/package/icons/"
     ink = (0xc4, 0xc8, 0xd2)     # neutral grey, matches net text colour
-    eth = rasterise(open(base+"network_adapter_16_regular.svg").read(), 16, ink, ss=8)
-    wifi = rasterise(open(base+"wifi_1_24_regular.svg").read(), 16, ink, ss=8)
+    out_px = 32                  # rasterise 2x the 16-viewbox glyph
+    eth = rasterise(open(base+"network_adapter_16_regular.svg").read(),
+                    out_px, ink, ss=8)
+    wifi = rasterise(open(base+"wifi_1_24_regular.svg").read(),
+                     out_px, ink, ss=8)
     out = ["/* Generated from Microsoft Fluent System Icons (MIT License).",
            " * Source: @fluentui/svg-icons npm package (registry.npmjs.org),",
            " * icons network_adapter_16_regular.svg and wifi_1_24_regular.svg",
            " * (full 3-arc wifi glyph, same as the Win11 tray icon).",
-           " * Rasterised offline to ARGB8888 u32, 16x16, ink #c4c8d2.",
+           " * Rasterised offline to ARGB8888 u32, " + str(out_px) + "x" +
+           str(out_px) + ", ink #c4c8d2.",
            " * Regenerate rather than edit by hand. */",
            "#ifndef __NET_ICONS_H__",
            "#define __NET_ICONS_H__",
            "",
-           "#define NET_ICON_W 16",
-           "#define NET_ICON_H 16",
+           "#define NET_ICON_W %d" % out_px,
+           "#define NET_ICON_H %d" % out_px,
            "",
            emit_c("g_fluent_eth_argb", eth),
            emit_c("g_fluent_wifi_argb", wifi),
