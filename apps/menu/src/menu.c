@@ -214,56 +214,9 @@ static lv_obj_t * ui_pos_dots[POS_DOT_MAX];
 static uint32_t   g_pos_dot_cnt;
 
 /* Screen chrome: brand lockup (top-left: gradient accent bar + tracked-out
- * wordmark + spec tag), the live clock (bottom-left) and the key-hint bar
- * (bottom-right; the key glyphs sit on tinted rounded keycaps). All are
- * static once created in init. */
+ * wordmark + spec tag) and the key-hint bar (bottom-right; the key glyphs
+ * sit on tinted rounded keycaps). All are static once created in init. */
 static lv_obj_t * ui_label_model;
-
-/* Live clock, bottom-left corner (the macOS / PS5 status element), balancing
- * the key-hint bar in the bottom-right. Segmented "HH : MM" so the colon can
- * breathe on its own - a soft sine fade (console-style living chrome) - while
- * the digit blocks only update when the minute actually changes. */
-#define CLOCK_TICK_MS      120   /* colon breath resolution */
-#define CLOCK_BREATH_STEPS 20    /* one full colon cycle = 20 ticks = 2.4 s */
-/* 20-entry sine LUT scaled to text opacity 40..240 (float-free on the MCU;
- * same idea as the card breath, but on the colon instead of the card). */
-static const uint8_t clock_colon_lut[CLOCK_BREATH_STEPS] = {
-    140, 171, 199, 221, 235, 240, 235, 221, 199, 171,
-    140, 109,  81,  59,  45,  40,  45,  59,  81, 109
-};
-static lv_obj_t * ui_clock_h, * ui_clock_c, * ui_clock_m;
-static char       g_clock_h[4] = "--";
-static char       g_clock_m[4] = "--";
-static uint32_t   g_clock_step = 0;
-
-static void clock_tick(lv_timer_t * timer)
-{
-    (void) timer;
-    time_t now = time(NULL);
-    struct tm tm_buf;
-    char h[4], m[4];
-
-    if(localtime_r(&now, &tm_buf) == NULL) {
-        return;
-    }
-    if(tm_buf.tm_year + 1900 < 2000) {
-        /* No RTC / time sync yet (fresh target): keep the placeholder. */
-        return;
-    }
-    lv_snprintf(h, sizeof(h), "%02d", tm_buf.tm_hour);
-    lv_snprintf(m, sizeof(m), "%02d", tm_buf.tm_min);
-    if(strcmp(h, g_clock_h) != 0) {
-        strcpy(g_clock_h, h);
-        lv_label_set_text(ui_clock_h, h);
-    }
-    if(strcmp(m, g_clock_m) != 0) {
-        strcpy(g_clock_m, m);
-        lv_label_set_text(ui_clock_m, m);
-    }
-    /* Colon breath: one LUT step per tick. */
-    g_clock_step = (g_clock_step + 1) % CLOCK_BREATH_STEPS;
-    lv_obj_set_style_text_opa(ui_clock_c, clock_colon_lut[g_clock_step], 0);
-}
 
 static lv_obj_t * ui_label_app;
 static lv_obj_t * ui_label_app_sub;
@@ -1247,62 +1200,6 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     lv_obj_set_y(spec, lv_obj_get_y(ui_label_model));
     lv_obj_set_y(accent, lv_obj_get_y(ui_label_model) +
                       (lv_obj_get_height(ui_label_model) - 16) / 2);
-
-    /* Live clock, bottom-left corner - three labels (HH / : / MM) sharing
-     * one baseline: the middle colon carries the breathing effect (its text
-     * opacity rides the sine LUT from clock_tick), digits stay steady.
-     * Bottom edge aligned with the hint bar (10 px margin), same size and
-     * colour family as the hint captions. Placeholder until first reading. */
-    ui_clock_h = lv_label_create(ui_container);
-    lv_obj_set_width(ui_clock_h, LV_SIZE_CONTENT);
-    lv_obj_set_height(ui_clock_h, LV_SIZE_CONTENT);
-    lv_obj_align(ui_clock_h, LV_ALIGN_BOTTOM_LEFT, 8, -10);
-    lv_label_set_text(ui_clock_h, g_clock_h);
-    lv_obj_set_style_text_color(ui_clock_h, lv_color_hex(0xd8d8d8), 0);
-    lv_obj_set_style_text_opa(ui_clock_h, LV_OPA_90, 0);
-    lv_obj_set_style_text_font(ui_clock_h, base_font_14, 0);
-    lv_obj_set_style_text_letter_space(ui_clock_h, 1, 0);
-    lv_obj_clear_flag(ui_clock_h, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-
-    ui_clock_c = lv_label_create(ui_container);
-    lv_obj_set_width(ui_clock_c, LV_SIZE_CONTENT);
-    lv_obj_set_height(ui_clock_c, LV_SIZE_CONTENT);
-    lv_label_set_text(ui_clock_c, ":");
-    lv_obj_set_style_text_color(ui_clock_c, lv_color_hex(0xd8d8d8), 0);
-    lv_obj_set_style_text_opa(ui_clock_c, LV_OPA_90, 0);
-    lv_obj_set_style_text_font(ui_clock_c, base_font_14, 0);
-    lv_obj_clear_flag(ui_clock_c, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-
-    ui_clock_m = lv_label_create(ui_container);
-    lv_obj_set_width(ui_clock_m, LV_SIZE_CONTENT);
-    lv_obj_set_height(ui_clock_m, LV_SIZE_CONTENT);
-    lv_label_set_text(ui_clock_m, g_clock_m);
-    lv_obj_set_style_text_color(ui_clock_m, lv_color_hex(0xd8d8d8), 0);
-    lv_obj_set_style_text_opa(ui_clock_m, LV_OPA_90, 0);
-    lv_obj_set_style_text_font(ui_clock_m, base_font_14, 0);
-    lv_obj_set_style_text_letter_space(ui_clock_m, 1, 0);
-    lv_obj_clear_flag(ui_clock_m, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-
-    /* Baseline-lock the three blocks. Pitfall found the hard way: this lvgl
-     * branch's lv_obj_align() keeps a persistent LV_STYLE_ALIGN property,
-     * and lv_obj_set_x()/set_y() do NOT clear it - an object that was once
-     * aligned never obeys a later set_pos() (the align style re-asserts on
-     * every layout). So the colon/minutes labels above carry NO align at
-     * all; they are placed purely by set_pos() after one forced layout.
-     * Sequence: seed final texts (clock_tick) FIRST so the measured widths
-     * are the real ones, then measure the hour block, then place c and m
-     * from locally-computed offsets (never from stale get_x of c itself). */
-    clock_tick(NULL);                                /* seed final texts */
-    lv_obj_update_layout(ui_container);
-    {
-        int hx = lv_obj_get_x(ui_clock_h);
-        int hy = lv_obj_get_y(ui_clock_h);
-        int hw = lv_obj_get_width(ui_clock_h);
-        int cw = lv_obj_get_width(ui_clock_c);
-        lv_obj_set_pos(ui_clock_c, hx + hw + 3, hy);
-        lv_obj_set_pos(ui_clock_m, hx + hw + 3 + cw + 3, hy);
-    }
-    lv_timer_create(clock_tick, CLOCK_TICK_MS, NULL); /* colon breath */
 
     /* Key-hint bar, bottom-right corner: "< > 切换  Enter 启动". Items are
      * laid out right-to-left as flat children of the container (this lvgl
