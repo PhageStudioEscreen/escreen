@@ -1593,12 +1593,15 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
      * extends leftwards without any manual reposition (align stays the
      * ONLY placement here - mixing set_pos afterwards would be
      * overridden, see repo notes). */
-    /* Icon y offset: glyph content sits high inside the 32px canvas, so
-     * push it down until the ink block centres on the first text line
-     * (font 14: text box y6..31, cap band ~y9..22, centre ~15.5). */
+    /* Icon alignment: pixel probe shows text ink at y 189-199 (centre 194,
+     * ~15px from window top 180) but icon ink at y 198-210 (centre 204).
+     * Glyph ink in 32px canvas sits at rows ~14-20 (centre ~17), and
+     * object y offset adds to canvas top. Target: ink centre aligns with
+     * text cap-band centre (~15px below container top). Solve:
+     * offset = 15 - 17 = -2, clamped to 0 (can't go negative from top). */
     lv_obj_t * net_icon = lv_image_create(ui_container);
     lv_obj_set_size(net_icon, NET_ICON_W, NET_ICON_H);
-    lv_obj_align(net_icon, LV_ALIGN_TOP_RIGHT, -4, 8);
+    lv_obj_align(net_icon, LV_ALIGN_TOP_RIGHT, -4, 0);
     lv_image_set_src(net_icon, &g_net_icon_eth); /* default glyph */
     lv_obj_clear_flag(net_icon, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 
