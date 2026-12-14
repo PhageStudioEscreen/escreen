@@ -418,6 +418,23 @@ static void net_refresh(void)
     char buf[NET_TEXT_MAX] = "";
     int  n = net_list_rows(rows, NET_MAX_ROWS);
 
+    /* PGS_FAKE_WIFI=MySSID injects a synthetic wifi row (sim-only preview
+     * of the "SSID · IP" line the corner shows on a real wifi device).
+     * Rows are scanned usb-first / wifi-last, so the fake row lands last. */
+    const char * fake_ssid = getenv("PGS_FAKE_WIFI");
+    if(n > 0 && n < NET_MAX_ROWS && fake_ssid != NULL &&
+       fake_ssid[0] != '\0' && fake_ssid[0] != '0') {
+        strncpy(rows[n].name, "wlan0", sizeof(rows[n].name) - 1);
+        rows[n].name[sizeof(rows[n].name) - 1] = '\0';
+        rows[n].wifi = true;
+        rows[n].ip = 0;   /* display-only */
+        strncpy(rows[n].ip_str, "10.8.0.21", sizeof(rows[n].ip_str) - 1);
+        rows[n].ip_str[sizeof(rows[n].ip_str) - 1] = '\0';
+        strncpy(rows[n].label, fake_ssid, sizeof(rows[n].label) - 1);
+        rows[n].label[sizeof(rows[n].label) - 1] = '\0';
+        n++;
+    }
+
     /* Only wifi rows show a network name (the SSID from NetworkManager,
      * falling back to the interface name); USB/wired rows show just the
      * IP. SSID and IP are separated by a middle dot so the two fields
@@ -425,7 +442,10 @@ static void net_refresh(void)
     for(int i = 0; i < n; i++) {
         char chunk[72];
         if(rows[i].wifi) {
-            net_query_label(rows[i].name, rows[i].label, sizeof(rows[i].label));
+            if(rows[i].label[0] == '\0') {
+                net_query_label(rows[i].name, rows[i].label,
+                                sizeof(rows[i].label));
+            }
             const char * name = rows[i].label[0] ? rows[i].label : rows[i].name;
             lv_snprintf(chunk, sizeof(chunk), "%s · %s", name, rows[i].ip_str);
         } else {
@@ -1573,9 +1593,12 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
      * extends leftwards without any manual reposition (align stays the
      * ONLY placement here - mixing set_pos afterwards would be
      * overridden, see repo notes). */
+    /* Icon y offset: glyph content sits high inside the 32px canvas, so
+     * push it down until the ink block centres on the first text line
+     * (font 14: text box y6..31, cap band ~y9..22, centre ~15.5). */
     lv_obj_t * net_icon = lv_image_create(ui_container);
     lv_obj_set_size(net_icon, NET_ICON_W, NET_ICON_H);
-    lv_obj_align(net_icon, LV_ALIGN_TOP_RIGHT, -4, 3); /* 240p 右上, 32px */
+    lv_obj_align(net_icon, LV_ALIGN_TOP_RIGHT, -4, 8);
     lv_image_set_src(net_icon, &g_net_icon_eth); /* default glyph */
     lv_obj_clear_flag(net_icon, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 

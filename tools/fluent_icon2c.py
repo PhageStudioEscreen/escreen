@@ -204,6 +204,25 @@ def rasterise(svg_path, out_px, ink_rgb, ss=4):
                            (ink_rgb[1] << 8) | ink_rgb[2])
     return out
 
+def centre_h(arr, n):
+    """Shift ink horizontally so it is centred on its ink centroid.
+    Fluent glyphs often have asymmetric empty margins (wifi arcs are left-
+    heavy, globes symmetric); centring makes the corner icon sit evenly
+    next to the text no matter the source shape."""
+    cols = [sum(arr[y * n + x] for y in range(n)) for x in range(n)]
+    tot = sum(cols)
+    if tot == 0:
+        return arr
+    cx = sum(x * c for x, c in enumerate(cols)) / tot
+    shift = int(round((n - 1) / 2.0 - cx))
+    out = [0] * (n * n)
+    for y in range(n):
+        for x in range(n):
+            nx = x + shift
+            if 0 <= nx < n:
+                out[y * n + nx] = arr[y * n + x]
+    return out
+
 def emit_c(name, arr, per_line=4):
     lines = []
     for i in range(0, len(arr), per_line):
@@ -216,10 +235,10 @@ if __name__ == "__main__":
     base = "/tmp/fluent_icons/package/icons/"
     ink = (0xc4, 0xc8, 0xd2)     # neutral grey, matches net text colour
     out_px = 32                  # rasterise 2x the 16/24-viewbox glyph
-    eth = rasterise(open(base+"virtual_network_24_regular.svg").read(),
-                    out_px, ink, ss=8)
-    wifi = rasterise(open(base+"wifi_1_24_regular.svg").read(),
-                     out_px, ink, ss=8)
+    eth = centre_h(rasterise(open(base+"virtual_network_24_regular.svg").read(),
+                             out_px, ink, ss=8), out_px)
+    wifi = centre_h(rasterise(open(base+"wifi_1_24_regular.svg").read(),
+                              out_px, ink, ss=8), out_px)
     out = ["/* Generated from Microsoft Fluent System Icons (MIT License).",
            " * Source: @fluentui/svg-icons npm package (registry.npmjs.org),",
            " * icons virtual_network_24_regular.svg (USB/adapter) and",
