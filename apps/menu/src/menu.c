@@ -225,40 +225,33 @@ static uint32_t   g_pos_dot_cnt;
  * sit on tinted rounded keycaps). All are static once created in init. */
 static lv_obj_t * ui_label_model;
 
-/* Live network status, top-right corner (chosen from a 10-way comparison,
- * later swapped with the author/version subtitle by request): auto-detects
- * every physical link (wifi + usb/wired) and shows them ALL ON ONE LINE,
- * wifi entry first, then wired, separated by a dim divider dot. Wifi
- * entries show "SSID · IP" (SSID from NetworkManager, interface name as
- * fallback), wired entries show ONLY the IP. The glyph follows the entry
- * kind (3-arc wifi / virtual_network globe). NO connection at all -> a
- * single struck-through wifi glyph (wifi_off) and nothing else. Beauty
- * pass: a rounded translucent scrim plate behind the group, a subtle
- * vertical hairline between glyph and text, brighter text on the plate.
- * Refreshed by a slow lv_timer only when the reading actually changes. */
+/* Live network status, top-right corner: one line laid out as
+ * [wifi name · wifi IP] [wifi glyph]  [wired IP] [wired glyph],
+ * right-anchored. NO connection -> ONLY the struck-through wifi glyph
+ * (wifi_off): name and IPs disappear entirely. Emphasis is a slim
+ * GRADIENT UNDERLINE in the aurora-sampled accent palette (#6f9fe8 ->
+ * #c07098, same family as the ESCREEN accent bar) under the whole group
+ * - no scrim plate, no hairline (that look was rejected as garish).
+ * Refreshed by a slow lv_timer. */
 #define NETREFRESH_MS     5000
 #define NET_MAX_ROWS      4
-#define NET_ROW_TEXT_MAX  96       /* per-entry chunk buffer (SSID · IP fits) */
-#define NET_TEXT_MAX      384      /* whole one-line string buffer */
+#define NET_ROW_TEXT_MAX  96       /* per-entry text buffer (SSID · IP fits) */
 
-/* One-line corner geometry: [scrim: text · hairline · glyph], plate
- * anchored TOP_RIGHT, width follows the text. */
-#define NET_ICON_SIZE   18          /* glyph object size = text line height */
-#define NET_CORNER_TOP  6           /* plate top offset from screen top */
-#define NET_CORNER_PADX 10          /* plate horizontal padding */
-#define NET_CORNER_PADY 5           /* plate vertical padding */
-#define NET_HAIRLINE_GAP 8          /* gap on each side of the hairline */
+/* Corner geometry (container 536x240): */
+#define NET_ICON_SIZE   18          /* glyph object size, canvas ink rows ~3-13 */
+#define NET_TEXT_TOP    6           /* label top offset (cap band ~y9-19) */
+#define NET_ICON_TOP    0           /* icon top offset (matches text cap band) */
+#define NET_GAP_TI      6           /* text-to-own-icon gap */
+#define NET_GAP_ENTRY   10          /* gap between the two entries */
+#define NET_UL_TOP      28          /* underline top offset */
+#define NET_UL_H        2           /* underline thickness */
 
-static char g_net_text[NET_TEXT_MAX];   /* last rendered string */
-static bool g_net_text_hidden = true;   /* plate/text visibility mirror */
-
-/* One-line corner: [scrim: text + hairline + glyph]. A single text label
- * holds every entry joined by "  ·  "; the glyph on the right is the
- * FIRST (wifi) entry's kind, or wifi_off when nothing is connected. */
-static lv_obj_t * ui_net_scrim;    /* rounded translucent backing plate */
-static lv_obj_t * ui_net_text;     /* whole one-line status string */
-static lv_obj_t * ui_net_icon;     /* entry glyph (wifi / eth / off) */
-static int g_net_icon_kind = -1;   /* last glyph kind shown (-1 = none) */
+static lv_obj_t * ui_net_label_wifi;   /* "SSID · IP" */
+static lv_obj_t * ui_net_icon_wifi;    /* 3-arc wifi glyph */
+static lv_obj_t * ui_net_label_wired;  /* wired IP only */
+static lv_obj_t * ui_net_icon_wired;   /* globe glyph */
+static lv_obj_t * ui_net_icon_off;     /* wifi_off glyph (no connection) */
+static lv_obj_t * ui_net_underline;    /* gradient accent underline */
 
 typedef struct {
     char     name[16];   /* kernel interface name (sort/lookup key) */
@@ -439,20 +432,29 @@ static bool net_query_label(const char * ifname, char * out, size_t out_sz)
     return out[0] != '\0';
 }
 
-/* Rebuild the corner from a fresh interface scan; only touch LVGL state
- * when the rendered string / glyph actually differ.
- * One line, wifi first then wired, entries joined by a spaced middle dot;
- * glyph = first entry's kind (wifi arcs / globe), wifi_off when nothing
- * is connected (text hidden entirely in that state). */
+/* Rebuild the corner from a fresh interface scan.
+ * One line, left-to-right: [wifi name · wifi IP] [wifi glyph] then
+ * [wired IP] [wired glyph], right-anchored. Each entry has its OWN glyph.
+ * No connection at all: name and IPs hide, only the struck-through
+ * wifi glyph remains. The gradient underline hugs the group: its width
+ * is recomputed from the measured label widths after every refresh. */
+static void net_toggle(lv_obj_t * o, bool show)
+{
+    if(show) {
+        lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
 static void net_refresh(void)
 {
     static net_row_t rows[NET_MAX_ROWS];
-    char buf[NET_TEXT_MAX] = "";
-    int  n = net_list_rows(rows, NET_MAX_ROWS);
+    int n = net_list_rows(rows, NET_MAX_ROWS);
 
     /* PGS_FAKE_WIFI=MySSID injects a synthetic wifi row (sim-only preview
-     * of the "SSID · IP" entry the corner shows on a real wifi device).
-     * The sort puts wifi first, so the fake row leads the line. */
+     * of the wifi entry the corner shows on a real wifi device). The sort
+     * puts wifi first, so the fake row is picked up as the wifi entry. */
     const char * fake_ssid = getenv("PGS_FAKE_WIFI");
     if(n > 0 && n < NET_MAX_ROWS && fake_ssid != NULL &&
        fake_ssid[0] != '\0' && fake_ssid[0] != '0') {
@@ -467,73 +469,93 @@ static void net_refresh(void)
         n++;
     }
 
-    /* Only wifi entries show a network name (the SSID from NetworkManager,
-     * falling back to the interface name); USB/wired entries show just the
-     * IP. Within the entry, SSID and IP are separated by a middle dot; the
-     * entries themselves are divided by a spaced, dimmer middle dot. */
-    int kind = NET_ICON_OFF;
+    /* First wifi entry -> "SSID · IP" (SSID from NetworkManager, interface
+     * name as fallback); first wired entry -> IP only. */
+    char wifi_txt[NET_ROW_TEXT_MAX] = "";
+    char wired_txt[NET_ROW_TEXT_MAX] = "";
+    bool have_wifi = false, have_wired = false;
     for(int i = 0; i < n; i++) {
-        char chunk[NET_ROW_TEXT_MAX];
         if(rows[i].wifi) {
+            if(have_wifi) {
+                continue;   /* one wifi entry shown */
+            }
             if(rows[i].label[0] == '\0') {
                 net_query_label(rows[i].name, rows[i].label,
                                 sizeof(rows[i].label));
             }
-            const char * name = rows[i].label[0] ? rows[i].label : rows[i].name;
-            lv_snprintf(chunk, sizeof(chunk), "%s · %s",
+            const char * name =
+                rows[i].label[0] ? rows[i].label : rows[i].name;
+            lv_snprintf(wifi_txt, sizeof(wifi_txt), "%s · %s",
                         name, rows[i].ip_str);
+            have_wifi = true;
         } else {
-            lv_snprintf(chunk, sizeof(chunk), "%s", rows[i].ip_str);
+            if(have_wired) {
+                continue;   /* one wired entry shown */
+            }
+            lv_snprintf(wired_txt, sizeof(wired_txt), "%s",
+                        rows[i].ip_str);
+            have_wired = true;
         }
-        if(buf[0] != '\0') {
-            strncat(buf, "    ", sizeof(buf) - strlen(buf) - 1);
-        }
-        strncat(buf, chunk, sizeof(buf) - strlen(buf) - 1);
     }
-    if(n > 0) {
-        kind = rows[0].wifi ? NET_ICON_WIFI : NET_ICON_ETH;
+    bool off = !have_wifi && !have_wired;
+
+    /* Visibility: offline shows ONLY the wifi_off glyph. */
+    net_toggle(ui_net_label_wifi,  have_wifi);
+    net_toggle(ui_net_icon_wifi,   have_wifi);
+    net_toggle(ui_net_label_wired, have_wired);
+    net_toggle(ui_net_icon_wired,  have_wired);
+    net_toggle(ui_net_underline,   !off);
+    net_toggle(ui_net_icon_off,    off);
+    if(off) {
+        return;
     }
 
-    if(kind != g_net_icon_kind) {
-        const lv_image_dsc_t * dsc =
-            kind == NET_ICON_WIFI ? &g_net_icon_wifi :
-            kind == NET_ICON_ETH  ? &g_net_icon_eth  : &g_net_icon_off;
-        lv_image_set_src(ui_net_icon, dsc);
-        lv_image_cache_drop(ui_net_icon);
-        lv_obj_invalidate(ui_net_icon);
-        g_net_icon_kind = kind;
+    /* Right-anchored chain. Rightmost glyph first, then entries align to
+     * its left edge (align_to recomputes when label widths change). */
+    if(have_wired) {
+        lv_obj_align(ui_net_icon_wired, LV_ALIGN_TOP_RIGHT,
+                     -4, NET_ICON_TOP);
+        lv_obj_align_to(ui_net_label_wired, ui_net_icon_wired,
+                        LV_ALIGN_OUT_LEFT_MID, -NET_GAP_TI, 0);
     }
-    /* No-connection state: ONLY the struck-through wifi glyph, text and
-     * plate hidden. */
-    bool hide_text = (n == 0);
-    if(hide_text != g_net_text_hidden) {
-        g_net_text_hidden = hide_text;
-        if(hide_text) {
-            lv_obj_add_flag(ui_net_text, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_add_flag(ui_net_scrim, LV_OBJ_FLAG_HIDDEN);
+    if(have_wifi) {
+        if(have_wired) {
+            lv_obj_align_to(ui_net_icon_wifi, ui_net_label_wired,
+                            LV_ALIGN_OUT_LEFT_MID, -NET_GAP_ENTRY, 0);
         } else {
-            lv_obj_remove_flag(ui_net_text, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_remove_flag(ui_net_scrim, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_align(ui_net_icon_wifi, LV_ALIGN_TOP_RIGHT,
+                         -4, NET_ICON_TOP);
         }
+        lv_label_set_text(ui_net_label_wifi, wifi_txt);
+        lv_obj_align_to(ui_net_label_wifi, ui_net_icon_wifi,
+                        LV_ALIGN_OUT_LEFT_MID, -NET_GAP_TI, 0);
     }
-    if(hide_text) {
-        if(g_net_text[0] != '\0') {
-            g_net_text[0] = '\0';
+    if(have_wired) {
+        lv_label_set_text(ui_net_label_wired, wired_txt);
+    }
+
+    /* Gradient underline hugs the whole group: width summed from the
+     * measured labels (layout must be updated before measuring). */
+    if(have_wifi) {
+        lv_obj_update_layout(ui_net_label_wifi);
+    }
+    if(have_wired) {
+        lv_obj_update_layout(ui_net_label_wired);
+    }
+    /* Each entry spans label + gap + its own glyph column. */
+    int32_t w = 0;
+    if(have_wifi) {
+        w += lv_obj_get_width(ui_net_label_wifi) +
+             NET_GAP_TI + NET_ICON_SIZE;
+    }
+    if(have_wired) {
+        if(w > 0) {
+            w += NET_GAP_ENTRY;
         }
-    } else if(strcmp(buf, g_net_text) != 0) {
-        strcpy(g_net_text, buf);
-        lv_label_set_text(ui_net_text, buf);
-        /* Keep the pill plate hugging the text: fixed geometry per text
-         * line = padX左 + 文本宽 + gap组 + 图标 + padX右. LV_SIZE_CONTENT
-         * ignores children placed by align offsets (the text vanished that
-         * way), so the width is computed here from the measured label. */
-        lv_obj_update_layout(ui_net_text);
-        int32_t tw = lv_obj_get_width(ui_net_text);
-        lv_obj_set_width(ui_net_scrim,
-                         tw + NET_CORNER_PADX * 2 + NET_ICON_SIZE +
-                         NET_HAIRLINE_GAP * 2 + 1);
-        lv_obj_invalidate(ui_net_scrim);
+        w += lv_obj_get_width(ui_net_label_wired) +
+             NET_GAP_TI + NET_ICON_SIZE;
     }
+    lv_obj_set_width(ui_net_underline, w);
 }
 
 static void net_timer_cb(lv_timer_t * t)
@@ -1636,76 +1658,82 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
         }
     }
 
-    /* Network status, top-right corner: ALL links on ONE line, wifi first
-     * then wired ("SSID · IP    192.168.1.5"), one glyph on the right
-     * (wifi arcs / globe; struck-through wifi_off when nothing is
-     * connected - then the text hides and only the glyph remains).
-     * Beauty pass (user asked for emphasised polish, kept restrained):
-     *   - rounded translucent dark plate ties glyph+text together and
-     *     lifts them off the aurora background (same 0x2a3238@70 family
-     *     as the key-cap hints below, keeps the house style)
-     *   - a 1px vertical hairline separates glyph from text
-     *   - text slightly brighter than before (OPA_90) so it reads on the
-     *     plate; no colour, grey stays the house tone
-     * Structure: the PLATE is a fixed-size container anchored TOP_RIGHT
-     * (LV_SIZE_CONTENT does NOT account for children placed by align
-     * offsets - tried and the text got clipped away). Inside the plate
-     * everything is anchored with plain RIGHT_MID aligns against the
-     * plate's own right edge, and the text is size-content + right-align
-     * so it grows leftwards. When the text changes, net_refresh updates
-     * the plate width from the measured label width (see its size logic).
-     * Placement note: this LVGL branch keeps LV_STYLE_ALIGN sticky -
-     * align is the ONLY positioning here, no set_x/y afterwards. */
-    lv_obj_t * scrim = lv_obj_create(ui_container);
-    lv_obj_set_size(scrim, 240, 14 + NET_CORNER_PADY * 2);   /* resized per text */
-    lv_obj_set_style_bg_color(scrim, lv_color_hex(0x2a3238), 0);
-    lv_obj_set_style_bg_opa(scrim, LV_OPA_70, 0);
-    lv_obj_set_style_radius(scrim, LV_RADIUS_CIRCLE, 0);   /* pill */
-    lv_obj_set_style_border_color(scrim, lv_color_hex(0x4a5560), 0);
-    lv_obj_set_style_border_opa(scrim, LV_OPA_50, 0);
-    lv_obj_set_style_border_width(scrim, 1, 0);
-    lv_obj_clear_flag(scrim, LV_OBJ_FLAG_SCROLLABLE);
-    /* clip children off: the plate only paints its own pill background */
-    ui_net_scrim = scrim;
-    lv_obj_align(scrim, LV_ALIGN_TOP_RIGHT, -4, NET_CORNER_TOP);
+    /* Network status, top-right corner. One line, right-anchored chain:
+     *   [wifi "SSID · IP"] [wifi glyph]  [wired "IP"] [wired glyph]
+     * plus a 2px gradient underline in the aurora accent palette
+     * (#6f9fe8 -> #c07098, matching the ESCREEN accent bar) that hugs
+     * the whole group. No connection: text/glyphs/underline hide and
+     * only the wifi_off glyph shows at the top-right.
+     * Positioning: everything is align-based (plain lv_obj_align for the
+     * right-anchored glyphs + lv_obj_align_to OUT_LEFT_MID chains for the
+     * following elements); the underline's width is driven by net_refresh
+     * from measured label widths (LV_SIZE_CONTENT does not account for
+     * align-offset children in this branch). No set_x/y afterwards -
+     * align is sticky in this LVGL fork, see repo notes. */
+    lv_obj_t * nl = lv_label_create(ui_container);
+    lv_obj_set_size(nl, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_label_set_text(nl, "");
+    lv_obj_set_style_text_color(nl, lv_color_hex(0xccd0da), 0);
+    lv_obj_set_style_text_opa(nl, LV_OPA_90, 0);
+    lv_obj_set_style_text_font(nl, base_font_14, 0);
+    lv_obj_set_style_text_letter_space(nl, 0, 0);
+    lv_obj_clear_flag(nl, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(nl, LV_OBJ_FLAG_HIDDEN);
+    ui_net_label_wired = nl;
 
-    lv_obj_t * icon = lv_image_create(scrim);
-    lv_obj_set_size(icon, NET_ICON_SIZE, NET_ICON_SIZE);
-    lv_image_set_scale(icon, 256);          /* source is 18px: 1:1 */
-    lv_image_set_src(icon, &g_net_icon_wifi); /* refined on first refresh */
-    lv_obj_clear_flag(icon,
-                      LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    /* glyph pinned to the plate's right edge (inside the padding) */
-    lv_obj_align(icon, LV_ALIGN_RIGHT_MID, -NET_CORNER_PADX, 0);
-    ui_net_icon = icon;
+    lv_obj_t * nlw = lv_label_create(ui_container);
+    lv_obj_set_size(nlw, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_label_set_text(nlw, "");
+    lv_obj_set_style_text_color(nlw, lv_color_hex(0xccd0da), 0);
+    lv_obj_set_style_text_opa(nlw, LV_OPA_90, 0);
+    lv_obj_set_style_text_font(nlw, base_font_14, 0);
+    lv_obj_set_style_text_letter_space(nlw, 0, 0);
+    lv_obj_clear_flag(nlw, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(nlw, LV_OBJ_FLAG_HIDDEN);
+    ui_net_label_wifi = nlw;
 
-    lv_obj_t * hair = lv_obj_create(scrim);
-    lv_obj_set_size(hair, 1, 14);
-    lv_obj_set_style_bg_color(hair, lv_color_hex(0x8a93a5), 0);
-    lv_obj_set_style_bg_opa(hair, LV_OPA_50, 0);
-    lv_obj_set_style_radius(hair, 0, 0);
-    lv_obj_set_style_border_width(hair, 0, 0);
-    lv_obj_clear_flag(hair, LV_OBJ_FLAG_SCROLLABLE);
-    /* hairline sits between text and glyph */
-    lv_obj_align(hair, LV_ALIGN_RIGHT_MID,
-                 -(NET_CORNER_PADX + NET_ICON_SIZE + NET_HAIRLINE_GAP), 0);
+    lv_obj_t * ni = lv_image_create(ui_container);
+    lv_obj_set_size(ni, NET_ICON_SIZE, NET_ICON_SIZE);
+    lv_image_set_scale(ni, 256);              /* source is 18px: 1:1 */
+    lv_image_set_src(ni, &g_net_icon_eth);
+    lv_obj_clear_flag(ni, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(ni, LV_OBJ_FLAG_HIDDEN);
+    ui_net_icon_wired = ni;
 
-    lv_obj_t * text = lv_label_create(scrim);
-    lv_obj_set_size(text, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_label_set_text(text, "");
-    lv_obj_set_style_text_color(text, lv_color_hex(0xccd0da), 0);
-    lv_obj_set_style_text_opa(text, LV_OPA_90, 0);
-    lv_obj_set_style_text_font(text, base_font_14, 0);
-    lv_obj_set_style_text_letter_space(text, 0, 0);
-    /* text ends where the hairline begins; grows leftwards */
-    lv_obj_align(text, LV_ALIGN_RIGHT_MID,
-                 -(NET_CORNER_PADX + NET_ICON_SIZE + NET_HAIRLINE_GAP * 2 + 1),
-                 0);
-    lv_obj_clear_flag(text,
-                      LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    ui_net_text = text;
+    lv_obj_t * niw = lv_image_create(ui_container);
+    lv_obj_set_size(niw, NET_ICON_SIZE, NET_ICON_SIZE);
+    lv_image_set_scale(niw, 256);
+    lv_image_set_src(niw, &g_net_icon_wifi);
+    lv_obj_clear_flag(niw, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(niw, LV_OBJ_FLAG_HIDDEN);
+    ui_net_icon_wifi = niw;
 
-    net_refresh();   /* fills text + selects glyph */
+    lv_obj_t * nio = lv_image_create(ui_container);
+    lv_obj_set_size(nio, NET_ICON_SIZE, NET_ICON_SIZE);
+    lv_image_set_scale(nio, 256);
+    lv_image_set_src(nio, &g_net_icon_off);
+    lv_obj_clear_flag(nio, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(nio, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_align(nio, LV_ALIGN_TOP_RIGHT, -4, NET_ICON_TOP);
+    ui_net_icon_off = nio;
+
+    /* Gradient accent underline (aurora palette, mirrors the ESCREEN
+     * accent bar): width driven by net_refresh; right-anchored at the
+     * corner margin so it grows leftwards with the group. */
+    lv_obj_t * ul = lv_obj_create(ui_container);
+    lv_obj_remove_style_all(ul);
+    lv_obj_set_size(ul, 10, NET_UL_H);
+    lv_obj_set_style_radius(ul, 1, 0);
+    lv_obj_set_style_bg_color(ul, lv_color_hex(0x6f9fe8), 0);        /* azure */
+    lv_obj_set_style_bg_grad_color(ul, lv_color_hex(0xc07098), 0);   /* rose  */
+    lv_obj_set_style_bg_grad_dir(ul, LV_GRAD_DIR_HOR, 0);
+    lv_obj_set_style_bg_opa(ul, LV_OPA_80, 0);
+    lv_obj_clear_flag(ul, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(ul, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_align(ul, LV_ALIGN_TOP_RIGHT, -4, NET_UL_TOP);
+    ui_net_underline = ul;
+
+    net_refresh();   /* fills entries, lays out the chain */
     lv_timer_create(net_timer_cb, NETREFRESH_MS, NULL);
 
 
