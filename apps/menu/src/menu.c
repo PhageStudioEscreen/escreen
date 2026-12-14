@@ -239,11 +239,12 @@ static lv_obj_t * ui_label_model;
 
 /* Corner geometry (container 536x240): */
 #define NET_ICON_SIZE   18          /* glyph object size, canvas ink rows ~3-13 */
-#define NET_TEXT_TOP    6           /* label top offset (cap band ~y9-19) */
-#define NET_ICON_TOP    0           /* icon top offset (matches text cap band) */
+#define NET_ICON_TOP    5           /* icon top offset; pushes the whole group
+                                     * (labels ride OUT_LEFT_MID on the icons)
+                                     * clear of the 5 px top divider bar */
+#define NET_UL_TOP      22          /* underline top offset (hugs the ink) */
 #define NET_GAP_TI      6           /* text-to-own-icon gap */
 #define NET_GAP_ENTRY   10          /* gap between the two entries */
-#define NET_UL_TOP      17          /* underline top offset (hugs the ink) */
 #define NET_UL_H        2           /* underline thickness */
 #define NET_EDGE        8           /* right inset; mirrors the ESCREEN lockup's
                                      * 8 px left inset, clears the bezel/housing
