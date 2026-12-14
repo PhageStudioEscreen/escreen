@@ -244,7 +244,9 @@ static lv_obj_t * ui_label_model;
                                      * (labels ride OUT_LEFT_MID on the icons)
                                      * clear of the 5 px top divider bar */
 #define NET_GAP_TI      6           /* text-to-own-icon gap */
-#define NET_GAP_ENTRY   10          /* gap between the two entries */
+#define NET_GAP_ENTRY   16          /* gap between the two entries (was 10;
+                                     * user asked for more air before the
+                                     * wired entry's accent bar) */
 #define NET_GAP_BAR     6           /* entry's accent bar to its label gap
                                      * (same as the ESCREEN bar->wordmark) */
 #define NET_EDGE        8           /* right inset; mirrors the ESCREEN lockup's
