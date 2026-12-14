@@ -224,27 +224,41 @@ static uint32_t   g_pos_dot_cnt;
  * sit on tinted rounded keycaps). All are static once created in init. */
 static lv_obj_t * ui_label_model;
 
-/* Live network status, bottom-left corner (was a static "PhageStudio"
- * signature, before the network-status corner was chosen): auto-detects
+/* Live network status, top-right corner (chosen from a 10-way comparison,
+ * later swapped with the author/version subtitle by request): auto-detects
  * every non-loopback IPv4 interface and shows "IFACE IP  IFACE IP ..." -
  * typically the usb gadget nic and the wifi station at the same time, each
- * with its own address. A tiny hand-drawn wifi-arc icon (three arcs + a
- * dot, drawn straight in a widget draw event - OPPOSans has no such
- * glyphs) leads the text; it dims when no link is up. Refreshed by a slow
- * lv_timer only when the address text actually changes. */
+ * with its own address. The little hand-drawn icon distinguishes the link
+ * type: wifi arcs for wireless interfaces, an up/down "transfer" arrow pair
+ * for wired (ethernet / usb gadget); grey + "Offline" when no link is up.
+ * OPPOSans has no such glyphs, so both are rasterised pixel art. Refreshed
+ * by a slow lv_timer only when the reading actually changes. */
 #define NETREFRESH_MS     5000
 #define NET_MAX_ROWS      4
 #define NET_TEXT_MAX     192
 
 static lv_obj_t * ui_net_text;     /* "usb0 192.168.3.1  wlan0 10.0.0.8" */
-static lv_obj_t * ui_net_icon;     /* wifi arcs, custom-drawn */
+static lv_obj_t * ui_net_icon;     /* wifi / ethernet glyph, pixel art */
 static char       g_net_text[NET_TEXT_MAX];
 
 typedef struct {
     char     name[16];
     uint32_t ip;       /* network order, as returned by inet_ntop */
     char     ip_str[24];
+    bool     wifi;     /* wireless interface (vs wired/usb-gadget) */
 } net_row_t;
+
+/* Interface-name heuristics for the icon: common wireless prefixes first,
+ * everything else with a carrier link counts as wired (eth*, en*, usb*,
+ * enx* MAC-named usb nics, ...). */
+static bool net_name_is_wifi(const char * n)
+{
+    return (strncmp(n, "wlan", 4) == 0) ||
+           (strncmp(n, "mlan", 4) == 0) ||
+           (strncmp(n, "mlw",  3) == 0) ||
+           (strncmp(n, "wl",   2) == 0) ||
+           (strncmp(n, "ath",  3) == 0);
+}
 
 /* An interface qualifies only when it has a real carrier link: IFF_UP and
  * operstate "up"/"dormant". This drops VPN/tunnel/mesh interfaces (their
@@ -298,6 +312,7 @@ static int net_list_rows(net_row_t * rows, int max)
         r->name[sizeof(r->name) - 1] = '\0';
         r->ip = sa->sin_addr.s_addr;
         inet_ntop(AF_INET, &r->ip, r->ip_str, sizeof(r->ip_str));
+        r->wifi = net_name_is_wifi(cur->ifa_name);
         n++;
     }
     freeifaddrs(ifa);
@@ -315,15 +330,18 @@ static int net_list_rows(net_row_t * rows, int max)
     return n;
 }
 
-/* Wifi arc glyph: hand-drawn into a raw ARGB8888 source buffer once (an
- * lv_image_dsc_t wrapping it, scaled 1x on screen); the buffer is recoloured
- * for online (green-ish) vs offline (grey) whenever the link state flips.
- * OPPOSans has no wifi/battery glyphs, so nothing here depends on the font.
- * LV_COLOR_FORMAT_ARGB8888 is little-endian byte order A,R,G,B per pixel. */
+/* Link-type glyphs, hand-drawn into a raw ARGB8888 source buffer (wrapped
+ * by an lv_image_dsc_t, drawn 1x): three arcs + a pivot dot for wifi, or an
+ * up-arrow / down-arrow pair (data transfer) for wired links. Repainted
+ * whenever the link KIND or the online/offline TINT changes; OPPOSans has
+ * no wifi/globe glyphs, so nothing depends on the font. LV_COLOR_FORMAT_
+ * ARGB8888 is little-endian byte order A,R,G,B per pixel. */
 #define NET_ICON_W 16
 #define NET_ICON_H 12
 
-static uint32_t      g_net_icon_argb[NET_ICON_W * NET_ICON_H];
+enum { NET_ICON_WIFI = 0, NET_ICON_ETH = 1 };
+
+static uint32_t       g_net_icon_argb[NET_ICON_W * NET_ICON_H];
 static lv_image_dsc_t g_net_icon_dsc = {
     .header = {
         .magic  = LV_IMAGE_HEADER_MAGIC,
@@ -336,48 +354,67 @@ static lv_image_dsc_t g_net_icon_dsc = {
     .data_size = sizeof(g_net_icon_argb),
     .data      = (const uint8_t *) g_net_icon_argb,
 };
-static uint32_t g_net_icon_rgb = 0;  /* last painted ink colour */
+static uint32_t g_net_icon_rgb  = 0;   /* last painted ink colour */
+static int      g_net_icon_kind = -1;  /* last painted glyph (-1 = none) */
 
-static void net_icon_paint(lv_color_t col)
+static void net_icon_paint(int kind, lv_color_t col)
 {
-    float dx, dy, r, a;
-    int k;
-
     for(int y = 0; y < NET_ICON_H; y++) {
         for(int x = 0; x < NET_ICON_W; x++) {
-            dx = x - 7.5f; dy = 9.5f - y;             /* centre (7.5, 9.5) */
-            r  = sqrtf(dx * dx + dy * dy);
-            bool on = (r <= 2.0f);                     /* source dot */
-            if(dy > 0.5f) {                            /* upward fan only */
-                for(k = 0; k < 3; k++) {
-                    float rc = 4.5f + k * 3.0f;
-                    if(fabsf(r - rc) <= 0.8f) {
-                        a = atan2f(dy, dx) * 57.29578f;  /* degrees */
-                        if(a >= 20.0f && a <= 160.0f) on = true;
+            bool on = false;
+
+            if(kind == NET_ICON_WIFI) {
+                /* Radiating arcs above a small pivot dot, pivot (7.5, 10). */
+                float dx = x - 7.5f, dy = 10.0f - y;
+                float r  = sqrtf(dx * dx + dy * dy);
+                if(r <= 1.6f) {
+                    on = true;   /* pivot dot */
+                } else if(dy > 0.9f) {
+                    for(int k = 0; k < 3; k++) {
+                        float rc = 4.2f + k * 3.0f;      /* arcs r 4.2/7.2/10.2 */
+                        if(fabsf(r - rc) <= 0.85f) {
+                            float a = atan2f(dy, dx) * 57.29578f;  /* degrees */
+                            if(a >= 24.0f && a <= 156.0f) on = true;
+                        }
                     }
                 }
+            } else {
+                /* Wired: left arrow up + right arrow down (transfer). */
+                int ax = (x < 8) ? 4 : 11;          /* arrow centre column */
+                if(x >= ax - 1 && x <= ax + 1) {
+                    /* shaft */
+                    if((ax == 4  && y >= 4 && y <= 10) ||
+                       (ax == 11 && y >= 1 && y <=  7)) {
+                        on = true;
+                    }
+                }
+                /* heads */
+                if(ax == 4 && y >= 1 && y <= 3 && abs(x - 4)  <= y - 1) {
+                    on = true;                      /* up: grows downward */
+                }
+                if(ax == 11 && y >= 8 && y <= 10 && abs(x - 11) <= 10 - y) {
+                    on = true;                      /* down: shrinks downward */
+                }
             }
+
             g_net_icon_argb[y * NET_ICON_W + x] = on
                 ? (0xE6000000u | ((uint32_t) col.red << 16) |
                    ((uint32_t) col.green << 8) | col.blue)
                 : 0;
         }
     }
-    g_net_icon_rgb = lv_color_to_u32(col);
+    g_net_icon_rgb  = lv_color_to_u32(col);
+    g_net_icon_kind = kind;
 }
 
-/* Rebuild the bottom-left text from a fresh interface scan; only touch the
- * DOM-equivalent LVGL state when the rendered string differs. */
+/* Rebuild the corner text from a fresh interface scan; only touch LVGL
+ * state when the rendered string / icon kind / tint actually differ. */
 static void net_refresh(void)
 {
     static net_row_t rows[NET_MAX_ROWS];
     char buf[NET_TEXT_MAX] = "";
     int  n = net_list_rows(rows, NET_MAX_ROWS);
-    char off[48] = "";
 
-    if(n == 0) {
-        strncpy(off, "Offline", sizeof(off) - 1);
-    }
     for(int i = 0; i < n; i++) {
         char chunk[48];
         lv_snprintf(chunk, sizeof(chunk), "%s %s", rows[i].name, rows[i].ip_str);
@@ -387,13 +424,25 @@ static void net_refresh(void)
         strncat(buf, chunk, sizeof(buf) - strlen(buf) - 1);
     }
     if(buf[0] == '\0') {
-        strncpy(buf, off, sizeof(buf) - 1);
+        strcpy(buf, "Offline");
     }
-    /* Icon tint follows the link state independently of the text. */
+
+    /* Icon follows the link: wifi arcs when ANY wireless interface is up,
+     * transfer arrows otherwise; offline keeps the last shape, greyed. */
+    int kind = NET_ICON_ETH;
+    for(int i = 0; i < n; i++) {
+        if(rows[i].wifi) {
+            kind = NET_ICON_WIFI;
+            break;
+        }
+    }
+    if(n == 0 && g_net_icon_kind >= 0) {
+        kind = g_net_icon_kind;
+    }
     lv_color_t want = (n > 0) ? lv_color_hex(0x9fd0b8)   /* dusty green  */
                               : lv_color_hex(0x8a8a96);  /* offline grey */
-    if(lv_color_to_u32(want) != g_net_icon_rgb) {
-        net_icon_paint(want);
+    if(kind != g_net_icon_kind || lv_color_to_u32(want) != g_net_icon_rgb) {
+        net_icon_paint(kind, want);
         lv_image_cache_drop(ui_net_icon);
         lv_obj_invalidate(ui_net_icon);
     }
@@ -1367,12 +1416,13 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     lv_obj_add_event_cb(ui_label_app, ui_label_delete_cb, LV_EVENT_DELETE, NULL);
 
     /* Subtitle line ("author · version"): secondary info, parked in the
-     * top-right corner so it stays out of the central reading zone and
-     * cannot collide with the (centered) app name. */
+     * bottom-left corner (swapped with the network status, which moved to
+     * the top-right) - inside the bottom scrim band, clear of the centred
+     * app name and the bottom-right key hint bar. */
     ui_label_app_sub = lv_label_create(ui_container);
     lv_obj_set_width(ui_label_app_sub, LV_SIZE_CONTENT);
     lv_obj_set_height(ui_label_app_sub, LV_SIZE_CONTENT);
-    lv_obj_align(ui_label_app_sub, LV_ALIGN_TOP_RIGHT, -8, 6);
+    lv_obj_align(ui_label_app_sub, LV_ALIGN_BOTTOM_LEFT, 8, -10);
     lv_label_set_text(ui_label_app_sub, "");
     lv_obj_set_style_text_color(ui_label_app_sub, lv_color_hex(0xd8d8d8), LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_opa(ui_label_app_sub, LV_OPA_80, LV_PART_MAIN | LV_STATE_DEFAULT);
@@ -1502,17 +1552,16 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
         }
     }
 
-    /* Network status, bottom-left corner (chosen from a 10-way comparison;
-     * replaces the static "PhageStudio" signature): hand-drawn wifi icon +
-     * one "iface ip" pair per up, non-loopback IPv4 interface - the usb
-     * gadget nic and the wifi station can both be listed, each with its own
-     * address. Refreshed every NETREFRESH_MS by net_timer_cb; the icon dims
-     * to grey with an "Offline" reading when nothing is up. Pure set_pos
-     * placement: this lvgl branch keeps a persistent align style once
-     * lv_obj_align() runs and later set_pos() cannot override it. */
+    /* Network status, top-right corner (swapped with the author/version
+     * subtitle, which moved to the bottom-left): pixel-art link-type icon
+     * (wifi arcs / wired transfer arrows, grey when offline) + one "iface
+     * ip" pair per up, non-loopback IPv4 interface. Right-anchored via
+     * TOP_RIGHT align so the growing text extends leftwards without any
+     * manual reposition (align stays the ONLY placement here - mixing
+     * set_pos afterwards would be overridden, see repo notes). */
     lv_obj_t * net_icon = lv_image_create(ui_container);
     lv_obj_set_size(net_icon, 16, 12);
-    lv_obj_set_pos(net_icon, 8, 215); /* centred in the 212..230 hint band */
+    lv_obj_align(net_icon, LV_ALIGN_TOP_RIGHT, -8, 9); /* centre y=15 */
     lv_image_set_src(net_icon, &g_net_icon_dsc); /* raw ARGB source, 16x12 */
     lv_obj_clear_flag(net_icon, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 
@@ -1520,20 +1569,16 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     lv_obj_set_size(net_text, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_label_set_text(net_text, "...");
     lv_obj_set_style_text_color(net_text, lv_color_hex(0xbcc0cc), 0);
-    lv_obj_set_style_text_opa(net_text, LV_OPA_70, 0);
+    lv_obj_set_style_text_opa(net_text, LV_OPA_80, 0);
     lv_obj_set_style_text_font(net_text, base_font_14, 0);
     lv_obj_set_style_text_letter_space(net_text, 0, 0);
+    /* Right edge parked left of the icon (8 margin + 16 icon + 6 gap). */
+    lv_obj_align(net_text, LV_ALIGN_TOP_RIGHT, -30, 6);
     lv_obj_clear_flag(net_text, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-
-    /* Centre the text vertically in the hint band (y-centre 221), right of
-     * the icon, using the measured label height. */
-    lv_obj_update_layout(ui_container);
-    lv_obj_set_x(net_text, 8 + 16 + 6);
-    lv_obj_set_y(net_text, 221 - lv_obj_get_height(net_text) / 2);
 
     ui_net_text = net_text;
     ui_net_icon = net_icon;
-    net_refresh();   /* paints the icon with the right tint, then fills text */
+    net_refresh();   /* paints icon kind+tint, fills text */
     lv_timer_create(net_timer_cb, NETREFRESH_MS, NULL);
 
 
