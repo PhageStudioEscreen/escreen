@@ -226,13 +226,13 @@ static uint32_t   g_pos_dot_cnt;
 static lv_obj_t * ui_label_model;
 
 /* Live network status, top-right corner: one line laid out as
- * [accent bar] [wifi name · wifi IP] [wifi glyph]  [wired IP] [wired
- * glyph], right-anchored. NO connection -> ONLY the struck-through wifi
- * glyph (wifi_off): name, IPs and the bar disappear entirely. Emphasis
- * is the slim VERTICAL gradient bar leading the group, the same accent
- * treatment as the ESCREEN lockup top-left (3x16, #6f9fe8 -> #c07098);
- * it mirrors that corner so the top of the screen reads as one design
- * language. (Earlier horizontal underlines were rejected.)
+ * [accent bar] [wifi name · wifi IP] [wifi glyph]  [accent bar] [wired
+ * IP] [wired glyph], right-anchored. EVERY entry carries its own accent
+ * bar. NO connection -> ONLY the struck-through wifi glyph (wifi_off):
+ * names, IPs and every bar disappear entirely. The bars are the same slim
+ * VERTICAL gradient ones as the ESCREEN lockup top-left (3x16, #6f9fe8 ->
+ * #c07098); they mirror that corner so the top of the screen reads as one
+ * design language. (Horizontal underlines were rejected.)
  * Refreshed by a slow lv_timer. */
 #define NETREFRESH_MS     5000
 #define NET_MAX_ROWS      4
@@ -245,7 +245,7 @@ static lv_obj_t * ui_label_model;
                                      * clear of the 5 px top divider bar */
 #define NET_GAP_TI      6           /* text-to-own-icon gap */
 #define NET_GAP_ENTRY   10          /* gap between the two entries */
-#define NET_GAP_BAR     6           /* accent bar to first label gap
+#define NET_GAP_BAR     6           /* entry's accent bar to its label gap
                                      * (same as the ESCREEN bar->wordmark) */
 #define NET_EDGE        8           /* right inset; mirrors the ESCREEN lockup's
                                      * 8 px left inset, clears the bezel/housing
@@ -256,7 +256,8 @@ static lv_obj_t * ui_net_icon_wifi;    /* 3-arc wifi glyph */
 static lv_obj_t * ui_net_label_wired;  /* wired IP only */
 static lv_obj_t * ui_net_icon_wired;   /* globe glyph */
 static lv_obj_t * ui_net_icon_off;     /* wifi_off glyph (no connection) */
-static lv_obj_t * ui_net_bar;          /* accent bar leading the group */
+static lv_obj_t * ui_net_bar_wifi;     /* accent bar leading the wifi entry */
+static lv_obj_t * ui_net_bar_wired;    /* accent bar leading the wired entry */
 
 typedef struct {
     char     name[16];   /* kernel interface name (sort/lookup key) */
@@ -437,12 +438,30 @@ static bool net_query_label(const char * ifname, char * out, size_t out_sz)
     return out[0] != '\0';
 }
 
+/* One ESCREEN-lockup-identical accent bar (3x16, rounded, azure top ->
+ * rose bottom, opa 90), hidden until net_refresh shows/anchors it. */
+static lv_obj_t * create_net_accent_bar(lv_obj_t * parent)
+{
+    lv_obj_t * nb = lv_obj_create(parent);
+    lv_obj_remove_style_all(nb);
+    lv_obj_set_size(nb, 3, 16);
+    lv_obj_set_style_radius(nb, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(nb, lv_color_hex(0x6f9fe8), 0);   /* dusty azure */
+    lv_obj_set_style_bg_grad_color(nb, lv_color_hex(0xc07098), 0); /* dusty rose */
+    lv_obj_set_style_bg_grad_dir(nb, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_bg_opa(nb, LV_OPA_90, 0);
+    lv_obj_clear_flag(nb, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(nb, LV_OBJ_FLAG_HIDDEN);
+    return nb;
+}
+
 /* Rebuild the corner from a fresh interface scan.
  * One line, left-to-right: [accent bar] [wifi name · wifi IP] [wifi glyph]
- * then [wired IP] [wired glyph], right-anchored. Each entry has its OWN
- * glyph. No connection at all: name, IPs and the bar hide, only the
- * struck-through wifi glyph remains. The bar anchors to the left edge of
- * whichever entry comes first, mirroring the ESCREEN lockup. */
+ * then [accent bar] [wired IP] [wired glyph], right-anchored. Each entry
+ * carries its OWN glyph AND its own accent bar (user: "usb 的也要竖条").
+ * No connection at all: name, IPs and every bar hide, only the
+ * struck-through wifi glyph remains. Each bar anchors to the left edge of
+ * its entry and mirrors the ESCREEN lockup. */
 static void net_toggle(lv_obj_t * o, bool show)
 {
     if(show) {
@@ -509,7 +528,8 @@ static void net_refresh(void)
     net_toggle(ui_net_icon_wifi,   have_wifi);
     net_toggle(ui_net_label_wired, have_wired);
     net_toggle(ui_net_icon_wired,  have_wired);
-    net_toggle(ui_net_bar,         !off);
+    net_toggle(ui_net_bar_wifi,    have_wifi);
+    net_toggle(ui_net_bar_wired,   have_wired);
     net_toggle(ui_net_icon_off,    off);
     if(off) {
         return;
@@ -539,12 +559,17 @@ static void net_refresh(void)
         lv_label_set_text(ui_net_label_wired, wired_txt);
     }
 
-    /* Accent bar leads the group: anchored left of whichever entry is
-     * first (wifi when present, else wired), vertically centered on it -
-     * the same OUT_LEFT_MID + gap treatment as the ESCREEN lockup. */
-    lv_obj_t * first_label = have_wifi ? ui_net_label_wifi : ui_net_label_wired;
-    lv_obj_align_to(ui_net_bar, first_label, LV_ALIGN_OUT_LEFT_MID,
-                    -NET_GAP_BAR, 0);
+    /* Each entry leads its own accent bar: aligned left of the entry's
+     * label, vertically centered - the same OUT_LEFT_MID + gap treatment
+     * as the ESCREEN lockup (user: wired/usb entry gets one too). */
+    if(have_wifi) {
+        lv_obj_align_to(ui_net_bar_wifi, ui_net_label_wifi,
+                        LV_ALIGN_OUT_LEFT_MID, -NET_GAP_BAR, 0);
+    }
+    if(have_wired) {
+        lv_obj_align_to(ui_net_bar_wired, ui_net_label_wired,
+                        LV_ALIGN_OUT_LEFT_MID, -NET_GAP_BAR, 0);
+    }
 }
 
 static void net_timer_cb(lv_timer_t * t)
@@ -1712,21 +1737,13 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     lv_obj_align(nio, LV_ALIGN_TOP_RIGHT, -NET_EDGE, NET_ICON_TOP);
     ui_net_icon_off = nio;
 
-    /* Accent bar leading the network group - same slim vertical bar as the
-     * ESCREEN lockup (3x16, rounded, azure top -> rose bottom, opa 90), so
-     * both flanks of the status line share one design language. x anchor
-     * is driven by net_refresh (left of the first visible entry). */
-    lv_obj_t * nb = lv_obj_create(ui_container);
-    lv_obj_remove_style_all(nb);
-    lv_obj_set_size(nb, 3, 16);
-    lv_obj_set_style_radius(nb, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(nb, lv_color_hex(0x6f9fe8), 0);   /* dusty azure */
-    lv_obj_set_style_bg_grad_color(nb, lv_color_hex(0xc07098), 0); /* dusty rose */
-    lv_obj_set_style_bg_grad_dir(nb, LV_GRAD_DIR_VER, 0);
-    lv_obj_set_style_bg_opa(nb, LV_OPA_90, 0);
-    lv_obj_clear_flag(nb, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(nb, LV_OBJ_FLAG_HIDDEN);
-    ui_net_bar = nb;
+    /* Per-entry accent bars - slim vertical bars identical to the ESCREEN
+     * lockup (3x16, rounded, azure top -> rose bottom, opa 90), so the
+     * status line shares one design language with the brand corner. The
+     * wifi entry and the wired entry each lead their own bar; x anchors
+     * are driven by net_refresh (left of each visible entry's label). */
+    ui_net_bar_wifi = create_net_accent_bar(ui_container);
+    ui_net_bar_wired = create_net_accent_bar(ui_container);
 
     net_refresh();   /* fills entries, lays out the chain */
     lv_timer_create(net_timer_cb, NETREFRESH_MS, NULL);
