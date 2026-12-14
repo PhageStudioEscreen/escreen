@@ -333,15 +333,19 @@ static int net_list_rows(net_row_t * rows, int max)
     return n;
 }
 
-/* Windows-style link-type glyphs, hand-drawn into a raw ARGB8888 source
- * buffer (wrapped by an lv_image_dsc_t, drawn 1x): an ethernet "monitor"
- * (PC) glyph for wired links, radiating arcs + pivot dot for wifi. Rendered
- * in one neutral grey regardless of state (no coloured icons by request);
- * offline is conveyed by the greyed "Offline" text alone. Repainted only
- * when the glyph KIND changes; OPPOSans has no wifi/monitor glyphs, so
- * nothing depends on the font. LV_COLOR_FORMAT_ARGB8888 is little-endian
- * byte order A,R,G,B per pixel. */
-#define NET_ICON_W 16
+/* Windows-11-style link-type glyphs, hand-drawn into a raw ARGB8888 source
+ * buffer (wrapped by an lv_image_dsc_t, drawn 1x):
+ *   wired  - the Win11 ethernet tray glyph: desktop monitor (rounded frame,
+ *            neck + base stand) with an RJ45 plug block (two contact
+ *            stripes) upper-right, linked to the monitor edge by a short
+ *            cable;
+ *   wifi   - radiating arcs over a pivot dot.
+ * Rendered in one neutral grey regardless of state (no coloured icons by
+ * request); offline is conveyed by the greyed "Offline" text alone.
+ * Repainted only when the glyph KIND changes; OPPOSans has no wifi/monitor
+ * glyphs, so nothing depends on the font. LV_COLOR_FORMAT_ARGB8888 is
+ * little-endian byte order A,R,G,B per pixel. */
+#define NET_ICON_W 18
 #define NET_ICON_H 12
 
 enum { NET_ICON_WIFI = 0, NET_ICON_ETH = 1 };
@@ -427,16 +431,34 @@ static void net_icon_paint(int kind, lv_color_t col)
                     }
                 }
             } else {
-                /* Wired: the Windows-style ethernet glyph - a monitor/PC.
-                 * 1 px frame screen (x 2..13, y 0..8), short neck (y 9)
-                 * and a base bar (x 5..10, y 10). */
-                if(x >= 2 && x <= 13 && y >= 0 && y <= 8) {
-                    if(x == 2 || x == 13 || y == 0 || y == 8) {
-                        on = true;                  /* 1 px frame */
+                /* Wired: the Win11 ethernet tray glyph (see user's
+                 * reference): monitor at left (x 0..9, y 4..9, rounded
+                 * corners), stand neck + base bar, RJ45 plug block upper
+                 * right (x 12..17, y 0..5) with two contact stripes, and a
+                 * short cable linking the plug's lower edge to the
+                 * monitor's right edge. */
+                if(x <= 9 && y >= 4 && y <= 9) {
+                    bool edge   = (x == 0 || x == 9 || y == 4 || y == 9);
+                    bool corner = (x == 0 || x == 9) && (y == 4 || y == 9);
+                    if(edge && !corner) {
+                        on = true;                  /* rounded frame */
                     }
                 }
-                if(y == 9  && x >= 7 && x <=  8) on = true;   /* neck  */
-                if(y == 10 && x >= 5 && x <= 10) on = true;   /* base  */
+                if(y == 10 && (x == 4 || x == 5)) on = true;  /* neck   */
+                if(y == 11 && x >= 2 && x <= 7)   on = true;  /* base   */
+                /* Plug body: closed block with 2 contact stripes inside. */
+                if(x >= 12 && x <= 17 && y >= 0 && y <= 5) {
+                    if(x == 12 || x == 17 || y == 0 || y == 5) {
+                        on = true;
+                    }
+                }
+                if((x == 13 || x == 15) && y >= 1 && y <= 4) {
+                    on = true;                      /* RJ45 contacts */
+                }
+                /* Cable: plug lower edge -> monitor right edge. */
+                if(y == 6 && x >= 10 && x <= 12) {
+                    on = true;
+                }
             }
 
             g_net_icon_argb[y * NET_ICON_W + x] = on
@@ -1607,9 +1629,9 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
      * manual reposition (align stays the ONLY placement here - mixing
      * set_pos afterwards would be overridden, see repo notes). */
     lv_obj_t * net_icon = lv_image_create(ui_container);
-    lv_obj_set_size(net_icon, 16, 12);
+    lv_obj_set_size(net_icon, NET_ICON_W, NET_ICON_H);
     lv_obj_align(net_icon, LV_ALIGN_TOP_RIGHT, -8, 9); /* centre y=15 */
-    lv_image_set_src(net_icon, &g_net_icon_dsc); /* raw ARGB source, 16x12 */
+    lv_image_set_src(net_icon, &g_net_icon_dsc); /* raw ARGB source */
     lv_obj_clear_flag(net_icon, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 
     lv_obj_t * net_text = lv_label_create(ui_container);
@@ -1619,8 +1641,8 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     lv_obj_set_style_text_opa(net_text, LV_OPA_80, 0);
     lv_obj_set_style_text_font(net_text, base_font_14, 0);
     lv_obj_set_style_text_letter_space(net_text, 0, 0);
-    /* Right edge parked left of the icon (8 margin + 16 icon + 6 gap). */
-    lv_obj_align(net_text, LV_ALIGN_TOP_RIGHT, -30, 6);
+    /* Right edge parked left of the icon (8 margin + 18 icon + 6 gap). */
+    lv_obj_align(net_text, LV_ALIGN_TOP_RIGHT, -32, 6);
     lv_obj_clear_flag(net_text, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 
     ui_net_text = net_text;
