@@ -14,12 +14,12 @@
 #include <arpa/inet.h>
 #include <signal.h>
 #include <dirent.h>
-#include <math.h>
 #include <unistd.h>
 #include "cJSON.h"
 #include "menu.h"
 #include "pgs_modules.h"
 #include "pgs_utils.h"
+#include "net_icons.h"
 
 /* Share dir holding menu/ and apps/ (see pgs_share_dir() in pgs_utils.h).
  * Paths are built at runtime (env PGS_SHARE_DIR overrides the installed
@@ -333,25 +333,16 @@ static int net_list_rows(net_row_t * rows, int max)
     return n;
 }
 
-/* Windows-11-style link-type glyphs, hand-drawn into a raw ARGB8888 source
- * buffer (wrapped by an lv_image_dsc_t, drawn 1x):
- *   wired  - the Win11 ethernet tray glyph: desktop monitor (rounded frame,
- *            neck + base stand) with an RJ45 plug block (two contact
- *            stripes) upper-right, linked to the monitor edge by a short
- *            cable;
- *   wifi   - radiating arcs over a pivot dot.
- * Rendered in one neutral grey regardless of state (no coloured icons by
- * request); offline is conveyed by the greyed "Offline" text alone.
- * Repainted only when the glyph KIND changes; OPPOSans has no wifi/monitor
- * glyphs, so nothing depends on the font. LV_COLOR_FORMAT_ARGB8888 is
- * little-endian byte order A,R,G,B per pixel. */
-#define NET_ICON_W 18
-#define NET_ICON_H 12
-
+/* Link-type glyphs are genuine Microsoft Fluent System Icons (MIT license,
+ * @fluentui/svg-icons package: network_adapter_16 + the full 3-arc wifi_1
+ * glyph - the same shape the Win11 network tray shows), rasterised offline
+ * into net_icons.h as raw ARGB8888 arrays. Same neutral grey ink regardless
+ * of state (no coloured icons by request); offline keeps the last glyph and
+ * is conveyed by the greyed "Offline" text alone. OPPOSans has no icon
+ * glyphs, so nothing depends on the font. */
 enum { NET_ICON_WIFI = 0, NET_ICON_ETH = 1 };
 
-static uint32_t       g_net_icon_argb[NET_ICON_W * NET_ICON_H];
-static lv_image_dsc_t g_net_icon_dsc = {
+static lv_image_dsc_t g_net_icon_eth = {
     .header = {
         .magic  = LV_IMAGE_HEADER_MAGIC,
         .cf     = LV_COLOR_FORMAT_ARGB8888,
@@ -360,11 +351,22 @@ static lv_image_dsc_t g_net_icon_dsc = {
         .h      = NET_ICON_H,
         .stride = NET_ICON_W * 4,
     },
-    .data_size = sizeof(g_net_icon_argb),
-    .data      = (const uint8_t *) g_net_icon_argb,
+    .data_size = sizeof(g_fluent_eth_argb),
+    .data      = (const uint8_t *) g_fluent_eth_argb,
 };
-static uint32_t g_net_icon_rgb  = 0;   /* last painted ink colour */
-static int      g_net_icon_kind = -1;  /* last painted glyph (-1 = none) */
+static lv_image_dsc_t g_net_icon_wifi = {
+    .header = {
+        .magic  = LV_IMAGE_HEADER_MAGIC,
+        .cf     = LV_COLOR_FORMAT_ARGB8888,
+        .flags  = 0,
+        .w      = NET_ICON_W,
+        .h      = NET_ICON_H,
+        .stride = NET_ICON_W * 4,
+    },
+    .data_size = sizeof(g_fluent_wifi_argb),
+    .data      = (const uint8_t *) g_fluent_wifi_argb,
+};
+static int g_net_icon_kind = -1;  /* glyph kind last shown (-1 = none) */
 
 /* Fetch the connection name of an interface from NetworkManager (the wifi
  * SSID or the wired profile name). Blocking with a short timeout; SIGCHLD
@@ -409,70 +411,8 @@ static void net_label_fill(net_row_t * rows, int n)
     }
 }
 
-static void net_icon_paint(int kind, lv_color_t col)
-{
-    for(int y = 0; y < NET_ICON_H; y++) {
-        for(int x = 0; x < NET_ICON_W; x++) {
-            bool on = false;
-
-            if(kind == NET_ICON_WIFI) {
-                /* Radiating arcs above a small pivot dot, pivot (7.5, 10). */
-                float dx = x - 7.5f, dy = 10.0f - y;
-                float r  = sqrtf(dx * dx + dy * dy);
-                if(r <= 1.6f) {
-                    on = true;   /* pivot dot */
-                } else if(dy > 0.9f) {
-                    for(int k = 0; k < 3; k++) {
-                        float rc = 4.2f + k * 3.0f;      /* arcs r 4.2/7.2/10.2 */
-                        if(fabsf(r - rc) <= 0.85f) {
-                            float a = atan2f(dy, dx) * 57.29578f;  /* degrees */
-                            if(a >= 24.0f && a <= 156.0f) on = true;
-                        }
-                    }
-                }
-            } else {
-                /* Wired: the Win11 ethernet tray glyph (see user's
-                 * reference): monitor at left (x 0..9, y 4..9, rounded
-                 * corners), stand neck + base bar, RJ45 plug block upper
-                 * right (x 12..17, y 0..5) with two contact stripes, and a
-                 * short cable linking the plug's lower edge to the
-                 * monitor's right edge. */
-                if(x <= 9 && y >= 4 && y <= 9) {
-                    bool edge   = (x == 0 || x == 9 || y == 4 || y == 9);
-                    bool corner = (x == 0 || x == 9) && (y == 4 || y == 9);
-                    if(edge && !corner) {
-                        on = true;                  /* rounded frame */
-                    }
-                }
-                if(y == 10 && (x == 4 || x == 5)) on = true;  /* neck   */
-                if(y == 11 && x >= 2 && x <= 7)   on = true;  /* base   */
-                /* Plug body: closed block with 2 contact stripes inside. */
-                if(x >= 12 && x <= 17 && y >= 0 && y <= 5) {
-                    if(x == 12 || x == 17 || y == 0 || y == 5) {
-                        on = true;
-                    }
-                }
-                if((x == 13 || x == 15) && y >= 1 && y <= 4) {
-                    on = true;                      /* RJ45 contacts */
-                }
-                /* Cable: plug lower edge -> monitor right edge. */
-                if(y == 6 && x >= 10 && x <= 12) {
-                    on = true;
-                }
-            }
-
-            g_net_icon_argb[y * NET_ICON_W + x] = on
-                ? (0xE6000000u | ((uint32_t) col.red << 16) |
-                   ((uint32_t) col.green << 8) | col.blue)
-                : 0;
-        }
-    }
-    g_net_icon_rgb  = lv_color_to_u32(col);
-    g_net_icon_kind = kind;
-}
-
 /* Rebuild the corner text from a fresh interface scan; only touch LVGL
- * state when the rendered string / icon kind / tint actually differ. */
+ * state when the rendered string / icon kind actually differ. */
 static void net_refresh(void)
 {
     static net_row_t rows[NET_MAX_ROWS];
@@ -496,9 +436,9 @@ static void net_refresh(void)
     }
 
     /* Icon glyph follows the link kind (wifi arcs when ANY wireless
-     * interface is up, monitor otherwise) but is ALWAYS the same neutral
-     * grey - coloured icons were explicitly rejected. Offline keeps the
-     * last glyph and relies on the greyed "Offline" text. */
+     * interface is up, network adapter otherwise) but is ALWAYS the same
+     * neutral grey - coloured icons were explicitly rejected. Offline
+     * keeps the last glyph and relies on the greyed "Offline" text. */
     int kind = NET_ICON_ETH;
     for(int i = 0; i < n; i++) {
         if(rows[i].wifi) {
@@ -509,11 +449,13 @@ static void net_refresh(void)
     if(n == 0 && g_net_icon_kind >= 0) {
         kind = g_net_icon_kind;
     }
-    lv_color_t want = lv_color_hex(0xc4c8d2);  /* neutral grey, any state */
-    if(kind != g_net_icon_kind || lv_color_to_u32(want) != g_net_icon_rgb) {
-        net_icon_paint(kind, want);
+    if(kind != g_net_icon_kind) {
+        lv_image_set_src(ui_net_icon,
+                         kind == NET_ICON_WIFI ? &g_net_icon_wifi
+                                               : &g_net_icon_eth);
         lv_image_cache_drop(ui_net_icon);
         lv_obj_invalidate(ui_net_icon);
+        g_net_icon_kind = kind;
     }
     if(strcmp(buf, g_net_text) != 0) {
         strcpy(g_net_text, buf);
@@ -1630,8 +1572,8 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
      * set_pos afterwards would be overridden, see repo notes). */
     lv_obj_t * net_icon = lv_image_create(ui_container);
     lv_obj_set_size(net_icon, NET_ICON_W, NET_ICON_H);
-    lv_obj_align(net_icon, LV_ALIGN_TOP_RIGHT, -8, 9); /* centre y=15 */
-    lv_image_set_src(net_icon, &g_net_icon_dsc); /* raw ARGB source */
+    lv_obj_align(net_icon, LV_ALIGN_TOP_RIGHT, -8, 7); /* centre y=15 */
+    lv_image_set_src(net_icon, &g_net_icon_eth); /* default glyph */
     lv_obj_clear_flag(net_icon, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 
     lv_obj_t * net_text = lv_label_create(ui_container);
@@ -1641,13 +1583,13 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     lv_obj_set_style_text_opa(net_text, LV_OPA_80, 0);
     lv_obj_set_style_text_font(net_text, base_font_14, 0);
     lv_obj_set_style_text_letter_space(net_text, 0, 0);
-    /* Right edge parked left of the icon (8 margin + 18 icon + 6 gap). */
+    /* Right edge parked left of the icon (8 margin + 16 icon + 8 gap). */
     lv_obj_align(net_text, LV_ALIGN_TOP_RIGHT, -32, 6);
     lv_obj_clear_flag(net_text, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 
     ui_net_text = net_text;
     ui_net_icon = net_icon;
-    net_refresh();   /* paints icon kind+tint, fills text */
+    net_refresh();   /* selects icon glyph, fills text */
     lv_timer_create(net_timer_cb, NETREFRESH_MS, NULL);
 
 
