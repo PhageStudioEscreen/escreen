@@ -119,20 +119,22 @@ if(PC_SIM)
     pkg_check_modules(SDL2 REQUIRED sdl2)
     pkg_check_modules(DBUS REQUIRED dbus-1)
     pkg_check_modules(FREETYPE2 REQUIRED freetype2)
-    # Optional: enables the menu video background (LV_USE_FFMPEG in apps/lv_conf.h).
-    # Host without libav*-dev still builds; the menu falls back to a static
-    # background. Install with:
+    # Enables the menu video background (LV_USE_FFMPEG in apps/lv_conf.h).
+    # Host without libav*-dev still builds; the menu then shows the plain
+    # black container as background. Install with:
     #   sudo apt install libavcodec-dev libavformat-dev libswscale-dev
     # libavutil is listed explicitly: lv_ffmpeg.c uses av_strerror from it and
     # modern --as-needed linkers require the depending lib on the command line.
     #
-    # DEFAULT OFF: decoding through LVGL's lv_ffmpeg against the host ffmpeg
-    # (4.4 on Ubuntu 22.04) corrupts the heap - glibc aborts with
-    # "corrupted double-linked list" / "smallbin double linked list corrupted"
-    # from avcodec_flush_buffers, with any input file (also lavfi testsrc).
-    # The target build (Buildroot ffmpeg, keyboard app) is unaffected.
-    # Turn it on once that is fixed:  cmake -DPGS_SIM_FFMPEG=ON ...
-    option(PGS_SIM_FFMPEG "Enable the LVGL ffmpeg video background in the PC simulator" OFF)
+    # DEFAULT ON: the menu background is the looping aurora gradient video
+    # (LVGL ffmpeg player). The old host-ffmpeg heap corruption (glibc
+    # "corrupted double-linked list" from avcodec_flush_buffers, ffmpeg 4.4 on
+    # Ubuntu 22.04) is worked around by the lvgl submodule's built-in software
+    # YUV420P->BGR0 converter used when PGS_SIM_FFMPEG is defined (see the
+    # lvgl bump in commit baa93bf; verified 60 s under MALLOC_CHECK_=3 and
+    # clean under ASan across several loop restarts). Set OFF to opt out:
+    #   cmake -DPGS_SIM_FFMPEG=OFF ...
+    option(PGS_SIM_FFMPEG "Enable the LVGL ffmpeg video background in the PC simulator" ON)
     if(PGS_SIM_FFMPEG)
         pkg_check_modules(FFMPEG libavcodec libavformat libswscale libavutil)
         if(FFMPEG_FOUND)

@@ -46,7 +46,6 @@ const char * pgs_menu_config_path(void)
 
 // static lv_style_t ui_line_style;
 static lv_obj_t * ui_container;
-static lv_obj_t * ui_img_bg;
 static lv_obj_t * ui_container_apps;
 static lv_group_t * ui_group;
 static void (*ui_key_cb)(uint32_t keycode);
@@ -213,6 +212,13 @@ static void breath_stop(void)
 
 static lv_obj_t * ui_pos_dots[POS_DOT_MAX];
 static uint32_t   g_pos_dot_cnt;
+
+/* Screen chrome: model badge (bottom-left) and the key-hint bar (bottom-
+ * right; the key glyphs sit on tinted rounded keycaps). Both are static.
+ * The model label is the only one kept as a pointer; hint items are
+ * created once in init and never touched again. */
+static lv_obj_t * ui_label_model;
+
 static lv_obj_t * ui_label_app;
 static lv_obj_t * ui_label_app_sub;
 
@@ -548,8 +554,9 @@ static lv_obj_t * create_menu_image(const char * file_name, int x_ofs, int y_ofs
 }
 
 /* menu v2 animated background: looping aurora mp4 matching the display
- * resolution (aurora_<W>x<H>.mp4). Requires LV_USE_FFMPEG and a decodable
- * file; returns NULL to let the caller fall back to the static img_bg. */
+ * resolution (aurora_<W>x<H>.mp4), the only menu background - the static
+ * img_bg image was removed. Requires LV_USE_FFMPEG and a decodable file;
+ * returns NULL (black container shows) otherwise. */
 static lv_obj_t * create_video_background(void)
 {
 #if LV_USE_FFMPEG
@@ -561,7 +568,7 @@ static lv_obj_t * create_video_background(void)
     lv_snprintf(video_path, sizeof(video_path), "%s/resources/aurora_%dx%d.mp4",
                 pgs_share_menu_path(), w, h);
     if(access(video_path, R_OK) != 0) {
-        printf("menu: %s missing - using static background\n", video_path);
+        printf("menu: %s missing - keeping the plain background\n", video_path);
         return NULL;
     }
 
@@ -1048,17 +1055,11 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     lv_obj_set_style_bg_opa(ui_container, LV_OPA_COVER, 0);
     lv_obj_clear_flag(ui_container, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 
-    ui_img_bg = create_video_background();
-    if(ui_img_bg == NULL) {
-        LV_IMG_DECLARE(img_bg);
-        ui_img_bg = lv_image_create(ui_container);
-        lv_image_set_src(ui_img_bg, &img_bg);
-        lv_obj_set_width(ui_img_bg, LV_SIZE_CONTENT);
-        lv_obj_set_height(ui_img_bg, LV_SIZE_CONTENT);
-        lv_obj_set_x(ui_img_bg, 0);
-        lv_obj_set_y(ui_img_bg, 0);
-        lv_obj_set_align(ui_img_bg, LV_ALIGN_CENTER);
-    }
+    /* Background: the looping aurora gradient video, decoded by LVGL's ffmpeg
+     * player (LV_USE_FFMPEG). The old static img_bg background was removed;
+     * when the clip is missing (or ffmpeg is disabled in this build) the
+     * plain-black container shows instead. */
+    create_video_background();
 
     int screen_h = lv_disp_get_ver_res(lv_disp_get_default());
 
@@ -1116,6 +1117,93 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     lv_obj_set_style_text_opa(ui_label_app_sub, LV_OPA_80, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_align(ui_label_app_sub, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_font(ui_label_app_sub, base_font_14, LV_PART_MAIN | LV_STATE_DEFAULT);
+
+    /* Model badge, top-left corner. Mirrors the top-right subtitle exactly
+     * (same font/size, TOP_LEFT -8 px margin vs TOP_RIGHT -8 px margin,
+     * same y) so the two corners share one baseline; the earlier bracket
+     * decoration made the left corner sit higher and look uncoordinated. */
+    ui_label_model = lv_label_create(ui_container);
+    lv_obj_set_width(ui_label_model, LV_SIZE_CONTENT);
+    lv_obj_set_height(ui_label_model, LV_SIZE_CONTENT);
+    lv_obj_align(ui_label_model, LV_ALIGN_TOP_LEFT, 8, 6);
+    lv_label_set_text(ui_label_model, "ESCREEN 1.91\"");
+    lv_obj_set_style_text_color(ui_label_model, lv_color_hex(0xb4b4c0), 0);
+    lv_obj_set_style_text_opa(ui_label_model, LV_OPA_60, 0);
+    lv_obj_set_style_text_font(ui_label_model, base_font_14, 0);
+    lv_obj_set_style_text_letter_space(ui_label_model, 1, 0);
+    lv_obj_clear_flag(ui_label_model, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+
+    /* Key-hint bar, bottom-right corner: "< > 切换  Enter 启动". Items are
+     * laid out right-to-left as flat children of the container (this lvgl
+     * branch has no flex layout for plain objects). Key glyphs get a tinted
+     * rounded keycap (r=4); the launch key shows the literal text "Enter"
+     * (no drawn return glyph - OPPOSans has no U+21B5/U+23CE, and a hand-drawn
+     * ⏎ kept colliding with the caption). Captions are plain text. Glyphs
+     * '<' '>': OPPOSans-M has no U+25C0/25B6/2190/2192 glyph (verified with
+     * fontTools); 'E','n','t','r','e' are plain Latin, present in the font.
+     *
+     * Semantics are the real menu bindings (apps_event_cb): LEFT/RIGHT move
+     * the selection, ENTER (LV_KEY_ENTER -> LV_EVENT_CLICKED -> app handover
+     * via D-Bus) launches. All keycaps are regular table entries - an earlier
+     * version appended the return keycap after the loop on a stale cursor,
+     * which collided with the "切换" caption. */
+    struct hint_item {  /* kind: 0 = keycap + text (glyph or "Enter"), 2 = plain text/gap */
+        int      kind;
+        const char * txt;
+        int32_t  w;   /* slot width; CJK glyph 14 px at 14 px font */
+    };
+    static const struct hint_item hint_items[] = {
+        { 0, "<", 13 },                             /* keycap  LEFT  */
+        { 0, ">", 13 },                             /* keycap  RIGHT */
+        { 2, "\xE5\x88\x87\xE6\x8D\xA2", 30 },      /* 切换 (switch)    */
+        { 2, NULL, 12 },                            /* group gap */
+        { 0, "Enter", 44 },                         /* keycap  ENTER text */
+        { 2, "\xE5\x90\xAF\xE5\x8A\xA8", 30 },      /* 启动 (launch)  */
+    };
+    const int n_hint_items = (int) (sizeof(hint_items) / sizeof(hint_items[0]));
+    const int32_t hint_gap = 2;      /* between neighbouring slots */
+    const int32_t hint_y  = 240 - 10 - 18;  /* 18 px tall slots, 10 px bottom margin */
+    int32_t hx = 536 - 10;           /* right edge with 10 px margin */
+    for (int hi = n_hint_items - 1; hi >= 0; hi--) {
+        int32_t w = hint_items[hi].w;
+        if (hint_items[hi].kind == 2) {
+            /* Plain text or group gap. Place first, then advance the cursor,
+             * so every item consumes exactly its own slot and neighbours
+             * never overlap (the previous early-subtract made the '<'/'>'
+             * caps land on top of the 切换 text). */
+            if (hint_items[hi].txt) {
+                lv_obj_t * t = lv_label_create(ui_container);
+                lv_label_set_text(t, hint_items[hi].txt);
+                lv_obj_set_size(t, w, 18);
+                lv_obj_set_pos(t, hx - w, hint_y);
+                lv_obj_set_style_text_color(t, lv_color_hex(0xd8d8d8), 0);
+                lv_obj_set_style_text_opa(t, LV_OPA_90, 0);
+                lv_obj_set_style_text_font(t, base_font_14, 0);
+                lv_obj_clear_flag(t, LV_OBJ_FLAG_SCROLLABLE);
+            }
+            hx -= w + hint_gap;
+        } else {
+            /* Keycap: tinted rounded plate carrying its label text. '<' and
+             * '>' are single glyphs; the launch key reads "Enter". Widths
+             * come from the table (44 px fits the 5 Latin chars + padding). */
+            lv_obj_t * cap = lv_obj_create(ui_container);
+            lv_obj_set_size(cap, w, 18);
+            lv_obj_set_pos(cap, hx - w, hint_y);
+            lv_obj_set_style_bg_color(cap, lv_color_hex(0x2a3238), 0);
+            lv_obj_set_style_bg_opa(cap, LV_OPA_70, 0);
+            lv_obj_set_style_radius(cap, 4, 0);
+            lv_obj_set_style_border_width(cap, 0, 0);
+            lv_obj_set_style_pad_all(cap, 0, 0);
+            lv_obj_clear_flag(cap, LV_OBJ_FLAG_SCROLLABLE);
+            lv_obj_t * l = lv_label_create(cap);
+            lv_label_set_text(l, hint_items[hi].txt);
+            lv_obj_center(l);
+            lv_obj_set_style_text_color(l, lv_color_hex(0xe8e8e8), 0);
+            lv_obj_set_style_text_font(l, base_font_14, 0);
+            hx -= w + hint_gap;
+        }
+    }
+
 
     ui_container_apps = lv_obj_create(ui_container);
     lv_obj_set_width(ui_container_apps, 536);

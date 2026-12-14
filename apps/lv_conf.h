@@ -850,9 +850,10 @@
 /*FFmpeg library for image decoding and playing videos
  *Supports all major image formats so do not enable other image decoder with it
  *
- * PC simulator: enabled only when cmake detected host ffmpeg dev libraries
- * (PGS_SIM_FFMPEG defined by cmake/pgs-config.cmake); otherwise the menu
- * video background falls back to the static img_bg. */
+ * PC simulator: enabled by default (the menu background is the looping
+ * aurora gradient video); cmake's PGS_SIM_FFMPEG option (pgs-config.cmake)
+ * can turn it off for hosts without ffmpeg dev libraries. Target builds
+ * always enable it. */
 #if defined(PC_SIM) && PC_SIM
 #if defined(PGS_SIM_FFMPEG) && PGS_SIM_FFMPEG
 #define LV_USE_FFMPEG 1

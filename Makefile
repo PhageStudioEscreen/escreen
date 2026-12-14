@@ -159,8 +159,27 @@ SIM_BUILD_DIR ?= build-sim
 DEFAULT_SIM_APPS := menu
 SHARE_DIR ?= $(PWD)/../sdk/buildroot/output/rockchip_rk3506_pgs/target/usr/share/pgs
 
+# The simulator ALWAYS builds for this PC. Force the host compiler and drop
+# any cross-toolchain settings inherited from the command line - notably the
+# `pgs` wrapper in env.sh, which passes the Buildroot ARM gcc and STAGING_DIR
+# to every invocation. Without pinning those here, `pgs sim-web` would try to
+# cross-compile the SDL2 menu for ARM and die on host include paths such as
+# -I/usr/include/SDL2 ("unsafe header/library path used in cross-compilation").
+#
+# env.sh ALSO prepends the Buildroot host/bin directory to PATH, and its
+# pkg-config/sdl2-config wrappers report ARM staging paths. The PC-sim branch
+# of cmake/pgs-config.cmake resolves SDL2/dbus/freetype through pkg-config,
+# so a polluted PATH would bake ARM sysroot includes into the host build even
+# with CC=gcc. Run the sub-make under `env` with those PATH entries stripped.
+SIM_CC ?= gcc
+
 sim:
-	@$(MAKE) BUILD_DIR=$(SIM_BUILD_DIR) PGS_APPS="$(or $(PGS_APPS),$(DEFAULT_SIM_APPS))" all
+	@_pgs_path="$$(printf '%s' "$$PATH" | tr ':' '\n' \
+	    | grep -v "^$${ESCREEN_BR_OUTPUT:-/__pgs_no_such_dir__}/" \
+	    | paste -sd: -)"; \
+	env PATH="$${_pgs_path}" $(MAKE) BUILD_DIR=$(SIM_BUILD_DIR) \
+	    PGS_APPS="$(or $(PGS_APPS),$(DEFAULT_SIM_APPS))" \
+	    CC=$(SIM_CC) STAGING_DIR= all
 
 sim-run: sim
 	@BIN=$(SIM_BUILD_DIR)/bin/pgs_$(or $(firstword $(or $(PGS_APPS),$(DEFAULT_SIM_APPS))),menu); \
