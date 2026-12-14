@@ -236,11 +236,15 @@ static lv_obj_t * ui_label_model;
  * a slow lv_timer only when the reading actually changes. */
 #define NETREFRESH_MS     5000
 #define NET_MAX_ROWS      4
-#define NET_TEXT_MAX     192
+#define NET_ROW_TEXT_MAX  96       /* per-row label buffer (SSID · IP fits) */
 
-static lv_obj_t * ui_net_text;     /* "MyWiFi 10.0.0.8  Wired 192.168.3.1" */
-static lv_obj_t * ui_net_icon;     /* wifi / ethernet glyph, pixel art */
-static char       g_net_text[NET_TEXT_MAX];
+/* One [icon][fixed-width text] pair per possible interface row. Every
+ * row has its own icon (globe / wifi arcs) sized to the text line
+ * height; text boxes share the same width so all IPs right-align on the
+ * same x (user asked for equal-width IP columns + per-row logos). */
+static lv_obj_t * ui_net_row_icon[NET_MAX_ROWS];
+static lv_obj_t * ui_net_row_text[NET_MAX_ROWS];
+static int g_net_row_kind[NET_MAX_ROWS];   /* glyph kind last shown per row */
 
 typedef struct {
     char     name[16];   /* kernel interface name (sort/lookup key) */
@@ -376,7 +380,7 @@ static lv_image_dsc_t g_net_icon_wifi = {
     .data_size = sizeof(g_fluent_wifi_argb),
     .data      = (const uint8_t *) g_fluent_wifi_argb,
 };
-static int g_net_icon_kind = -1;  /* glyph kind last shown (-1 = none) */
+static int g_net_icon_kind = -1;  /* last glyph kind (offline keeps it) */
 
 /* Fetch the wifi SSID of an interface from NetworkManager (GENERAL.CONNECTION
  * on a wifi device IS the SSID; wired profile names are never shown).
@@ -410,18 +414,18 @@ static bool net_query_label(const char * ifname, char * out, size_t out_sz)
     return out[0] != '\0';
 }
 
-/* Rebuild the corner text from a fresh interface scan; only touch LVGL
- * state when the rendered string / icon kind actually differ.
- * Layout: one line per interface (top to bottom), right-anchored. The
- * icon column sits to the right of the FIRST line (usb/wired), so the
- * first line reserves that width by ending early (align offset -46) and
- * every following line shifts right by the icon width so the blocks of
- * text stay right-aligned with each other. */
+/* Rebuild the corner from a fresh interface scan; only touch LVGL state
+ * when the rendered rows actually differ.
+ * Layout: one row per interface = [icon][fixed-width text][gap], rows
+ * stacked top-down with a constant pitch. EVERY row carries its own link
+ * icon (globe for usb/wired, wifi arcs for wifi), sized to the text line
+ * height via zoom scaling. Each row's text label is a FIXED-width box
+ * right-aligned inside it, so all IP addresses / "SSID · IP" strings end
+ * at the same x and the corner reads as two aligned columns. */
 static void net_refresh(void)
 {
     static net_row_t rows[NET_MAX_ROWS];
-    char buf[NET_TEXT_MAX] = "";
-    int  n = net_list_rows(rows, NET_MAX_ROWS);
+    int n = net_list_rows(rows, NET_MAX_ROWS);
 
     /* PGS_FAKE_WIFI=MySSID injects a synthetic wifi row (sim-only preview
      * of the "SSID · IP" line the corner shows on a real wifi device).
@@ -440,55 +444,60 @@ static void net_refresh(void)
         n++;
     }
 
-    /* One line per interface. Only wifi rows show a network name (the
-     * SSID from NetworkManager, falling back to the interface name);
-     * USB/wired rows show just the IP. SSID and IP are separated by a
-     * middle dot so the two fields never blur together. Lines are joined
-     * with \n (LVGL label multi-line); the first line (usb/wired, or the
-     * first wifi line when there is no wired link) keeps clear of the
-     * icon column, the rest shift right by the icon width. */
+    /* Only wifi rows show a network name (the SSID from NetworkManager,
+     * falling back to the interface name); USB/wired rows show just the
+     * IP. SSID and IP are separated by a middle dot so the two fields
+     * never blur together. */
+    char texts[NET_MAX_ROWS][NET_ROW_TEXT_MAX];
     for(int i = 0; i < n; i++) {
-        char chunk[72];
         if(rows[i].wifi) {
             if(rows[i].label[0] == '\0') {
                 net_query_label(rows[i].name, rows[i].label,
                                 sizeof(rows[i].label));
             }
             const char * name = rows[i].label[0] ? rows[i].label : rows[i].name;
-            lv_snprintf(chunk, sizeof(chunk), "%s · %s", name, rows[i].ip_str);
+            lv_snprintf(texts[i], NET_ROW_TEXT_MAX, "%s · %s",
+                        name, rows[i].ip_str);
         } else {
-            lv_snprintf(chunk, sizeof(chunk), "%s", rows[i].ip_str);
+            lv_snprintf(texts[i], NET_ROW_TEXT_MAX, "%s", rows[i].ip_str);
         }
-        if(buf[0] != '\0') {
-            strncat(buf, "\n", sizeof(buf) - strlen(buf) - 1);
-        }
-        strcat(buf, chunk);
     }
-    if(buf[0] == '\0') {
-        strcpy(buf, "Offline");
+    bool offline = (n == 0);
+    if(offline) {
+        strcpy(texts[0], "Offline");
+        n = 1;
     }
 
-    /* Icon glyph = the FIRST row's kind (rows are usb-first / wifi-last,
-     * so the icon matches the top line): virtual_network globe for usb/
-     * wired, wifi arcs for wifi. ALWAYS the same neutral grey - coloured
-     * icons were explicitly rejected. Offline keeps the last glyph and
-     * relies on the greyed "Offline" text. */
-    int kind = n > 0 ? (rows[0].wifi ? NET_ICON_WIFI : NET_ICON_ETH)
-                     : NET_ICON_ETH;
-    if(n == 0 && g_net_icon_kind >= 0) {
-        kind = g_net_icon_kind;
+    /* Show / fill / hide the pre-created row widgets. The offline row has
+     * no interface kind, so it keeps whatever glyph was last shown. */
+    for(int i = 0; i < NET_MAX_ROWS; i++) {
+        if(i < n) {
+            bool wifi = rows[i].wifi;
+            lv_obj_remove_flag(ui_net_row_icon[i], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(ui_net_row_text[i], LV_OBJ_FLAG_HIDDEN);
+            int kind = (offline && g_net_icon_kind >= 0)
+                     ? g_net_icon_kind
+                     : (wifi ? NET_ICON_WIFI : NET_ICON_ETH);
+            if(kind != g_net_row_kind[i]) {
+                lv_image_set_src(ui_net_row_icon[i],
+                                 kind == NET_ICON_WIFI ? &g_net_icon_wifi
+                                                       : &g_net_icon_eth);
+                lv_image_cache_drop(ui_net_row_icon[i]);
+                lv_obj_invalidate(ui_net_row_icon[i]);
+                g_net_row_kind[i] = kind;
+            }
+            if(strcmp(lv_label_get_text(ui_net_row_text[i]), texts[i]) != 0) {
+                lv_label_set_text(ui_net_row_text[i], texts[i]);
+            }
+        } else {
+            lv_obj_add_flag(ui_net_row_icon[i], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(ui_net_row_text[i], LV_OBJ_FLAG_HIDDEN);
+        }
     }
-    if(kind != g_net_icon_kind) {
-        lv_image_set_src(ui_net_icon,
-                         kind == NET_ICON_WIFI ? &g_net_icon_wifi
-                                               : &g_net_icon_eth);
-        lv_image_cache_drop(ui_net_icon);
-        lv_obj_invalidate(ui_net_icon);
-        g_net_icon_kind = kind;
-    }
-    if(strcmp(buf, g_net_text) != 0) {
-        strcpy(g_net_text, buf);
-        lv_label_set_text(ui_net_text, buf);
+    /* Remember the last glyph kind for the offline case (first row's kind,
+     * rows are usb-first / wifi-last). */
+    if(!offline) {
+        g_net_icon_kind = rows[0].wifi ? NET_ICON_WIFI : NET_ICON_ETH;
     }
 }
 
@@ -497,6 +506,14 @@ static void net_timer_cb(lv_timer_t * t)
     (void) t;
     net_refresh();
 }
+
+/* Row geometry: text pitch = line height, icon zoom-scaled to the same
+ * height so each glyph sits exactly on its text line. */
+#define NET_ROW_PITCH   18          /* vertical pitch between rows (px) */
+#define NET_ROW_ICON    18          /* icon object size (px) */
+#define NET_TEXT_W      192         /* fixed text box width (px) */
+#define NET_ICON_MARGIN 4           /* right margin from screen edge (px) */
+#define NET_ICON_GAP    4           /* gap between icon and text (px) */
 
 static lv_obj_t * ui_label_app;
 static lv_obj_t * ui_label_app_sub;
@@ -1592,46 +1609,51 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
         }
     }
 
-    /* Network status, top-right corner (swapped with the author/version
-     * subtitle, which moved to the bottom-left): Fluent link-type icon
-     * (virtual_network globe for usb/wired, wifi arcs for wifi, neutral
-     * grey) + one text row per up, non-loopback IPv4 interface: usb rows
-     * show the IP only, wifi rows show "SSID · IP". Sorted usb-first,
-     * wifi-last. Right-anchored via TOP_RIGHT align so the growing text
-     * extends leftwards without any manual reposition (align stays the
-     * ONLY placement here - mixing set_pos afterwards would be
-     * overridden, see repo notes). */
-    /* Icon alignment: with multi-line text the icon sits on the FIRST line,
-     * vertically centred on its cap band (14px line box y6..31, cap centre
-     * ~18.5 from container top; glyph ink centre in the 32px canvas ~17).
-     * y offset = 0 keeps the ink on the same band as the first text line
-     * (verified with the raw pixel probe: both ink spans y 189-202). */
-    lv_obj_t * net_icon = lv_image_create(ui_container);
-    lv_obj_set_size(net_icon, NET_ICON_W, NET_ICON_H);
-    lv_obj_align(net_icon, LV_ALIGN_TOP_RIGHT, -4, 0);
-    lv_image_set_src(net_icon, &g_net_icon_eth); /* default glyph */
-    lv_obj_clear_flag(net_icon, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    /* Network status, top-right corner: one [icon][text] row per up,
+     * non-loopback IPv4 interface, sorted usb-first / wifi-last. EVERY
+     * row carries its own link glyph (virtual_network globe for usb/
+     * wired, wifi arcs for wifi, neutral grey) at the text line height;
+     * usb/wired rows show the IP only, wifi rows show "SSID · IP". All
+     * text boxes share a fixed width and right-align their content, so
+     * every IP ends at the same x (aligned columns as requested).
+     * Placement note: this LVGL branch keeps LV_STYLE_ALIGN sticky -
+     * align is the ONLY positioning here, no set_x/y afterwards. */
+    for(int i = 0; i < NET_MAX_ROWS; i++) {
+        int y = 6 + i * NET_ROW_PITCH;
 
-    lv_obj_t * net_text = lv_label_create(ui_container);
-    lv_obj_set_size(net_text, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_label_set_text(net_text, "...");
-    lv_obj_set_style_text_color(net_text, lv_color_hex(0xbcc0cc), 0);
-    lv_obj_set_style_text_opa(net_text, LV_OPA_80, 0);
-    lv_obj_set_style_text_font(net_text, base_font_14, 0);
-    lv_obj_set_style_text_letter_space(net_text, 0, 0);
-    /* Multi-line corner text: one line per interface (\n separated).
-     * TEXT_ALIGN_RIGHT makes every line hug the label's right edge (LVGL
-     * left-aligns lines inside a multi-line label otherwise, which left
-     * the corner ragged); the block itself is right-anchored, with its
-     * right edge parked left of the icon column (4 margin + 32 icon +
-     * 10 gap) so text never runs under the glyph. */
-    lv_obj_set_style_text_align(net_text, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_align(net_text, LV_ALIGN_TOP_RIGHT, -46, 6);
-    lv_obj_clear_flag(net_text, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_t * icon = lv_image_create(ui_container);
+        lv_obj_set_size(icon, NET_ROW_ICON, NET_ROW_ICON);
+        /* Source arrays are 18px; object 18px -> zoom 256 (1:1). Kept via
+         * lv_image_set_scale so a future size tweak is a one-liner. */
+        lv_image_set_scale(icon, 256);
+        lv_obj_align(icon, LV_ALIGN_TOP_RIGHT, -NET_ICON_MARGIN, y);
+        lv_image_set_src(icon, &g_net_icon_eth); /* refined on first refresh */
+        lv_obj_add_flag(icon, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(icon,
+                          LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        ui_net_row_icon[i] = icon;
 
-    ui_net_text = net_text;
-    ui_net_icon = net_icon;
-    net_refresh();   /* selects icon glyph, fills text */
+        lv_obj_t * text = lv_label_create(ui_container);
+        lv_obj_set_size(text, NET_TEXT_W, LV_SIZE_CONTENT);
+        lv_label_set_text(text, "...");
+        lv_obj_set_style_text_color(text, lv_color_hex(0xbcc0cc), 0);
+        lv_obj_set_style_text_opa(text, LV_OPA_80, 0);
+        lv_obj_set_style_text_font(text, base_font_14, 0);
+        lv_obj_set_style_text_letter_space(text, 0, 0);
+        /* Right-aligned inside the fixed-width box: right edge sits just
+         * left of the icon (margin 4 + icon 18 + gap 4 = 26). */
+        lv_obj_set_style_text_align(text, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_align(text, LV_ALIGN_TOP_RIGHT,
+                     -(NET_ICON_MARGIN + NET_ROW_ICON + NET_ICON_GAP), y);
+        lv_obj_add_flag(text, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(text,
+                          LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        ui_net_row_text[i] = text;
+    }
+    for(int i = 0; i < NET_MAX_ROWS; i++) {
+        g_net_row_kind[i] = -1;
+    }
+    net_refresh();   /* fills rows, selects per-row glyphs */
     lv_timer_create(net_timer_cb, NETREFRESH_MS, NULL);
 
 

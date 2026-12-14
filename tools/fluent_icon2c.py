@@ -234,7 +234,9 @@ def emit_c(name, arr, per_line=4):
 if __name__ == "__main__":
     base = "/tmp/fluent_icons/package/icons/"
     ink = (0xc4, 0xc8, 0xd2)     # neutral grey, matches net text colour
-    out_px = 32                  # rasterise 2x the 16/24-viewbox glyph
+    out_px = 18                  # rasterised at 18px (~ text line box height);
+                             # net_icons.h keeps 18px arrays, menu labels the
+                             # image objects at line height with zoom scaling
     eth = centre_h(rasterise(open(base+"virtual_network_24_regular.svg").read(),
                              out_px, ink, ss=8), out_px)
     wifi = centre_h(rasterise(open(base+"wifi_1_24_regular.svg").read(),
