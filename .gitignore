@@ -60,3 +60,6 @@ dkms.conf
 /Debug/
 
 __pycache__/
+
+# 会话工作区(图标素材库、临时截图等), 不入库
+/temp/
