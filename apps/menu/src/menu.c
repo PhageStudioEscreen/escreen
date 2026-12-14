@@ -226,12 +226,13 @@ static uint32_t   g_pos_dot_cnt;
 static lv_obj_t * ui_label_model;
 
 /* Live network status, top-right corner: one line laid out as
- * [wifi name · wifi IP] [wifi glyph]  [wired IP] [wired glyph],
- * right-anchored. NO connection -> ONLY the struck-through wifi glyph
- * (wifi_off): name and IPs disappear entirely. Emphasis is a slim
- * GRADIENT UNDERLINE in the aurora-sampled accent palette (#6f9fe8 ->
- * #c07098, same family as the ESCREEN accent bar) under the whole group
- * - no scrim plate, no hairline (that look was rejected as garish).
+ * [accent bar] [wifi name · wifi IP] [wifi glyph]  [wired IP] [wired
+ * glyph], right-anchored. NO connection -> ONLY the struck-through wifi
+ * glyph (wifi_off): name, IPs and the bar disappear entirely. Emphasis
+ * is the slim VERTICAL gradient bar leading the group, the same accent
+ * treatment as the ESCREEN lockup top-left (3x16, #6f9fe8 -> #c07098);
+ * it mirrors that corner so the top of the screen reads as one design
+ * language. (Earlier horizontal underlines were rejected.)
  * Refreshed by a slow lv_timer. */
 #define NETREFRESH_MS     5000
 #define NET_MAX_ROWS      4
@@ -242,10 +243,10 @@ static lv_obj_t * ui_label_model;
 #define NET_ICON_TOP    5           /* icon top offset; pushes the whole group
                                      * (labels ride OUT_LEFT_MID on the icons)
                                      * clear of the 5 px top divider bar */
-#define NET_UL_TOP      22          /* underline top offset (hugs the ink) */
 #define NET_GAP_TI      6           /* text-to-own-icon gap */
 #define NET_GAP_ENTRY   10          /* gap between the two entries */
-#define NET_UL_H        2           /* underline thickness */
+#define NET_GAP_BAR     6           /* accent bar to first label gap
+                                     * (same as the ESCREEN bar->wordmark) */
 #define NET_EDGE        8           /* right inset; mirrors the ESCREEN lockup's
                                      * 8 px left inset, clears the bezel/housing
                                      * overlap at the screen edge */
@@ -255,8 +256,7 @@ static lv_obj_t * ui_net_icon_wifi;    /* 3-arc wifi glyph */
 static lv_obj_t * ui_net_label_wired;  /* wired IP only */
 static lv_obj_t * ui_net_icon_wired;   /* globe glyph */
 static lv_obj_t * ui_net_icon_off;     /* wifi_off glyph (no connection) */
-static lv_obj_t * ui_net_underline_wifi;   /* underline segment, wifi entry */
-static lv_obj_t * ui_net_underline_wired;  /* underline segment, wired entry */
+static lv_obj_t * ui_net_bar;          /* accent bar leading the group */
 
 typedef struct {
     char     name[16];   /* kernel interface name (sort/lookup key) */
@@ -437,39 +437,12 @@ static bool net_query_label(const char * ifname, char * out, size_t out_sz)
     return out[0] != '\0';
 }
 
-/* Underline segment: horizontal gradient c0 -> c1 over width w, right
- * edge dx_right from the parent's right edge. Pure align-based (align
- * is sticky in this fork, set_x/y afterwards would be overridden). */
-static void net_underline_set(lv_obj_t * ul, lv_color_t c0, lv_color_t c1,
-                              int32_t dx_right, int32_t w)
-{
-    lv_obj_set_style_bg_color(ul, c0, 0);
-    lv_obj_set_style_bg_grad_color(ul, c1, 0);
-    lv_obj_set_style_bg_grad_dir(ul, LV_GRAD_DIR_HOR, 0);
-    lv_obj_set_width(ul, w);
-    lv_obj_align(ul, LV_ALIGN_TOP_RIGHT, dx_right, NET_UL_TOP);
-}
-
-static lv_obj_t * create_net_underline(lv_obj_t * parent)
-{
-    lv_obj_t * ul = lv_obj_create(parent);
-    lv_obj_remove_style_all(ul);
-    lv_obj_set_size(ul, 10, NET_UL_H);
-    lv_obj_set_style_radius(ul, 1, 0);
-    lv_obj_set_style_bg_opa(ul, LV_OPA_80, 0);
-    lv_obj_clear_flag(ul, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(ul, LV_OBJ_FLAG_HIDDEN);
-    return ul;
-}
-
 /* Rebuild the corner from a fresh interface scan.
- * One line, left-to-right: [wifi name · wifi IP] [wifi glyph] then
- * [wired IP] [wired glyph], right-anchored. Each entry has its OWN glyph.
- * No connection at all: name and IPs hide, only the struck-through
- * wifi glyph remains. The 2px underline is split into one segment per
- * entry (each hugging its own group), the gradient split so the pair
- * still reads as a single azure->rose stroke; widths are recomputed
- * from the measured label widths after every refresh. */
+ * One line, left-to-right: [accent bar] [wifi name · wifi IP] [wifi glyph]
+ * then [wired IP] [wired glyph], right-anchored. Each entry has its OWN
+ * glyph. No connection at all: name, IPs and the bar hide, only the
+ * struck-through wifi glyph remains. The bar anchors to the left edge of
+ * whichever entry comes first, mirroring the ESCREEN lockup. */
 static void net_toggle(lv_obj_t * o, bool show)
 {
     if(show) {
@@ -536,8 +509,7 @@ static void net_refresh(void)
     net_toggle(ui_net_icon_wifi,   have_wifi);
     net_toggle(ui_net_label_wired, have_wired);
     net_toggle(ui_net_icon_wired,  have_wired);
-    net_toggle(ui_net_underline_wifi,  have_wifi);
-    net_toggle(ui_net_underline_wired, have_wired);
+    net_toggle(ui_net_bar,         !off);
     net_toggle(ui_net_icon_off,    off);
     if(off) {
         return;
@@ -567,43 +539,12 @@ static void net_refresh(void)
         lv_label_set_text(ui_net_label_wired, wired_txt);
     }
 
-    /* Per-entry underline segments. Each entry spans label + gap + its
-     * own glyph column. With both entries visible the aurora gradient is
-     * split at the gap between them (linear interpolation over the full
-     * span, x2 math keeps it integer), so the two segments still read as
-     * one continuous stroke; a lone entry carries the full gradient.
-     * (Layout was updated below before measuring.) */
-    if(have_wifi) {
-        lv_obj_update_layout(ui_net_label_wifi);
-    }
-    if(have_wired) {
-        lv_obj_update_layout(ui_net_label_wired);
-    }
-    int32_t w_wifi = have_wifi
-        ? lv_obj_get_width(ui_net_label_wifi) + NET_GAP_TI + NET_ICON_SIZE
-        : 0;
-    int32_t w_wired = have_wired
-        ? lv_obj_get_width(ui_net_label_wired) + NET_GAP_TI + NET_ICON_SIZE
-        : 0;
-    const lv_color_t ul_a = lv_color_hex(0x6f9fe8);   /* azure */
-    const lv_color_t ul_b = lv_color_hex(0xc07098);   /* rose  */
-    if(have_wifi && have_wired) {
-        /* split point: middle of the gap between the entries */
-        uint32_t p2 = (uint32_t) w_wifi * 2 + (uint32_t) NET_GAP_ENTRY;
-        uint32_t s2 = p2 + (uint32_t) NET_GAP_ENTRY + (uint32_t) w_wired * 2;
-        lv_color_t mid =
-            lv_color_mix(ul_a, ul_b, (uint8_t) (p2 * 255u / s2));
-        net_underline_set(ui_net_underline_wired, mid, ul_b,
-                          -NET_EDGE, w_wired);
-        net_underline_set(ui_net_underline_wifi, ul_a, mid,
-                          -(NET_EDGE + w_wired + NET_GAP_ENTRY), w_wifi);
-    } else if(have_wifi) {
-        net_underline_set(ui_net_underline_wifi, ul_a, ul_b,
-                          -NET_EDGE, w_wifi);
-    } else {
-        net_underline_set(ui_net_underline_wired, ul_a, ul_b,
-                          -NET_EDGE, w_wired);
-    }
+    /* Accent bar leads the group: anchored left of whichever entry is
+     * first (wifi when present, else wired), vertically centered on it -
+     * the same OUT_LEFT_MID + gap treatment as the ESCREEN lockup. */
+    lv_obj_t * first_label = have_wifi ? ui_net_label_wifi : ui_net_label_wired;
+    lv_obj_align_to(ui_net_bar, first_label, LV_ALIGN_OUT_LEFT_MID,
+                    -NET_GAP_BAR, 0);
 }
 
 static void net_timer_cb(lv_timer_t * t)
@@ -1712,11 +1653,11 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     }
 
     /* Network status, top-right corner. One line, right-anchored chain:
-     *   [wifi "SSID · IP"] [wifi glyph]  [wired "IP"] [wired glyph]
-     * plus a 2px gradient underline in the aurora accent palette
-     * (#6f9fe8 -> #c07098, matching the ESCREEN accent bar), split into
-     * one segment per entry, each hugging its own group. No connection:
-     * text/glyphs/underline hide and
+     *   [accent bar] [wifi "SSID · IP"] [wifi glyph]  [wired "IP"]
+     *   [wired glyph]
+     * The 3x16 vertical gradient bar leading the group mirrors the ESCREEN
+     * lockup accent (#6f9fe8 -> #c07098). No connection: text/glyphs/bar
+     * hide and
      * only the wifi_off glyph shows at the top-right.
      * Positioning: everything is align-based (plain lv_obj_align for the
      * right-anchored glyphs + lv_obj_align_to OUT_LEFT_MID chains for the
@@ -1771,12 +1712,21 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     lv_obj_align(nio, LV_ALIGN_TOP_RIGHT, -NET_EDGE, NET_ICON_TOP);
     ui_net_icon_off = nio;
 
-    /* Two underline segments (aurora palette, mirrors the ESCREEN accent
-     * bar), one per entry; the gradient is split so the pair still reads
-     * as one continuous stroke. Colours, widths and x offsets are driven
-     * by net_refresh. */
-    ui_net_underline_wifi  = create_net_underline(ui_container);
-    ui_net_underline_wired = create_net_underline(ui_container);
+    /* Accent bar leading the network group - same slim vertical bar as the
+     * ESCREEN lockup (3x16, rounded, azure top -> rose bottom, opa 90), so
+     * both flanks of the status line share one design language. x anchor
+     * is driven by net_refresh (left of the first visible entry). */
+    lv_obj_t * nb = lv_obj_create(ui_container);
+    lv_obj_remove_style_all(nb);
+    lv_obj_set_size(nb, 3, 16);
+    lv_obj_set_style_radius(nb, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(nb, lv_color_hex(0x6f9fe8), 0);   /* dusty azure */
+    lv_obj_set_style_bg_grad_color(nb, lv_color_hex(0xc07098), 0); /* dusty rose */
+    lv_obj_set_style_bg_grad_dir(nb, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_bg_opa(nb, LV_OPA_90, 0);
+    lv_obj_clear_flag(nb, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(nb, LV_OBJ_FLAG_HIDDEN);
+    ui_net_bar = nb;
 
     net_refresh();   /* fills entries, lays out the chain */
     lv_timer_create(net_timer_cb, NETREFRESH_MS, NULL);
