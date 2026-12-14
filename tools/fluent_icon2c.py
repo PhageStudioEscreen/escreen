@@ -8,7 +8,7 @@ import re, sys, math
 
 def tokenize(d):
     return re.findall(
-        r'[MmLlHhVvCcQqAaZz]|[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?', d)
+        r'[MmLlHhVvCcSsQqTtAaZz]|[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?', d)
 
 class P:
     def __init__(self, d):
@@ -63,6 +63,8 @@ def parse_path(d):
     sx = sy = 0.0
     cur = None
     cmd = None
+    prev_c2 = None   # last cubic control point 2 (for S reflection)
+    prev_q1 = None   # last quad control point   (for T reflection)
     while p.i < len(p.t):
         t = p.t[p.i]
         if re.match(r'[A-Za-z]', t):
@@ -77,6 +79,8 @@ def parse_path(d):
             sx, sy = x, y
             cur = [(x, y)]
             polys.append(cur)
+            prev_c2 = None
+            prev_q1 = None
             cmd = 'l' if rel else 'L'
         elif c == 'L':
             v = p.n(2)
@@ -90,31 +94,45 @@ def parse_path(d):
             v = p.n(1)
             y = v[0] if not rel else y+v[0]
             cur.append((x, y))
-        elif c in ('C', 'Q'):
-            k = 6 if c == 'C' else 4
+        elif c in ('C', 'S', 'Q', 'T'):
+            # Param counts: C=6, Q=4, S=4 (first ctrl reflected), T=2.
+            k = {'C': 6, 'Q': 4, 'S': 4, 'T': 2}[c]
             v = p.n(k)
             if rel:
                 v = [v[j] + (x if j % 2 == 0 else y) for j in range(k)]
-            if c == 'C':
-                pts = [(v[0], v[1]), (v[2], v[3]), (v[4], v[5])]
+            if c in ('C', 'S'):
+                # Smooth cubic S: first control point = reflection of the
+                # previous cubic's control point 2 about the current point.
+                if c == 'S':
+                    p1 = ((2*x - prev_c2[0], 2*y - prev_c2[1]) if prev_c2
+                          else (x, y))
+                    p2, p3 = (v[0], v[1]), (v[2], v[3])
+                else:
+                    p1, p2, p3 = (v[0], v[1]), (v[2], v[3]), (v[4], v[5])
                 for s in range(1, 17):
                     tt = s/16.0
-                    ax = v[0]+(pts[1][0]-v[0])*tt; ay = v[1]+(pts[1][1]-v[1])*tt
-                    bx = pts[1][0]+(pts[2][0]-pts[1][0])*tt
-                    by = pts[1][1]+(pts[2][1]-pts[1][1])*tt
-                    cx = pts[2][0]+(v[4]-pts[2][0])*tt
-                    cy = pts[2][1]+(v[5]-pts[2][1])*tt
-                    dx2 = ax+(bx-ax)*tt; dy2 = ay+(by-ay)*tt
-                    cur.append((dx2+(cx-dx2)*tt, dy2+(cy-dy2)*tt))
-                x, y = v[4], v[5]
+                    ax = x + (p1[0]-x)*tt;     ay = y + (p1[1]-y)*tt
+                    bx = p1[0] + (p2[0]-p1[0])*tt
+                    by = p1[1] + (p2[1]-p1[1])*tt
+                    cx = p2[0] + (p3[0]-p2[0])*tt
+                    cy = p2[1] + (p3[1]-p2[1])*tt
+                    dx2 = ax + (bx-ax)*tt;     dy2 = ay + (by-ay)*tt
+                    cur.append((dx2 + (cx-dx2)*tt, dy2 + (cy-dy2)*tt))
+                prev_c2, prev_q1 = p3, None
+                x, y = p3
             else:
-                p1 = (v[0], v[1]); p2 = (v[2], v[3])
+                # Smooth quadratic T: control point = reflection of the
+                # previous quad control point about the current point.
+                p1 = ((2*x - prev_q1[0], 2*y - prev_q1[1]) if prev_q1
+                      else (x, y))
+                p2 = (v[0], v[1])
                 for s in range(1, 17):
                     tt = s/16.0
-                    ax = x+(p1[0]-x)*tt; ay = y+(p1[1]-y)*tt
-                    bx = p1[0]+(p2[0]-p1[0])*tt
-                    by = p1[1]+(p2[1]-p1[1])*tt
-                    cur.append((ax+(bx-ax)*tt, ay+(by-ay)*tt))
+                    ax = x + (p1[0]-x)*tt; ay = y + (p1[1]-y)*tt
+                    bx = p1[0] + (p2[0]-p1[0])*tt
+                    by = p1[1] + (p2[1]-p1[1])*tt
+                    cur.append((ax + (bx-ax)*tt, ay + (by-ay)*tt))
+                prev_q1, prev_c2 = p2, None
                 x, y = p2
         elif c == 'A':
             v = p.n(7)
