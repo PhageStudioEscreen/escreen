@@ -121,11 +121,15 @@ def parse_path(d):
                 prev_c2, prev_q1 = p3, None
                 x, y = p3
             else:
-                # Smooth quadratic T: control point = reflection of the
-                # previous quad control point about the current point.
-                p1 = ((2*x - prev_q1[0], 2*y - prev_q1[1]) if prev_q1
-                      else (x, y))
-                p2 = (v[0], v[1])
+                # Q: control=(v0,v1), end=(v2,v3).
+                # T: end=(v0,v1), control = reflection of the previous
+                # quad control point about the current point.
+                if c == 'Q':
+                    p1, p2 = (v[0], v[1]), (v[2], v[3])
+                else:
+                    p1 = ((2*x - prev_q1[0], 2*y - prev_q1[1]) if prev_q1
+                          else (x, y))
+                    p2 = (v[0], v[1])
                 for s in range(1, 17):
                     tt = s/16.0
                     ax = x + (p1[0]-x)*tt; ay = y + (p1[1]-y)*tt
