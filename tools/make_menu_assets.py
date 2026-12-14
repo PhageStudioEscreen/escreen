@@ -5,8 +5,8 @@
   aurora_536x240.mp4    191 屏视频背景(无缝循环,H.264 baseline yuv420p)
   aurora_800x480.mp4    229 屏视频背景
   ring.png              选中卡光环(渐变描边+外发光,168x168 RGBA)
-  divider_536.png       顶部/底部渐隐分割线(粉→紫,alpha 两端渐隐)
-  divider_800.png
+  divider_536.png       顶部/底部渐隐分割线(粉→紫,alpha 两端渐隐,5px 高)
+  divider_800.png       同上(800px 宽)
 
 极光参数复刻自 Figma "menu v2 (optimized)"(= logo v14 同款 aurora):
   暗色渐变底 #040407→#09090e,4 个品牌色椭圆 blob 重模糊(0.13W)后
@@ -150,8 +150,11 @@ def make_ring(out_path, size=168):
     print(f"  wrote {out_path}")
 
 
-def make_divider(W, out_path, height=3, peak=170):
-    """两端渐隐的粉→紫渐变分割线。"""
+def make_divider(W, out_path, height=5, peak=170):
+    """两端渐隐的粉→紫渐变分割线。
+
+    高度 5px(原 3px):屏外壳会遮挡最外缘行,3px 贴边条只剩半截;
+    5px 加粗后即使边缘 1-2 行被遮,仍留有实色核心行完整可读。"""
     pink, purple = (236, 72, 153), (124, 58, 237)
     img = Image.new("RGBA", (W, height), (0, 0, 0, 0))
     px = img.load()

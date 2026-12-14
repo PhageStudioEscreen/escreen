@@ -118,7 +118,7 @@ static lv_obj_t * ui_label_app_outline[OUTLINE_COUNT];
  * oversized (> POS_DOT_MAX) rows. */
 #define POS_DOT_MAX   12
 #define POS_DOT_Y     208 /* clear of the name glyphs + outline (<= 200) and
-                           * the bottom divider at screen_h - 3 */
+                           * the bottom divider at screen_h - 5 */
 #define POS_DOT_W     4
 #define POS_DOT_GAP   6
 /* ---- breathing selected card ------------------------------------------------
@@ -245,6 +245,9 @@ static lv_obj_t * ui_label_model;
 #define NET_GAP_ENTRY   10          /* gap between the two entries */
 #define NET_UL_TOP      17          /* underline top offset (hugs the ink) */
 #define NET_UL_H        2           /* underline thickness */
+#define NET_EDGE        8           /* right inset; mirrors the ESCREEN lockup's
+                                     * 8 px left inset, clears the bezel/housing
+                                     * overlap at the screen edge */
 
 static lv_obj_t * ui_net_label_wifi;   /* "SSID · IP" */
 static lv_obj_t * ui_net_icon_wifi;    /* 3-arc wifi glyph */
@@ -543,7 +546,7 @@ static void net_refresh(void)
      * its left edge (align_to recomputes when label widths change). */
     if(have_wired) {
         lv_obj_align(ui_net_icon_wired, LV_ALIGN_TOP_RIGHT,
-                     -4, NET_ICON_TOP);
+                     -NET_EDGE, NET_ICON_TOP);
         lv_obj_align_to(ui_net_label_wired, ui_net_icon_wired,
                         LV_ALIGN_OUT_LEFT_MID, -NET_GAP_TI, 0);
     }
@@ -553,7 +556,7 @@ static void net_refresh(void)
                             LV_ALIGN_OUT_LEFT_MID, -NET_GAP_ENTRY, 0);
         } else {
             lv_obj_align(ui_net_icon_wifi, LV_ALIGN_TOP_RIGHT,
-                         -4, NET_ICON_TOP);
+                         -NET_EDGE, NET_ICON_TOP);
         }
         lv_label_set_text(ui_net_label_wifi, wifi_txt);
         lv_obj_align_to(ui_net_label_wifi, ui_net_icon_wifi,
@@ -590,13 +593,15 @@ static void net_refresh(void)
         lv_color_t mid =
             lv_color_mix(ul_a, ul_b, (uint8_t) (p2 * 255u / s2));
         net_underline_set(ui_net_underline_wired, mid, ul_b,
-                          -4, w_wired);
+                          -NET_EDGE, w_wired);
         net_underline_set(ui_net_underline_wifi, ul_a, mid,
-                          -(4 + w_wired + NET_GAP_ENTRY), w_wifi);
+                          -(NET_EDGE + w_wired + NET_GAP_ENTRY), w_wifi);
     } else if(have_wifi) {
-        net_underline_set(ui_net_underline_wifi, ul_a, ul_b, -4, w_wifi);
+        net_underline_set(ui_net_underline_wifi, ul_a, ul_b,
+                          -NET_EDGE, w_wifi);
     } else {
-        net_underline_set(ui_net_underline_wired, ul_a, ul_b, -4, w_wired);
+        net_underline_set(ui_net_underline_wired, ul_a, ul_b,
+                          -NET_EDGE, w_wired);
     }
 }
 
@@ -1523,11 +1528,16 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     create_bottom_scrim();
     create_focus_band();
 
+    /* Top/bottom gradient dividers (divider_<W>.png, 5 px tall by design):
+     * the watch housing overlaps the outermost screen rows, so a 3 px bar
+     * flush to the edge read as a clipped stub. The thicker 5 px bar keeps
+     * a solid core after the bezel overlap; the bottom one is inset by its
+     * own height so all rows stay on screen. */
     char divider_name[64];
     lv_snprintf(divider_name, sizeof(divider_name), "divider_%d.png",
                 lv_disp_get_hor_res(lv_disp_get_default()));
     create_menu_image(divider_name, 0, 0);
-    create_menu_image(divider_name, 0, screen_h - 3);
+    create_menu_image(divider_name, 0, screen_h - 5);
 
     /* App name with a 1 px pseudo outline: four black copies offset by
      * 1 px (left/right/up/down), then the white foreground on top. This
@@ -1757,7 +1767,7 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     lv_image_set_src(nio, &g_net_icon_off);
     lv_obj_clear_flag(nio, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(nio, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_align(nio, LV_ALIGN_TOP_RIGHT, -4, NET_ICON_TOP);
+    lv_obj_align(nio, LV_ALIGN_TOP_RIGHT, -NET_EDGE, NET_ICON_TOP);
     ui_net_icon_off = nio;
 
     /* Two underline segments (aurora palette, mirrors the ESCREEN accent
