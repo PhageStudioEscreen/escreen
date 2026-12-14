@@ -213,11 +213,37 @@ static void breath_stop(void)
 static lv_obj_t * ui_pos_dots[POS_DOT_MAX];
 static uint32_t   g_pos_dot_cnt;
 
-/* Screen chrome: model badge (bottom-left) and the key-hint bar (bottom-
- * right; the key glyphs sit on tinted rounded keycaps). Both are static.
- * The model label is the only one kept as a pointer; hint items are
- * created once in init and never touched again. */
+/* Screen chrome: brand lockup (top-left: round badge + wordmark), the live
+ * clock (bottom-left) and the key-hint bar (bottom-right; the key glyphs sit
+ * on tinted rounded keycaps). All are static once created in init. */
 static lv_obj_t * ui_label_model;
+
+/* Live clock, bottom-left corner (the macOS / PS5 status element), balancing
+ * the key-hint bar in the bottom-right. Text only - the badge lockup carries
+ * the brand. Updated by a 10 s lv_timer; writes only when HH:MM changes. */
+static lv_obj_t * ui_label_clock;
+static char       g_clock_str[8] = "--:--";
+
+static void clock_tick(lv_timer_t * timer)
+{
+    (void) timer;
+    time_t now = time(NULL);
+    struct tm tm_buf;
+    char buf[8];
+
+    if(localtime_r(&now, &tm_buf) == NULL) {
+        return;
+    }
+    if(tm_buf.tm_year + 1900 < 2000) {
+        /* No RTC / time sync yet (fresh target): keep the placeholder. */
+        return;
+    }
+    lv_snprintf(buf, sizeof(buf), "%02d:%02d", tm_buf.tm_hour, tm_buf.tm_min);
+    if(strcmp(buf, g_clock_str) != 0) {
+        strcpy(g_clock_str, buf);
+        lv_label_set_text(ui_label_clock, buf);
+    }
+}
 
 static lv_obj_t * ui_label_app;
 static lv_obj_t * ui_label_app_sub;
@@ -617,6 +643,37 @@ static lv_obj_t * create_bottom_scrim(void)
     lv_obj_set_style_bg_grad_color(scrim, lv_color_black(), 0); /* bottom stop */
     lv_obj_set_style_bg_main_opa(scrim, LV_OPA_TRANSP, 0);
     lv_obj_set_style_bg_grad_opa(scrim, 191, 0);
+    lv_obj_set_style_bg_grad_dir(scrim, LV_GRAD_DIR_VER, 0);
+
+    lv_obj_clear_flag(scrim, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    return scrim;
+}
+
+/* Top vignette (scrim), the macOS-menu-bar counterpart of create_bottom_scrim:
+ * ~50% black at the very top edge fading to fully transparent over 44 px, so
+ * the brand lockup and the app subtitle stay readable on bright aurora frames
+ * and the top band reads as deliberate chrome instead of floating text. Same
+ * creation-order contract: after the background, before the corner widgets. */
+static lv_obj_t * create_top_scrim(void)
+{
+    int w = lv_disp_get_hor_res(lv_disp_get_default());
+    int h = lv_disp_get_ver_res(lv_disp_get_default());
+    const int scrim_h = 44;
+
+    if(scrim_h > h) {
+        return NULL;
+    }
+
+    lv_obj_t * scrim = lv_obj_create(ui_container);
+    lv_obj_remove_style_all(scrim);
+    lv_obj_set_size(scrim, w, scrim_h);
+    lv_obj_set_pos(scrim, 0, 0);
+
+    lv_obj_set_style_bg_opa(scrim, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(scrim, lv_color_black(), 0);       /* top stop */
+    lv_obj_set_style_bg_grad_color(scrim, lv_color_black(), 0);  /* bottom stop */
+    lv_obj_set_style_bg_main_opa(scrim, 128, 0);                 /* ~50 % */
+    lv_obj_set_style_bg_grad_opa(scrim, LV_OPA_TRANSP, 0);
     lv_obj_set_style_bg_grad_dir(scrim, LV_GRAD_DIR_VER, 0);
 
     lv_obj_clear_flag(scrim, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
@@ -1063,6 +1120,7 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
 
     int screen_h = lv_disp_get_ver_res(lv_disp_get_default());
 
+    create_top_scrim();
     create_bottom_scrim();
 
     char divider_name[64];
@@ -1118,20 +1176,58 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     lv_obj_set_style_text_align(ui_label_app_sub, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_font(ui_label_app_sub, base_font_14, LV_PART_MAIN | LV_STATE_DEFAULT);
 
-    /* Model badge, top-left corner. Mirrors the top-right subtitle exactly
-     * (same font/size, TOP_LEFT -8 px margin vs TOP_RIGHT -8 px margin,
-     * same y) so the two corners share one baseline; the earlier bracket
-     * decoration made the left corner sit higher and look uncoordinated. */
+    /* Brand lockup, top-left corner - PS5-style identity anchor (avatar +
+     * name) instead of a lone text label: a 20 px round badge carrying an
+     * "E" monogram, then the "ESCREEN 1.91\"" wordmark vertically centred
+     * on the badge. The badge echoes the keycap plate styling (dark tint,
+     * rounded, hairline border) so the corners read as one design family
+     * with the bottom-right hint bar. */
+    lv_obj_t * badge = lv_obj_create(ui_container);
+    lv_obj_remove_style_all(badge);
+    lv_obj_set_size(badge, 20, 20);
+    lv_obj_set_pos(badge, 8, 5);
+    lv_obj_set_style_radius(badge, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(badge, lv_color_hex(0x2a3238), 0);
+    lv_obj_set_style_bg_opa(badge, LV_OPA_80, 0);
+    lv_obj_set_style_border_width(badge, 1, 0);
+    lv_obj_set_style_border_color(badge, lv_color_hex(0xa8b0c0), 0);
+    lv_obj_set_style_border_opa(badge, LV_OPA_50, 0);
+    lv_obj_clear_flag(badge, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t * badge_letter = lv_label_create(badge);
+    lv_label_set_text(badge_letter, "E");
+    lv_obj_center(badge_letter);
+    lv_obj_set_style_text_color(badge_letter, lv_color_hex(0xe8e8e8), 0);
+    lv_obj_set_style_text_font(badge_letter, base_font_14, 0);
+
     ui_label_model = lv_label_create(ui_container);
     lv_obj_set_width(ui_label_model, LV_SIZE_CONTENT);
     lv_obj_set_height(ui_label_model, LV_SIZE_CONTENT);
-    lv_obj_align(ui_label_model, LV_ALIGN_TOP_LEFT, 8, 6);
+    lv_obj_align_to(ui_label_model, badge, LV_ALIGN_LEFT_MID, 6, 0);
     lv_label_set_text(ui_label_model, "ESCREEN 1.91\"");
-    lv_obj_set_style_text_color(ui_label_model, lv_color_hex(0xb4b4c0), 0);
-    lv_obj_set_style_text_opa(ui_label_model, LV_OPA_60, 0);
+    lv_obj_set_style_text_color(ui_label_model, lv_color_hex(0xc8ccd8), 0);
+    lv_obj_set_style_text_opa(ui_label_model, LV_OPA_70, 0);
     lv_obj_set_style_text_font(ui_label_model, base_font_14, 0);
     lv_obj_set_style_text_letter_space(ui_label_model, 1, 0);
     lv_obj_clear_flag(ui_label_model, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+
+    /* Live clock, bottom-left corner - the macOS / PS5 status element that
+     * balances the key-hint bar and fills the last empty corner. Same size
+     * and colour family as the hint captions, bottom edge aligned with them
+     * (10 px margin). Placeholder until the first valid reading. */
+    ui_label_clock = lv_label_create(ui_container);
+    lv_obj_set_width(ui_label_clock, LV_SIZE_CONTENT);
+    lv_obj_set_height(ui_label_clock, LV_SIZE_CONTENT);
+    lv_obj_align(ui_label_clock, LV_ALIGN_BOTTOM_LEFT, 8, -10);
+    lv_label_set_text(ui_label_clock, g_clock_str);
+    lv_obj_set_style_text_color(ui_label_clock, lv_color_hex(0xd8d8d8), 0);
+    lv_obj_set_style_text_opa(ui_label_clock, LV_OPA_90, 0);
+    lv_obj_set_style_text_font(ui_label_clock, base_font_14, 0);
+    lv_obj_set_style_text_letter_space(ui_label_clock, 1, 0);
+    lv_obj_clear_flag(ui_label_clock, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+
+    clock_tick(NULL);                          /* seed immediately */
+    lv_timer_create(clock_tick, 10000, NULL);  /* cheap 10 s tick */
 
     /* Key-hint bar, bottom-right corner: "< > 切换  Enter 启动". Items are
      * laid out right-to-left as flat children of the container (this lvgl
