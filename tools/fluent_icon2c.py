@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""Rasterise Fluent System Icon SVG paths to ARGB8888 C arrays.
+
+Pure-python: tiny SVG path parser (M L H V C Q A Z, rel/abs), non-zero
+scanline fill, 4x4 supersampled coverage -> alpha. No external deps.
+"""
+import re, sys, math
+
+def tokenize(d):
+    return re.findall(
+        r'[MmLlHhVvCcQqAaZz]|[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?', d)
+
+class P:
+    def __init__(self, d):
+        self.t = tokenize(d); self.i = 0
+
+    def n(self, k):
+        v = [float(x) for x in self.t[self.i:self.i+k]]
+        self.i += k
+        return v
+
+def arc_to_segments(x1, y1, x2, y2, rx, ry, phi_deg, large, sweep):
+    """Endpoint->centre arc conversion; returns list of (cx,cy,rx,ry,ang,a1,a2)."""
+    if rx == 0 or ry == 0:
+        return [(x1, y1, 0, 0, 0, 0, 0)]
+    phi = math.radians(phi_deg)
+    cph, spv = math.cos(phi), math.sin(phi)
+    dx, dy = (x1 - x2) / 2.0, (y1 - y2) / 2.0
+    x1p = cph*dx + spv*dy
+    y1p = -spv*dx + cph*dy
+    rx, ry = abs(rx), abs(ry)
+    lam = (x1p*x1p)/(rx*rx) + (y1p*y1p)/(ry*ry)
+    if lam > 1:
+        s = math.sqrt(lam); rx *= s; ry *= s
+    num = rx*rx*ry*ry - rx*rx*y1p*y1p - ry*ry*x1p*x1p
+    den = rx*rx*y1p*y1p + ry*ry*x1p*x1p
+    co = 0.0 if den == 0 else max(0.0, num/den)
+    sq = math.sqrt(co)
+    if large == sweep:
+        sq = -sq
+    cxp = sq * rx*y1p/ry
+    cyp = -sq * ry*x1p/rx
+    cx = cph*cxp - spv*cyp + (x1+x2)/2.0
+    cy = spv*cxp + cph*cyp + (y1+y2)/2.0
+
+    # Absolute start/end angles (avoids the +/-180 antipodal ambiguity of
+    # the dot-product form); direction forced by the sweep flag:
+    # sweep=1 -> increasing angle, sweep=0 -> decreasing angle.
+    th1 = math.degrees(math.atan2((y1p-cyp)/ry, (x1p-cxp)/rx))
+    th2 = math.degrees(math.atan2((-y1p-cyp)/ry, (-x1p-cxp)/rx))
+    if sweep:
+        while th2 <= th1:
+            th2 += 360
+    else:
+        while th2 >= th1:
+            th2 -= 360
+    return [(cx, cy, rx, ry, phi, th1, th2)]
+
+def parse_path(d):
+    p = P(d)
+    polys = []
+    x = y = 0.0
+    sx = sy = 0.0
+    cur = None
+    cmd = None
+    while p.i < len(p.t):
+        t = p.t[p.i]
+        if re.match(r'[A-Za-z]', t):
+            cmd = t; p.i += 1
+        if cmd is None:
+            break
+        rel = cmd.islower()
+        c = cmd.upper()
+        if c == 'M':
+            v = p.n(2)
+            x, y = (v[0], v[1]) if not rel else (x+v[0], y+v[1])
+            sx, sy = x, y
+            cur = [(x, y)]
+            polys.append(cur)
+            cmd = 'l' if rel else 'L'
+        elif c == 'L':
+            v = p.n(2)
+            x, y = v if not rel else (x+v[0], y+v[1])
+            cur.append((x, y))
+        elif c == 'H':
+            v = p.n(1)
+            x = v[0] if not rel else x+v[0]
+            cur.append((x, y))
+        elif c == 'V':
+            v = p.n(1)
+            y = v[0] if not rel else y+v[0]
+            cur.append((x, y))
+        elif c in ('C', 'Q'):
+            k = 6 if c == 'C' else 4
+            v = p.n(k)
+            if rel:
+                v = [v[j] + (x if j % 2 == 0 else y) for j in range(k)]
+            if c == 'C':
+                pts = [(v[0], v[1]), (v[2], v[3]), (v[4], v[5])]
+                for s in range(1, 17):
+                    tt = s/16.0
+                    ax = v[0]+(pts[1][0]-v[0])*tt; ay = v[1]+(pts[1][1]-v[1])*tt
+                    bx = pts[1][0]+(pts[2][0]-pts[1][0])*tt
+                    by = pts[1][1]+(pts[2][1]-pts[1][1])*tt
+                    cx = pts[2][0]+(v[4]-pts[2][0])*tt
+                    cy = pts[2][1]+(v[5]-pts[2][1])*tt
+                    dx2 = ax+(bx-ax)*tt; dy2 = ay+(by-ay)*tt
+                    cur.append((dx2+(cx-dx2)*tt, dy2+(cy-dy2)*tt))
+                x, y = v[4], v[5]
+            else:
+                p1 = (v[0], v[1]); p2 = (v[2], v[3])
+                for s in range(1, 17):
+                    tt = s/16.0
+                    ax = x+(p1[0]-x)*tt; ay = y+(p1[1]-y)*tt
+                    bx = p1[0]+(p2[0]-p1[0])*tt
+                    by = p1[1]+(p2[1]-p1[1])*tt
+                    cur.append((ax+(bx-ax)*tt, ay+(by-ay)*tt))
+                x, y = p2
+        elif c == 'A':
+            v = p.n(7)
+            rx, ry, rot, large, sweep = v[0], v[1], v[2], int(v[3]), int(v[4])
+            ex, ey = v[5], v[6]
+            if rel:
+                ex += x; ey += y
+            for seg in arc_to_segments(x, y, ex, ey, rx, ry, rot, large, sweep):
+                cx, cy, arx, ary, aphi, a1, a2 = seg
+                aphi_r = math.radians(aphi)
+                n_seg = max(2, int(abs(a2-a1)/3)+1)
+                for s in range(1, n_seg+1):
+                    th = math.radians(a1 + (a2-a1)*s/n_seg)
+                    px = arx*math.cos(th); py = ary*math.sin(th)
+                    cur.append((cx + px*math.cos(aphi_r) - py*math.sin(aphi_r),
+                                cy + px*math.sin(aphi_r) + py*math.cos(aphi_r)))
+            x, y = ex, ey
+        elif c == 'Z':
+            cur.append((sx, sy))
+            x, y = sx, sy
+    return polys
+
+def rasterise(svg_path, out_px, ink_rgb, ss=4):
+    ds = re.findall(r'<path[^>]*\bd="([^"]+)"', svg_path)
+    d = " ".join(ds)
+    vb = re.search(r'viewBox="([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+)"', svg_path)
+    vs_w, vs_h = float(vb.group(3)), float(vb.group(4))
+    polys = parse_path(d)
+    # edges
+    edges = []
+    for poly in polys:
+        pts = poly
+        for j in range(len(pts)):
+            x1, y1 = pts[j]
+            x2, y2 = pts[(j+1) % len(pts)]
+            if (x1, y1) != (x2, y2):
+                edges.append((x1, y1, x2, y2))
+    sx = out_px / vs_w
+    sy = out_px / vs_h
+    out = []
+    N = out_px * out_px
+    for py in range(out_px):
+        for px in range(out_px):
+            hits = 0
+            for syy in range(ss):
+                yc = (py + (syy + 0.5)/ss) / sy
+                for sxx in range(ss):
+                    xc = (px + (sxx + 0.5)/ss) / sx
+                    wn = 0
+                    for (x1, y1, x2, y2) in edges:
+                        if (y1 <= yc < y2) and \
+                           (xc < x1 + (yc-y1)*(x2-x1)/(y2-y1)):
+                            wn += 1
+                        elif (y2 <= yc < y1) and \
+                             (xc < x1 + (yc-y1)*(x2-x1)/(y2-y1)):
+                            wn -= 1
+                    if wn != 0:
+                        hits += 1
+            cov = hits / (ss*ss)
+            if cov <= 0:
+                out.append(0)
+            else:
+                a = int(round(255*cov))
+                out.append((a << 24) | (ink_rgb[0] << 16) |
+                           (ink_rgb[1] << 8) | ink_rgb[2])
+    return out
+
+def emit_c(name, arr, per_line=4):
+    lines = []
+    for i in range(0, len(arr), per_line):
+        rows = ", ".join("0x%08Xu" % v for v in arr[i:i+per_line])
+        lines.append("    " + rows + ",")
+    body = "\n".join(lines)
+    return "static const uint32_t %s[%d] = {\n%s\n};\n" % (name, len(arr), body)
+
+if __name__ == "__main__":
+    base = "/tmp/fluent_icons/package/icons/"
+    ink = (0xc4, 0xc8, 0xd2)     # neutral grey, matches net text colour
+    eth = rasterise(open(base+"network_adapter_16_regular.svg").read(), 16, ink, ss=8)
+    wifi = rasterise(open(base+"wifi_1_24_regular.svg").read(), 16, ink, ss=8)
+    out = ["/* Generated from Microsoft Fluent System Icons (MIT License).",
+           " * Source: @fluentui/svg-icons npm package (registry.npmjs.org),",
+           " * icons network_adapter_16_regular.svg and wifi_1_24_regular.svg",
+           " * (full 3-arc wifi glyph, same as the Win11 tray icon).",
+           " * Rasterised offline to ARGB8888 u32, 16x16, ink #c4c8d2.",
+           " * Regenerate rather than edit by hand. */",
+           "#ifndef __NET_ICONS_H__",
+           "#define __NET_ICONS_H__",
+           "",
+           "#define NET_ICON_W 16",
+           "#define NET_ICON_H 16",
+           "",
+           emit_c("g_fluent_eth_argb", eth),
+           emit_c("g_fluent_wifi_argb", wifi),
+           "#endif /* __NET_ICONS_H__ */",
+           ""]
+    open("/home/egahp/rk3506/escreen/apps/menu/src/net_icons.h", "w").write(
+        "\n".join(out))
+    print("written: net_icons.h", len(eth), len(wifi))
