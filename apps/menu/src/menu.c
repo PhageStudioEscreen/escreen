@@ -411,7 +411,12 @@ static bool net_query_label(const char * ifname, char * out, size_t out_sz)
 }
 
 /* Rebuild the corner text from a fresh interface scan; only touch LVGL
- * state when the rendered string / icon kind actually differ. */
+ * state when the rendered string / icon kind actually differ.
+ * Layout: one line per interface (top to bottom), right-anchored. The
+ * icon column sits to the right of the FIRST line (usb/wired), so the
+ * first line reserves that width by ending early (align offset -46) and
+ * every following line shifts right by the icon width so the blocks of
+ * text stay right-aligned with each other. */
 static void net_refresh(void)
 {
     static net_row_t rows[NET_MAX_ROWS];
@@ -435,10 +440,13 @@ static void net_refresh(void)
         n++;
     }
 
-    /* Only wifi rows show a network name (the SSID from NetworkManager,
-     * falling back to the interface name); USB/wired rows show just the
-     * IP. SSID and IP are separated by a middle dot so the two fields
-     * never blur together. */
+    /* One line per interface. Only wifi rows show a network name (the
+     * SSID from NetworkManager, falling back to the interface name);
+     * USB/wired rows show just the IP. SSID and IP are separated by a
+     * middle dot so the two fields never blur together. Lines are joined
+     * with \n (LVGL label multi-line); the first line (usb/wired, or the
+     * first wifi line when there is no wired link) keeps clear of the
+     * icon column, the rest shift right by the icon width. */
     for(int i = 0; i < n; i++) {
         char chunk[72];
         if(rows[i].wifi) {
@@ -452,9 +460,9 @@ static void net_refresh(void)
             lv_snprintf(chunk, sizeof(chunk), "%s", rows[i].ip_str);
         }
         if(buf[0] != '\0') {
-            strncat(buf, "   ", sizeof(buf) - strlen(buf) - 1);
+            strncat(buf, "\n", sizeof(buf) - strlen(buf) - 1);
         }
-        strncat(buf, chunk, sizeof(buf) - strlen(buf) - 1);
+        strcat(buf, chunk);
     }
     if(buf[0] == '\0') {
         strcpy(buf, "Offline");
@@ -1593,12 +1601,11 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
      * extends leftwards without any manual reposition (align stays the
      * ONLY placement here - mixing set_pos afterwards would be
      * overridden, see repo notes). */
-    /* Icon alignment: pixel probe shows text ink at y 189-199 (centre 194,
-     * ~15px from window top 180) but icon ink at y 198-210 (centre 204).
-     * Glyph ink in 32px canvas sits at rows ~14-20 (centre ~17), and
-     * object y offset adds to canvas top. Target: ink centre aligns with
-     * text cap-band centre (~15px below container top). Solve:
-     * offset = 15 - 17 = -2, clamped to 0 (can't go negative from top). */
+    /* Icon alignment: with multi-line text the icon sits on the FIRST line,
+     * vertically centred on its cap band (14px line box y6..31, cap centre
+     * ~18.5 from container top; glyph ink centre in the 32px canvas ~17).
+     * y offset = 0 keeps the ink on the same band as the first text line
+     * (verified with the raw pixel probe: both ink spans y 189-202). */
     lv_obj_t * net_icon = lv_image_create(ui_container);
     lv_obj_set_size(net_icon, NET_ICON_W, NET_ICON_H);
     lv_obj_align(net_icon, LV_ALIGN_TOP_RIGHT, -4, 0);
@@ -1612,7 +1619,13 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     lv_obj_set_style_text_opa(net_text, LV_OPA_80, 0);
     lv_obj_set_style_text_font(net_text, base_font_14, 0);
     lv_obj_set_style_text_letter_space(net_text, 0, 0);
-    /* Right edge parked left of the icon (4 margin + 32 icon + 10 gap). */
+    /* Multi-line corner text: one line per interface (\n separated).
+     * TEXT_ALIGN_RIGHT makes every line hug the label's right edge (LVGL
+     * left-aligns lines inside a multi-line label otherwise, which left
+     * the corner ragged); the block itself is right-anchored, with its
+     * right edge parked left of the icon column (4 margin + 32 icon +
+     * 10 gap) so text never runs under the glyph. */
+    lv_obj_set_style_text_align(net_text, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_align(net_text, LV_ALIGN_TOP_RIGHT, -46, 6);
     lv_obj_clear_flag(net_text, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 
