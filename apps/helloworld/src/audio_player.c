@@ -1,3 +1,6 @@
+#include "audio_player.h"
+#include "audio_spectrum.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -57,17 +60,42 @@ static int setup_pcm(snd_pcm_t **ppcm, unsigned rate, unsigned channels)
     return 0;
 }
 
+static void write_pcm(snd_pcm_t *pcm, const int16_t *samples, int frames)
+{
+    while (frames > 0 && g_running) {
+        snd_pcm_sframes_t n = snd_pcm_writei(pcm, samples, frames);
+        if (n < 0) {
+            int rc = snd_pcm_recover(pcm, (int)n, 1);
+            if (rc >= 0) continue;
+            fprintf(stderr, "ALSA: write error: %s\n", snd_strerror(rc));
+            g_running = false;
+            break;
+        }
+        if (!n) {
+            usleep(1000);
+            continue;
+        }
+        audio_spectrum_push(samples, n);
+        samples += n * PLAYBACK_CHANNELS;
+        frames -= n;
+    }
+}
+
 static void *player_thread(void *arg)
 {
     const char *arg_str = (const char *)arg;
     snd_pcm_t *pcm = NULL;
     int rc;
 
-    unsigned dst_rate = 48000;
-    unsigned dst_channels = 2;
+    unsigned dst_rate = PLAYBACK_RATE;
+    unsigned dst_channels = PLAYBACK_CHANNELS;
 
     rc = setup_pcm(&pcm, dst_rate, dst_channels);
-    if (rc < 0) return NULL;
+    if (rc < 0) {
+        free(arg);
+        return NULL;
+    }
+    audio_spectrum_init();
 
     AVFormatContext *fmt = NULL;
     AVCodecContext *dec = NULL;
@@ -142,15 +170,7 @@ static void *player_thread(void *arg)
                             while (avcodec_receive_frame(dec, frame) == 0) {
                                 int out_nb = swr_convert(swr, &out_buf, out_nb_samples_alloc,
                                                          (const uint8_t **)frame->extended_data, frame->nb_samples);
-                                if (out_nb > 0) {
-                                    int frames = out_nb; int16_t *samples = (int16_t *)out_buf;
-                                    while (frames > 0 && g_running) {
-                                        rc = (int)snd_pcm_writei(pcm, samples, frames);
-                                        if (rc == -EPIPE) { snd_pcm_recover(pcm, rc, 1); continue; }
-                                        else if (rc < 0) { fprintf(stderr, "ALSA: write error: %s\n", snd_strerror(rc)); break; }
-                                        frames -= rc; samples += rc * dst_channels;
-                                    }
-                                }
+                                if (out_nb > 0) write_pcm(pcm, (const int16_t *)out_buf, out_nb);
                             }
                         }
                         av_packet_unref(pkt);
@@ -217,15 +237,7 @@ static void *player_thread(void *arg)
                     while (avcodec_receive_frame(dec, frame) == 0) {
                         int out_nb = swr_convert(swr, &out_buf, out_nb_samples_alloc,
                                                  (const uint8_t **)frame->extended_data, frame->nb_samples);
-                        if (out_nb > 0) {
-                            int frames = out_nb; int16_t *samples = (int16_t *)out_buf;
-                            while (frames > 0 && g_running) {
-                                rc = (int)snd_pcm_writei(pcm, samples, frames);
-                                if (rc == -EPIPE) { snd_pcm_recover(pcm, rc, 1); continue; }
-                                else if (rc < 0) { fprintf(stderr, "ALSA: write error: %s\n", snd_strerror(rc)); break; }
-                                frames -= rc; samples += rc * dst_channels;
-                            }
-                        }
+                        if (out_nb > 0) write_pcm(pcm, (const int16_t *)out_buf, out_nb);
                     }
                 }
                 av_packet_unref(pkt);
@@ -240,7 +252,8 @@ static void *player_thread(void *arg)
         }
     }
 
-out:
+    audio_spectrum_close();
+    free(arg);
     if (pcm) snd_pcm_close(pcm);
     if (list_items) {
         for (int i = 0; i < list_count; ++i) free(list_items[i]);

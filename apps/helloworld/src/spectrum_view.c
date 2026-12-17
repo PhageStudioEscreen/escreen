@@ -1,0 +1,144 @@
+#include "spectrum_view.h"
+#include "audio_spectrum.h"
+#include "pgs_utils.h"
+
+#define SPECTRUM_PERIOD_MS 40
+
+static int heights[SPECTRUM_BANDS];
+static lv_obj_t * graph;
+static lv_obj_t * play_label;
+static lv_obj_t * play_dot;
+static lv_obj_t * level_label;
+static spectrum_snapshot_t spectrum;
+static lv_color_t colors[SPECTRUM_BANDS];
+static int peaks[SPECTRUM_BANDS];
+
+static void spectrum_draw(lv_event_t * event)
+{
+    lv_layer_t * layer = lv_event_get_layer(event);
+    lv_area_t box;
+    lv_obj_get_coords(graph, &box);
+    int w = lv_area_get_width(&box);
+    int h = lv_area_get_height(&box);
+    lv_draw_rect_dsc_t rect;
+    lv_draw_rect_dsc_init(&rect);
+    rect.bg_opa = LV_OPA_COVER;
+    rect.bg_color = lv_color_hex(0x253044);
+    for(int i = 0; i < 4; i++) {
+        int y = box.y1 + i * h / 4;
+        lv_area_t line = {box.x1, y, box.x2, y};
+        lv_draw_rect(layer, &rect, &line);
+    }
+
+    for(int i = 0; i < SPECTRUM_BANDS; i++) {
+        int x = box.x1 + i * w / SPECTRUM_BANDS;
+        int height = heights[i];
+        lv_area_t bar = {x + 1, box.y2 - height, box.x1 + (i + 1) * w / SPECTRUM_BANDS - 2, box.y2};
+        rect.bg_color = colors[i];
+        rect.radius = 2;
+        lv_draw_rect(layer, &rect, &bar);
+        if(peaks[i] > height + 2) {
+            rect.radius = 0;
+            bar.y1 = bar.y2 = box.y2 - peaks[i];
+            lv_draw_rect(layer, &rect, &bar);
+        }
+    }
+}
+
+static void update_spectrum(lv_timer_t * timer)
+{
+    static uint32_t last_tick;
+    static bool was_playing;
+    audio_spectrum_snapshot(&spectrum);
+    uint32_t now = lv_tick_get();
+    int h = lv_obj_get_height(graph) - 1;
+    for(int i = 0; i < SPECTRUM_BANDS; i++) {
+        int height = (int)(spectrum.bands[i] * h);
+        heights[i] = LV_MAX(heights[i] - LV_MAX(1, h / 18), height);
+        peaks[i] = LV_MAX(peaks[i] - 1, height);
+    }
+    lv_obj_invalidate(graph);
+
+    if(was_playing != spectrum.playing) {
+        lv_color_t color = lv_color_hex(spectrum.playing ? 0x53e5bd : 0xffb052);
+        lv_label_set_text(play_label, spectrum.playing ? "PLAYING" : "IDLE");
+        lv_obj_set_style_text_color(play_label, color, 0);
+        lv_obj_set_style_bg_color(play_dot, color, 0);
+    }
+    if(was_playing != spectrum.playing || now - last_tick >= 150) {
+        last_tick = now;
+        if(spectrum.playing && spectrum.rms_db > -100)
+            lv_label_set_text_fmt(level_label, "%d dBFS", spectrum.rms_db);
+        else
+            lv_label_set_text(level_label, "-- dBFS");
+    }
+    was_playing = spectrum.playing;
+}
+
+static lv_obj_t * caption(lv_obj_t * parent, const char * text, const lv_font_t * font,
+                          uint32_t color, lv_align_t align, int x, int y)
+{
+    lv_obj_t * label = lv_label_create(parent);
+    lv_obj_set_style_text_font(label, font, 0);
+    lv_obj_set_style_text_color(label, lv_color_hex(color), 0);
+    lv_label_set_text(label, text);
+    lv_obj_align(label, align, x, y);
+    return label;
+}
+
+static lv_obj_t * keycap_create(lv_obj_t * parent, int x, const char * key)
+{
+    lv_obj_t * keycap = caption(parent, key, &lv_font_montserrat_12, 0xe1ebff, LV_ALIGN_BOTTOM_MID, x, -12);
+    lv_obj_set_style_pad_hor(keycap, 7, 0);
+    lv_obj_set_style_pad_ver(keycap, 3, 0);
+    lv_obj_set_style_radius(keycap, 5, 0);
+    lv_obj_set_style_bg_color(keycap, lv_color_hex(0x25334b), 0);
+    lv_obj_set_style_bg_opa(keycap, LV_OPA_COVER, 0);
+    return keycap;
+}
+
+static void shortcut(lv_obj_t * parent, int x, const char * key, const char * action)
+{
+    lv_obj_t * keycap = keycap_create(parent, x, key);
+    lv_obj_update_layout(keycap);
+    caption(parent, action, base_font_16, 0xc2cfe4, LV_ALIGN_BOTTOM_MID,
+            x + (int)lv_obj_get_width(keycap) / 2 + 24, -13);
+}
+
+void spectrum_view_create(lv_obj_t * parent)
+{
+    play_dot = lv_obj_create(parent);
+    lv_obj_remove_style_all(play_dot);
+    lv_obj_set_size(play_dot, 8, 8);
+    lv_obj_set_style_radius(play_dot, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(play_dot, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(play_dot, lv_color_hex(0xffb052), 0);
+    lv_obj_align(play_dot, LV_ALIGN_TOP_LEFT, 24, 27);
+    play_label = caption(parent, "IDLE", &lv_font_montserrat_14, 0xffb052, LV_ALIGN_TOP_LEFT, 40, 22);
+    level_label = caption(parent, "-- dBFS", &lv_font_montserrat_14, 0xc2cfe4, LV_ALIGN_TOP_RIGHT, -24, 22);
+
+    graph = lv_obj_create(parent);
+    lv_obj_remove_style_all(graph);
+    lv_obj_set_size(graph, lv_pct(90), lv_pct(44));
+    lv_obj_align(graph, LV_ALIGN_TOP_MID, 0, 61);
+    lv_obj_clear_flag(graph, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(graph, spectrum_draw, LV_EVENT_DRAW_MAIN, NULL);
+    lv_obj_update_layout(graph);
+
+    for(int i = 0; i < SPECTRUM_BANDS; i++) {
+        colors[i] = lv_color_mix(lv_color_hex(0xba8bff), lv_color_hex(0x37e2c3),
+                                 i * 255 / (SPECTRUM_BANDS - 1));
+    }
+    int tick_y = lv_obj_get_y(graph) + lv_obj_get_height(graph) + 7;
+    static const struct { int hz; const char * text; } ticks[] = {
+        {0, "0"}, {250, "250"}, {1000, "1k"}, {3000, "3k"}, {8000, "8k"}, {24000, "24k Hz"}
+    };
+    for(unsigned i = 0; i < sizeof(ticks) / sizeof(ticks[0]); i++) {
+        int x = (int)((audio_spectrum_band_position(ticks[i].hz) - 0.5f) * lv_obj_get_width(graph));
+        caption(parent, ticks[i].text, &lv_font_montserrat_12, 0x93a5c0, LV_ALIGN_TOP_MID, x, tick_y);
+    }
+    shortcut(parent, -214, "Enter", "换色");
+    caption(parent, "经典柱状", base_font_16, 0xe1ebff, LV_ALIGN_BOTTOM_MID, 0, -13);
+    shortcut(parent, 165, "Esc", "返回");
+    lv_timer_create(update_spectrum, SPECTRUM_PERIOD_MS, NULL);
+}

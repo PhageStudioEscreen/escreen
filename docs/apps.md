@@ -5,7 +5,7 @@
 | **menu** | 桌面启动器 | ✅ | 扫描 `info.json` 生成应用列表;唯一常驻前台的应用 |
 | **setting** | 系统设置 | ✅ | 显示/声音/网络等配置项 |
 | **keyboard** | 屏幕键盘 | ✅ | HID 方式向主机发送按键;含按键主题/配色配置 |
-| **helloworld** | 示例 + 音频播放 | ✅ | `audio_player.c` 演示 ALSA 播放(alsa-lib) |
+| **helloworld** | 音频播放 + 实时频谱 | ✅ | 播放 PCM、2048 点 FFT，不采集麦克风 |
 | **flappybird** | Flappy Bird 复刻 | ✅ | 触屏/按键小游戏 |
 | **sushi** | Magic Sushi | ✅ | 移植自 [Magic-Sushi](https://github.com/OneLab/Magic-Sushi) LVGL 示例,屏幕方向宏 `_536x240` |
 | **nes** | NES 模拟器 | ✅ | [InfoNES](https://github.com/0opec100ask/InfoNES_LVgl) 内核 + 100ASK LVGL 前端(`LV_USE_100ASK_NES`),`nes_lib/mapper/` 为各卡带 Mapper 实现 |
@@ -22,7 +22,9 @@
   LV_COLOR_DEPTH=32)`,私有目录 `nes_lib/`(模拟器内核)与 `assets/`(卡带/字体);
 - **sushi**:`pgs_app_def(_536x240)` 适配屏幕方向,私有目录 `src/Magic-Sushi/`;
 - **keyboard**:`pgs_app_inc(src/widgets)` 私有控件目录;
-- **helloworld**:`src/audio_player.c` 是 ALSA 播放示例。
+- **helloworld**:对 FFmpeg 解码、重采样后实际写入 ALSA 的 48 kHz 双声道 PCM
+  做 2048 点 FFT，合并左右声道功率，显示 60 个频带和 RMS 电平（dBFS）。
+  单曲循环和播放列表使用同一条分析路径，不打开麦克风，也不保存音频。
 
 ## 资源约定
 
