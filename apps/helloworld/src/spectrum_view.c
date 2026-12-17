@@ -2,8 +2,21 @@
 #include "audio_spectrum.h"
 #include "pgs_utils.h"
 
+enum spectrum_mode {
+    BARS,
+    MIRROR,
+    MODE_COUNT
+};
+
+static const char * const mode_names[MODE_COUNT] = {
+    [BARS] = "经典柱状",
+    [MIRROR] = "镜像脉冲",
+};
+
 #define SPECTRUM_PERIOD_MS 40
 
+static enum spectrum_mode mode;
+static lv_obj_t * mode_label;
 static int heights[SPECTRUM_BANDS];
 static lv_obj_t * graph;
 static lv_obj_t * play_label;
@@ -34,6 +47,17 @@ static void spectrum_draw(lv_event_t * event)
         int x = box.x1 + i * w / SPECTRUM_BANDS;
         int height = heights[i];
         lv_area_t bar = {x + 1, box.y2 - height, box.x1 + (i + 1) * w / SPECTRUM_BANDS - 2, box.y2};
+        if(mode == MIRROR) {
+            int mid = box.y1 + h / 2;
+            int half = LV_MAX(1, height / 2);
+            bar.y1 = mid - half;
+            bar.y2 = mid + half;
+            rect.bg_color = lv_color_mix(lv_color_hex(0xeb55cf), lv_color_hex(0xffc65a),
+                                         i * 255 / (SPECTRUM_BANDS - 1));
+            rect.radius = LV_RADIUS_CIRCLE;
+            lv_draw_rect(layer, &rect, &bar);
+            continue;
+        }
         rect.bg_color = colors[i];
         rect.radius = 2;
         lv_draw_rect(layer, &rect, &bar);
@@ -43,6 +67,13 @@ static void spectrum_draw(lv_event_t * event)
             lv_draw_rect(layer, &rect, &bar);
         }
     }
+}
+
+void spectrum_view_step(int direction)
+{
+    mode = (mode + (direction < 0 ? MODE_COUNT - 1 : 1)) % MODE_COUNT;
+    lv_label_set_text(mode_label, mode_names[mode]);
+    lv_obj_invalidate(graph);
 }
 
 static void update_spectrum(lv_timer_t * timer)
@@ -138,7 +169,9 @@ void spectrum_view_create(lv_obj_t * parent)
         caption(parent, ticks[i].text, &lv_font_montserrat_12, 0x93a5c0, LV_ALIGN_TOP_MID, x, tick_y);
     }
     shortcut(parent, -214, "Enter", "换色");
-    caption(parent, "经典柱状", base_font_16, 0xe1ebff, LV_ALIGN_BOTTOM_MID, 0, -13);
+    keycap_create(parent, -58, LV_SYMBOL_LEFT);
+    mode_label = caption(parent, mode_names[mode], base_font_16, 0xe1ebff, LV_ALIGN_BOTTOM_MID, 0, -13);
+    keycap_create(parent, 58, LV_SYMBOL_RIGHT);
     shortcut(parent, 165, "Esc", "返回");
     lv_timer_create(update_spectrum, SPECTRUM_PERIOD_MS, NULL);
 }

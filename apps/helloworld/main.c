@@ -14,6 +14,8 @@ static void main_key_cb(uint32_t keycode)
 {
 
     switch(keycode) {
+        case LV_KEY_LEFT:  spectrum_view_step(-1); break;
+        case LV_KEY_RIGHT: spectrum_view_step(1); break;
         case LV_KEY_ESC:
             lv_indev_set_group(pgs_get_keyboard(), gback);
             pgs_backlist_hidden(false, false);
