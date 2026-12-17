@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <unistd.h>
 
 #include <alsa/asoundlib.h>
@@ -15,9 +16,12 @@
 #include <libavutil/opt.h>
 #include <libavutil/channel_layout.h>
 
-static pthread_t g_thr;
-static volatile int g_running = 0;
-static volatile int g_started = 0;
+static atomic_bool g_running;
+static atomic_bool g_started;
+static atomic_uint g_fade_frames;
+
+/* Leave a quiet period at the DAC before the amplifier is switched off. */
+#define SILENCE_FRAMES (PLAYBACK_RATE * 20 / 1000)
 
 static int setup_pcm(snd_pcm_t **ppcm, unsigned rate, unsigned channels)
 {
@@ -60,8 +64,25 @@ static int setup_pcm(snd_pcm_t **ppcm, unsigned rate, unsigned channels)
     return 0;
 }
 
-static void write_pcm(snd_pcm_t *pcm, const int16_t *samples, int frames)
+/* Apply the envelope once per decoded block, not again on ALSA short
+ * writes or retries. Both channels share a gain; system volume is untouched. */
+static void write_pcm(snd_pcm_t *pcm, int16_t *samples, int frames, unsigned *fade_pos)
 {
+    if (!g_running) return;
+    unsigned fade = atomic_load(&g_fade_frames);
+    if (fade) {
+        unsigned left = fade + SILENCE_FRAMES - *fade_pos;
+        if ((unsigned)frames > left) frames = (int)left;
+        for (int i = 0; i < frames; i++) {
+            unsigned pos = (*fade_pos)++;
+            /* Quadratic decay reaches zero with a flat tail. */
+            float gain = pos < fade ? (float)(fade - 1 - pos) / (fade - 1) : 0.0f;
+            gain *= gain;
+            for (int ch = 0; ch < PLAYBACK_CHANNELS; ch++)
+                samples[i * PLAYBACK_CHANNELS + ch] *= gain;
+        }
+    }
+
     while (frames > 0 && g_running) {
         snd_pcm_sframes_t n = snd_pcm_writei(pcm, samples, frames);
         if (n < 0) {
@@ -72,12 +93,18 @@ static void write_pcm(snd_pcm_t *pcm, const int16_t *samples, int frames)
             break;
         }
         if (!n) {
+            /* Retry the same samples without spinning or reapplying gain. */
             usleep(1000);
             continue;
         }
         audio_spectrum_push(samples, n);
         samples += n * PLAYBACK_CHANNELS;
         frames -= n;
+    }
+    if (fade && *fade_pos == fade + SILENCE_FRAMES && g_running) {
+        g_running = false;
+        int rc = snd_pcm_drain(pcm);
+        if (rc < 0) fprintf(stderr, "ALSA: drain failed: %s\n", snd_strerror(rc));
     }
 }
 
@@ -89,10 +116,12 @@ static void *player_thread(void *arg)
 
     unsigned dst_rate = PLAYBACK_RATE;
     unsigned dst_channels = PLAYBACK_CHANNELS;
+    unsigned fade_pos = 0;
 
     rc = setup_pcm(&pcm, dst_rate, dst_channels);
     if (rc < 0) {
         free(arg);
+        g_started = false;
         return NULL;
     }
     audio_spectrum_init();
@@ -116,9 +145,6 @@ static void *player_thread(void *arg)
             list_items[list_count++] = strdup(tok);
         }
     }
-
-    g_running = 1;
-    g_started = 1;
 
     int loop = 1; // 默认循环播放
     while (g_running && loop) {
@@ -170,7 +196,7 @@ static void *player_thread(void *arg)
                             while (avcodec_receive_frame(dec, frame) == 0) {
                                 int out_nb = swr_convert(swr, &out_buf, out_nb_samples_alloc,
                                                          (const uint8_t **)frame->extended_data, frame->nb_samples);
-                                if (out_nb > 0) write_pcm(pcm, (const int16_t *)out_buf, out_nb);
+                                if (out_nb > 0) write_pcm(pcm, (int16_t *)out_buf, out_nb, &fade_pos);
                             }
                         }
                         av_packet_unref(pkt);
@@ -237,7 +263,7 @@ static void *player_thread(void *arg)
                     while (avcodec_receive_frame(dec, frame) == 0) {
                         int out_nb = swr_convert(swr, &out_buf, out_nb_samples_alloc,
                                                  (const uint8_t **)frame->extended_data, frame->nb_samples);
-                        if (out_nb > 0) write_pcm(pcm, (const int16_t *)out_buf, out_nb);
+                        if (out_nb > 0) write_pcm(pcm, (int16_t *)out_buf, out_nb, &fade_pos);
                     }
                 }
                 av_packet_unref(pkt);
@@ -260,29 +286,48 @@ static void *player_thread(void *arg)
         free(list_items);
     }
     if (list_dup) free(list_dup);
-    g_started = 0;
+    g_started = false;
     return NULL;
 }
 
 int audio_player_start(const char *path)
 {
-    if (g_started) return 0; // 已在运行，避免重复启动
+    if (atomic_exchange(&g_started, true)) return 0;
+    g_running = true;
+    g_fade_frames = 0;
+    pthread_t thread;
     char *p = strdup(path ? path : "");
-    if (!p) return -1;
-    if (pthread_create(&g_thr, NULL, player_thread, p) != 0) {
+    if (!p || pthread_create(&thread, NULL, player_thread, p) != 0) {
         free(p);
+        g_started = false;
         return -1;
     }
-    pthread_detach(g_thr);
+    pthread_detach(thread);
     return 0;
+}
+
+void audio_player_fade_out(unsigned duration_ms)
+{
+    if (duration_ms == 0) {
+        g_running = false;
+        return;
+    }
+    /* A second request must not change the length of a running ramp. */
+    unsigned idle = 0;
+    atomic_compare_exchange_strong(&g_fade_frames, &idle, duration_ms * (PLAYBACK_RATE / 1000));
 }
 
 int audio_player_stop(void)
 {
-    if (!g_started) return 0;
-    g_running = 0;
-    // 线程是分离态，简单等待片刻结束
-    for (int i = 0; i < 50 && g_started; ++i) usleep(20000);
+    if (!g_fade_frames) g_running = false;
+    /* Normally only the end of the ALSA queue remains after the UI fade.
+     * Don't strand the menu on a stalled device or an unreadable playlist. */
+    for (int i = 0; i < 200 && g_started; ++i) usleep(5000);
+    if (g_started) {
+        g_running = false;
+        fprintf(stderr, "Audio stop timed out\n");
+        return -1;
+    }
     return 0;
 }
 
@@ -293,13 +338,5 @@ int audio_player_is_running(void)
 
 int audio_player_start_list(const char *list_paths)
 {
-    if (g_started) return 0; // 已在运行，避免重复启动
-    char *p = strdup(list_paths ? list_paths : "");
-    if (!p) return -1;
-    if (pthread_create(&g_thr, NULL, player_thread, p) != 0) {
-        free(p);
-        return -1;
-    }
-    pthread_detach(g_thr);
-    return 0;
+    return audio_player_start(list_paths);
 }

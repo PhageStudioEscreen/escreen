@@ -10,6 +10,17 @@
 static lv_group_t * gmain;
 static lv_group_t * gback;
 
+static void exit_to_menu(lv_event_t * event)
+{
+    LV_UNUSED(event);
+    /* The menu terminates this process on handover. Finish the audio
+     * while fading to black, before asking the menu to resume. */
+    audio_player_fade_out(PGS_TRANSITION_MS);
+    pgs_transition_fade_out(PGS_TRANSITION_MS);
+    audio_player_stop();
+    pgs_cleanup();
+}
+
 static void main_key_cb(uint32_t keycode)
 {
 
@@ -53,7 +64,9 @@ int main(void)
     gmain = lv_group_create();
     gback = lv_group_create();
 
-    pgs_backlist_init(lv_layer_top(), gback, back_key_cb);
+    pgs_backlist_init_nomenu(lv_layer_top(), gback, back_key_cb);
+    LV_IMG_DECLARE(icont_menu);
+    pgs_backlist_add_item("MENU", &icont_menu, exit_to_menu, NULL);
 
     lv_obj_set_style_text_color(lv_screen_active(), lv_color_hex(0xffffff), LV_PART_MAIN);
     lv_obj_set_style_bg_color(lv_screen_active(), lv_color_hex(0x0b101d), LV_PART_MAIN);
