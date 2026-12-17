@@ -109,6 +109,8 @@ static void analyze(void)
     pthread_mutex_lock(&lock);
     latest.playing = true;
     latest.rms_db = rms_db;
+    /* Publish raw levels: the waterfall needs real transients, while the
+     * bar views apply their own visual decay. */
     memcpy(latest.bands, levels, sizeof(levels));
     pthread_mutex_unlock(&lock);
 }

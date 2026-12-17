@@ -2,10 +2,13 @@
 #include "audio_spectrum.h"
 #include "pgs_utils.h"
 
+#include <string.h>
+
 enum spectrum_mode {
     BARS,
     MIRROR,
     MATRIX,
+    WATERFALL,
     MODE_COUNT
 };
 
@@ -13,12 +16,18 @@ static const char * const mode_names[MODE_COUNT] = {
     [BARS] = "经典柱状",
     [MIRROR] = "镜像脉冲",
     [MATRIX] = "复古点阵",
+    [WATERFALL] = "瀑布频谱",
 };
 
+#define HISTORY_ROWS 64
 #define SPECTRUM_PERIOD_MS 40
 
 static enum spectrum_mode mode;
 static lv_obj_t * mode_label;
+static lv_obj_t * waterfall;
+static uint32_t heatmap[HISTORY_ROWS][SPECTRUM_BANDS];
+static uint32_t palette[256];
+static uint8_t history[HISTORY_ROWS][SPECTRUM_BANDS];
 static int heights[SPECTRUM_BANDS];
 static lv_obj_t * graph;
 static lv_obj_t * play_label;
@@ -56,6 +65,7 @@ static void spectrum_draw(lv_event_t * event)
     lv_layer_t * layer = lv_event_get_layer(event);
     lv_area_t box;
     lv_obj_get_coords(graph, &box);
+    if(mode == WATERFALL) return;
     if(mode == MATRIX) {
         draw_matrix(layer, &box);
         return;
@@ -98,10 +108,21 @@ static void spectrum_draw(lv_event_t * event)
     }
 }
 
+static void update_waterfall(void)
+{
+    /* Upscale a small texture, not thousands of individual LVGL objects. */
+    for(int y = 0; y < HISTORY_ROWS; y++)
+        for(int x = 0; x < SPECTRUM_BANDS; x++)
+            heatmap[y][x] = palette[history[y][x]];
+    lv_obj_invalidate(waterfall);
+}
+
 void spectrum_view_step(int direction)
 {
     mode = (mode + (direction < 0 ? MODE_COUNT - 1 : 1)) % MODE_COUNT;
     lv_label_set_text(mode_label, mode_names[mode]);
+    lv_obj_update_flag(waterfall, LV_OBJ_FLAG_HIDDEN, mode != WATERFALL);
+    if(mode == WATERFALL) update_waterfall();
     lv_obj_invalidate(graph);
 }
 
@@ -111,13 +132,17 @@ static void update_spectrum(lv_timer_t * timer)
     static bool was_playing;
     audio_spectrum_snapshot(&spectrum);
     uint32_t now = lv_tick_get();
+    /* Keep history warm across mode changes; the newest row is at the bottom. */
+    memmove(history, history + 1, sizeof(history) - sizeof(history[0]));
     int h = lv_obj_get_height(graph) - 1;
     for(int i = 0; i < SPECTRUM_BANDS; i++) {
         int height = (int)(spectrum.bands[i] * h);
+        history[HISTORY_ROWS - 1][i] = (uint8_t)(spectrum.bands[i] * 255);
         heights[i] = LV_MAX(heights[i] - LV_MAX(1, h / 18), height);
         peaks[i] = LV_MAX(peaks[i] - 1, height);
     }
-    lv_obj_invalidate(graph);
+    if(mode == WATERFALL) update_waterfall();
+    else lv_obj_invalidate(graph);
 
     if(was_playing != spectrum.playing) {
         lv_color_t color = lv_color_hex(spectrum.playing ? 0x53e5bd : 0xffb052);
@@ -165,6 +190,16 @@ static void shortcut(lv_obj_t * parent, int x, const char * key, const char * ac
             x + (int)lv_obj_get_width(keycap) / 2 + 24, -13);
 }
 
+static lv_obj_t * plot_canvas(void * pixels, int w, int h, lv_color_format_t format)
+{
+    lv_obj_t * canvas = lv_canvas_create(graph);
+    lv_canvas_set_buffer(canvas, pixels, w, h, format);
+    lv_obj_set_size(canvas, lv_pct(100), lv_pct(100));
+    lv_image_set_inner_align(canvas, LV_IMAGE_ALIGN_STRETCH);
+    lv_obj_add_flag(canvas, LV_OBJ_FLAG_HIDDEN);
+    return canvas;
+}
+
 void spectrum_view_create(lv_obj_t * parent)
 {
     play_dot = lv_obj_create(parent);
@@ -197,6 +232,14 @@ void spectrum_view_create(lv_obj_t * parent)
         int x = (int)((audio_spectrum_band_position(ticks[i].hz) - 0.5f) * lv_obj_get_width(graph));
         caption(parent, ticks[i].text, &lv_font_montserrat_12, 0x93a5c0, LV_ALIGN_TOP_MID, x, tick_y);
     }
+    static const uint32_t stops[] = {0x0b101d, 0x32286f, 0x9a399f, 0xfb6865, 0xffec86};
+    for(int i = 0; i < 256; i++) {
+        int j = i / 64;
+        palette[i] = lv_color_to_u32(lv_color_mix(lv_color_hex(stops[j + 1]),
+                                                  lv_color_hex(stops[j]), i % 64 * 255 / 63));
+    }
+    waterfall = plot_canvas(heatmap, SPECTRUM_BANDS, HISTORY_ROWS, LV_COLOR_FORMAT_XRGB8888);
+
     shortcut(parent, -214, "Enter", "换色");
     keycap_create(parent, -58, LV_SYMBOL_LEFT);
     mode_label = caption(parent, mode_names[mode], base_font_16, 0xe1ebff, LV_ALIGN_BOTTOM_MID, 0, -13);
