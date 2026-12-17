@@ -5,12 +5,14 @@
 enum spectrum_mode {
     BARS,
     MIRROR,
+    MATRIX,
     MODE_COUNT
 };
 
 static const char * const mode_names[MODE_COUNT] = {
     [BARS] = "经典柱状",
     [MIRROR] = "镜像脉冲",
+    [MATRIX] = "复古点阵",
 };
 
 #define SPECTRUM_PERIOD_MS 40
@@ -26,11 +28,38 @@ static spectrum_snapshot_t spectrum;
 static lv_color_t colors[SPECTRUM_BANDS];
 static int peaks[SPECTRUM_BANDS];
 
+static void draw_matrix(lv_layer_t * layer, const lv_area_t * box)
+{
+    /* One column per pair of FFT bands, quantized to 15 LED rows. */
+    const int cols = SPECTRUM_BANDS / 2, rows = 15;
+    int w = lv_area_get_width(box);
+    int h = lv_area_get_height(box);
+    lv_draw_rect_dsc_t rect;
+    lv_draw_rect_dsc_init(&rect);
+    for(int col = 0; col < cols; col++) {
+        int height = LV_MAX(heights[2 * col], heights[2 * col + 1]);
+        int lit = (height * rows + h / 2) / (h - 1);
+        int x = box->x1 + col * w / cols;
+        int right = box->x1 + (col + 1) * w / cols - 3;
+        for(int row = 0; row < rows; row++) {
+            lv_area_t led = {x + 1, box->y2 - (row + 1) * h / rows + 2,
+                             right, box->y2 - row * h / rows};
+            rect.bg_color = lv_color_hex(row >= 12 ? 0xff535b : row >= 9 ? 0xffc54c : 0x65ed93);
+            rect.bg_opa = row < lit ? LV_OPA_COVER : LV_OPA_10;
+            lv_draw_rect(layer, &rect, &led);
+        }
+    }
+}
+
 static void spectrum_draw(lv_event_t * event)
 {
     lv_layer_t * layer = lv_event_get_layer(event);
     lv_area_t box;
     lv_obj_get_coords(graph, &box);
+    if(mode == MATRIX) {
+        draw_matrix(layer, &box);
+        return;
+    }
     int w = lv_area_get_width(&box);
     int h = lv_area_get_height(&box);
     lv_draw_rect_dsc_t rect;
