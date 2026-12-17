@@ -3,6 +3,8 @@
 
 #include "lvgl/lvgl.h"
 
+#define PGS_TRANSITION_MS 300
+
 /*
  * Full-screen black fade transitions used when an application takes over or
  * releases the display.
@@ -12,11 +14,8 @@
  *                            so the handover to the next owner never shows a
  *                            hard cut.
  *
- * Both are synchronous: they drive lv_timer_handler() internally until the
- * animation completes, so callers can invoke them right before/after building
- * their UI without restructuring their main loop. The overlay is created on
- * the active screen and removed once the fade-in finishes; for fade-out the
- * overlay stays at full black until the process exits.
+ * Both are synchronous. Fade-in runs before the main loop, while fade-out
+ * can also run inside an input callback without re-entering the timer loop.
  */
 
 /* Fade the screen from black to the current content over `duration_ms`.

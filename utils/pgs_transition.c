@@ -2,25 +2,9 @@
 #include "lvgl/lvgl.h"
 #include "pgs_transition.h"
 
-/* Animation completion flag: the anim callback runs from lv_timer_handler(),
- * while the blocking driver loop below polls this flag. */
-static volatile bool pgs_transition_done;
-
 static void pgs_transition_opa_cb(void * obj, int32_t value)
 {
     lv_obj_set_style_opa((lv_obj_t * )obj, (lv_opa_t)value, LV_PART_MAIN | LV_STATE_DEFAULT);
-}
-
-static void pgs_transition_fade_in_done_cb(lv_anim_t * a)
-{
-    LV_UNUSED(a);
-    /* The overlay reached full transparency: remove it so it no longer
-     * covers the app UI (and no longer forces a full-screen redraw every
-     * frame). */
-    if(a->var != NULL) {
-        lv_obj_delete((lv_obj_t * )a->var);
-    }
-    pgs_transition_done = true;
 }
 
 /* Create a full-screen, input-inert black overlay on the top layer so it
@@ -50,16 +34,7 @@ static lv_obj_t * pgs_transition_overlay_create(void)
     return ov;
 }
 
-static void pgs_transition_fade_out_done_cb(lv_anim_t * a)
-{
-    LV_UNUSED(a);
-    /* Fade-out: the overlay stays at full black until the process exits, so
-     * the next owner takes over a black screen instead of a hard cut. */
-    pgs_transition_done = true;
-}
-
-/* Run the LVGL timer loop until the animation completes. */
-static void pgs_transition_run(uint32_t from, uint32_t to, uint32_t duration_ms, bool delete_on_done)
+static void pgs_transition_run(uint32_t from, uint32_t to, uint32_t duration_ms, bool fade_in)
 {
     lv_obj_t * ov = pgs_transition_overlay_create();
     if(ov == NULL) {
@@ -67,8 +42,6 @@ static void pgs_transition_run(uint32_t from, uint32_t to, uint32_t duration_ms,
     }
 
     lv_obj_set_style_opa(ov, (lv_opa_t)from, LV_PART_MAIN | LV_STATE_DEFAULT);
-
-    pgs_transition_done = false;
 
     lv_anim_t a;
     lv_anim_init(&a);
@@ -78,18 +51,25 @@ static void pgs_transition_run(uint32_t from, uint32_t to, uint32_t duration_ms,
     lv_anim_set_duration(&a, duration_ms);
     lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
 
-    if(delete_on_done) {
-        lv_anim_set_completed_cb(&a, pgs_transition_fade_in_done_cb);
-    } else {
-        lv_anim_set_completed_cb(&a, pgs_transition_fade_out_done_cb);
+    if(!lv_anim_start(&a)) {
+        lv_obj_delete(ov);
+        return;
     }
 
-    lv_anim_start(&a);
-
-    while(!pgs_transition_done) {
-        lv_timer_handler();
+    /* MENU, REBOOT and LOADER fade out from an input event. The outer
+     * lv_timer_handler() is still running and rejects recursive calls.
+     * Refresh just animations and the display in that case; do not
+     * dispatch more input while handing over the screen. */
+    while(lv_anim_get(ov, pgs_transition_opa_cb)) {
+        if(fade_in) {
+            lv_timer_handler();
+        } else {
+            lv_refr_now(lv_obj_get_display(ov));
+        }
         usleep(1000);
     }
+
+    if(fade_in) lv_obj_delete(ov);
 }
 
 void pgs_transition_fade_in(uint32_t duration_ms)

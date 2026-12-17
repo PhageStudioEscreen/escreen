@@ -104,8 +104,7 @@ int main(void)
         audio_player_start(mp3_path);
     }
 
-    /* Reveal the app UI from black instead of a hard cut. */
-    pgs_transition_fade_in(300);
+    pgs_transition_fade_in(PGS_TRANSITION_MS);
 
     while(1) {
         usleep(1000 * lv_timer_handler());

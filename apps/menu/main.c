@@ -11,8 +11,6 @@
 #include "pgs_transition.h"
 #include "menu.h"
 
-#define PGS_TRANSITION_MS 300
-
 static lv_group_t * gmain;
 static lv_group_t * gback;
 

@@ -6,8 +6,6 @@
 #include "pgs_transition.h"
 #include "pgs_backlist.h"
 
-#define PGS_TRANSITION_MS 300
-
 static lv_obj_t * ui_container_backlist;
 static lv_obj_t * ui_container_list;
 static lv_group_t * ui_group;
@@ -33,9 +31,7 @@ static void menu_event_cb(lv_event_t * event)
 
     if(code == LV_EVENT_CLICKED) {
         /* Deliberate app exit: fade the UI out to black first so the
-         * handover back to the menu never shows a hard cut. This runs in
-         * normal event-callback context (not a signal handler), so driving
-         * the animation loop here is safe. */
+         * handover back to the menu never shows a hard cut. */
         pgs_transition_fade_out(PGS_TRANSITION_MS);
         pgs_cleanup();
     }
