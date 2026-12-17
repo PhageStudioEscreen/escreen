@@ -19,6 +19,7 @@
 #include "menu.h"
 #include "pgs_modules.h"
 #include "pgs_utils.h"
+#include "pgs_transition.h"
 #include "net_icons.h"
 
 /* Share dir holding menu/ and apps/ (see pgs_share_dir() in pgs_utils.h).
@@ -1414,6 +1415,9 @@ static void apps_event_cb(lv_event_t * event)
         lv_snprintf(dbus_name, sizeof(dbus_name), PGS_DBUS_NAME_PREFIX "%s", app->id);
         lv_snprintf(dbus_path, sizeof(dbus_path), PGS_DBUS_PATH_PREFIX "%s", app->id);
 
+        /* Fade the visible menu before releasing DRM. Boot-time auto-launch
+         * has no menu frame to fade and must not flash the desktop. */
+        pgs_transition_fade_out(PGS_TRANSITION_MS);
         pgs_lvgl_suspend();
         /* wake up app, then kill */
         pgs_dbus_method_call(dbus_name, dbus_path, 1, getpid());
