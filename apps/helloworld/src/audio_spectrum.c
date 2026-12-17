@@ -20,6 +20,10 @@ static float window[FFT_SIZE];
 static unsigned edge[SPECTRUM_BANDS + 1];
 static int16_t pcm[FFT_SIZE * PLAYBACK_CHANNELS];
 static size_t filled;
+static waveform_column_t partial;
+static unsigned partial_frames;
+
+_Static_assert(WAVEFORM_FRAMES % WAVEFORM_COLUMNS == 0, "Use whole PCM frames per column");
 
 void audio_spectrum_snapshot(spectrum_snapshot_t * snapshot)
 {
@@ -39,6 +43,7 @@ void audio_spectrum_close(void)
     av_freep(&in);
     av_freep(&out);
     filled = 0;
+    partial_frames = 0;
     pthread_mutex_lock(&lock);
     latest = (spectrum_snapshot_t){0};
     pthread_mutex_unlock(&lock);
@@ -118,6 +123,21 @@ static void analyze(void)
 void audio_spectrum_push(const int16_t * samples, size_t frames)
 {
     if(!ctx || !frames) return;
+
+    /* Anchor each column to the audio stream, not to the UI refresh or an
+     * ALSA write. Carry an unfinished column across short writes. */
+    pthread_mutex_lock(&lock);
+    for(size_t i = 0; i < frames; i++) {
+        int16_t mono = ((int32_t)samples[2 * i] + samples[2 * i + 1]) / 2;
+        if(!partial_frames || mono < partial.low) partial.low = mono;
+        if(!partial_frames || mono > partial.high) partial.high = mono;
+        if(++partial_frames == WAVEFORM_COLUMN_FRAMES) {
+            latest.waveform[latest.waveform_count % WAVEFORM_HISTORY] = partial;
+            latest.waveform_count++;
+            partial_frames = 0;
+        }
+    }
+    pthread_mutex_unlock(&lock);
 
     while(frames) {
         size_t n = FFT_SIZE - filled;
