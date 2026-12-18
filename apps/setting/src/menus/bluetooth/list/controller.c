@@ -20,7 +20,6 @@ static void follow_focus(settings_bt_t * b)
     if(row >= 0) {
         if(row < b->top) b->top = row;
         if(row >= b->top + BT_VISIBLE_ROWS) b->top = row - BT_VISIBLE_ROWS + 1;
-        if(b->focus == BT_FOLD && b->expanded) b->top = row;
     }
     if(b->top > b->count - BT_VISIBLE_ROWS) b->top = b->count - BT_VISIBLE_ROWS;
     if(b->top < 0 || b->focus == BT_REFRESH) b->top = 0;
@@ -53,12 +52,22 @@ void bt_rebuild(settings_bt_t * b)
     if(!b->state.enabled) {
         if(b->focus != BT_SETTINGS) b->focus = BT_POWER;
         b->return_id = -1;
-        b->expanded  = false;
+        b->page      = BT_LIST;
         b->top       = 0;
         return;
     }
     /* Keep paired devices accessible even if offline or of an uncommon type. */
     int total = b->state.count < BT_CAPACITY ? b->state.count : BT_CAPACITY;
+    if(b->page == BT_UNCOMMON_LIST) {
+        for(int i = 0; i < total; i++) {
+            const bt_device_t * d = &b->state.devices[i];
+            if(group_of(d) == BT_NEARBY && bt_priority(d->type) == BT_UNCOMMON) add_device(b, i, BT_NEARBY, 0);
+        }
+        b->uncommon = b->device_count = b->count;
+        if(b->focus != BT_REFRESH && row_of(b, b->focus) < 0) b->focus = b->count ? b->rows[0].id : BT_REFRESH;
+        follow_focus(b);
+        return;
+    }
     for(int g = 0; g < BT_GROUPS; g++) {
         int start = b->count;
         for(int i = 0; i < total; i++) {
@@ -70,28 +79,20 @@ void bt_rebuild(settings_bt_t * b)
             else
                 add_device(b, i, g, start);
         }
-        if(g == BT_NEARBY && b->uncommon) {
-            b->rows[b->count++] = (bt_row_t){BT_FOLD, g};
-            if(b->expanded) {
-                int first = b->count;
-                for(int i = 0; i < total; i++) {
-                    const bt_device_t * d = &b->state.devices[i];
-                    if(group_of(d) == BT_NEARBY && bt_priority(d->type) == BT_UNCOMMON) add_device(b, i, g, first);
-                }
-            }
-        }
+        if(g == BT_NEARBY && b->uncommon) b->rows[b->count++] = (bt_row_t){BT_MORE, g};
         if(start == b->count) b->rows[b->count++] = (bt_row_t){BT_EMPTY, g};
     }
-    if(!b->uncommon) b->expanded = false;
-    if((b->focus < BT_CAPACITY || b->focus == BT_FOLD) && row_of(b, b->focus) < 0) b->focus = first_item(b);
+    if((b->focus < BT_CAPACITY || b->focus == BT_MORE) && row_of(b, b->focus) < 0) b->focus = first_item(b);
     follow_focus(b);
 }
 
 bool bt_list_select(settings_bt_t * b, int index)
 {
     if(index < 0 || index == BT_EMPTY) return false;
-    if(index != BT_POWER && index != BT_SETTINGS && row_of(b, index) < 0) return false;
-    if((index == BT_POWER || index == BT_SETTINGS) && row_of(b, b->focus) >= 0) b->return_id = b->focus;
+    if(index == BT_POWER || index == BT_SETTINGS) {
+        if(b->page != BT_LIST) return false;
+        if(row_of(b, b->focus) >= 0) b->return_id = b->focus;
+    } else if(row_of(b, index) < 0) return false;
     b->focus = index;
     follow_focus(b);
     return true;
@@ -99,6 +100,7 @@ bool bt_list_select(settings_bt_t * b, int index)
 
 static void move_in_list(settings_bt_t * b, int delta)
 {
+    if(!b->count) return;
     int i = row_of(b, b->focus);
     if(i < 0) i = delta > 0 ? -1 : b->count;
     for(int n = 0; n <= b->count; n++) {
@@ -122,14 +124,21 @@ bool bt_list_input(settings_bt_t * b, settings_key_t key)
     int focus     = b->focus;
     bool left     = focus == BT_POWER || focus == BT_SETTINGS;
     bool scanning = b->state.flow.op == BT_SCANNING;
-    if(key == NAV_BACK) {
-        if(scanning) b->backend->cancel(&b->state);
-        return scanning;
+    if(key == NAV_BACK && scanning) {
+        b->backend->cancel(&b->state);
+        return true;
     }
+    if(b->page == BT_UNCOMMON_LIST && (key == NAV_BACK || key == NAV_LEFT)) {
+        b->page  = BT_LIST;
+        b->focus = BT_MORE;
+        bt_rebuild(b);
+        return true;
+    }
+    if(key == NAV_BACK) return false;
     if(key == NAV_SCAN || (focus == BT_REFRESH && key == NAV_ENTER)) {
         if(b->state.enabled && !scanning) {
             b->backend->start(&b->state, BT_SCANNING, -1);
-            if(focus == BT_REFRESH) b->focus = first_item(b);
+            if(focus == BT_REFRESH && b->count) b->focus = first_item(b);
         }
     } else if(key == NAV_LEFT) {
         if(focus == BT_SETTINGS)
@@ -147,10 +156,12 @@ bool bt_list_input(settings_bt_t * b, settings_key_t key)
     } else if((left || focus == BT_REFRESH) && key == NAV_RIGHT) {
         if(focus == BT_POWER)
             b->focus = BT_SETTINGS;
-        else if(b->state.enabled)
+        else if(b->state.enabled && b->count)
             b->focus = left && row_of(b, b->return_id) >= 0 ? b->return_id : first_item(b);
-    } else if(focus == BT_FOLD) {
-        b->expanded = !b->expanded;
+    } else if(focus == BT_MORE) {
+        b->page  = BT_UNCOMMON_LIST;
+        b->top   = 0;
+        b->focus = -1;
         bt_rebuild(b);
     } else {
         if(scanning && focus != BT_SETTINGS) b->backend->cancel(&b->state);
@@ -161,9 +172,10 @@ bool bt_list_input(settings_bt_t * b, settings_key_t key)
             b->page   = BT_LOCAL;
             b->action = BT_NAME;
         } else if(bt_valid_id(&b->state, focus)) {
-            b->page    = BT_DETAIL;
-            b->action  = bt_default_action(b);
-            b->confirm = false;
+            b->detail_parent = b->page;
+            b->page          = BT_DETAIL;
+            b->action        = bt_default_action(b);
+            b->confirm       = false;
         }
     }
     follow_focus(b);

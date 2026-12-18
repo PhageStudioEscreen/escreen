@@ -12,13 +12,16 @@ void bt_scan_create(lv_obj_t * root)
 void bt_scan_reset(void)
 {
     const settings_bt_t * b = &setting_ui.model.bt;
-    ui_scan_reset(&scan, b->page == BT_LIST && b->state.flow.op == BT_SCANNING);
+    ui_scan_reset(&scan, bt_is_list(b) && b->state.flow.op == BT_SCANNING);
 }
 
 void bt_scan_show(void)
 {
     const settings_bt_t * b = &setting_ui.model.bt;
     char summary[64];
-    snprintf(summary, sizeof(summary), "%s  ·  %d 台设备", b->state.name, b->device_count);
+    if(b->page == BT_UNCOMMON_LIST)
+        snprintf(summary, sizeof(summary), "%d 台设备", b->count);
+    else
+        snprintf(summary, sizeof(summary), "%s  ·  %d 台设备", b->state.name, b->device_count);
     ui_scan_show(&scan, b->state.flow.op == BT_SCANNING, b->focus == BT_REFRESH, summary);
 }

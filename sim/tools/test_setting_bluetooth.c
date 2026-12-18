@@ -61,29 +61,37 @@ static void check_listing(void)
 {
     enter();
     assert(b->rows[0].group == BT_ACTIVE && b->rows[1].group == BT_SAVED);
-    assert(b->device_count == 22 && b->uncommon == 13 && row(BT_FOLD) == 9);
-    assert(!settings_select(&m, 1)); /* folded sensor */
+    assert(b->device_count == 22 && b->uncommon == 13 && row(BT_MORE) == 9);
+    assert(!settings_select(&m, 1)); /* only on the subpage */
     assert(s->devices[b->rows[2].id].type == BT_KEYBOARD);
     assert(s->devices[b->rows[3].id].type == BT_MOUSE);
     assert(s->devices[b->rows[4].id].type == BT_HEADPHONES);
     key(NAV_UP);
     assert(b->focus == BT_REFRESH);
     key(NAV_UP);
-    assert(b->focus == BT_FOLD);
+    assert(b->focus == BT_MORE);
     key(NAV_ENTER);
-    assert(b->expanded && b->top > 0 && row(1) > row(BT_FOLD));
+    assert(b->page == BT_UNCOMMON_LIST && b->top == 0 && b->count == 13 && b->focus == 1);
+    assert(row(BT_MORE) < 0 && row(0) < 0);
+    assert(!settings_select(&m, BT_POWER) && !settings_select(&m, BT_SETTINGS));
     bool seen[BT_CAPACITY] = {0};
     for(int i = 0; i < b->count; i++) {
         int id = b->rows[i].id;
-        if(id == BT_FOLD) continue;
         assert(id >= 0 && id < s->count && !seen[id]);
+        assert(bt_priority(s->devices[id].type) == BT_UNCOMMON);
         seen[id] = true;
     }
     click(8); /* broadcast-only */
     key(NAV_ENTER);
-    assert(b->page == BT_LIST && s->flow.op == BT_IDLE && !s->devices[8].paired);
-    click(BT_FOLD);
-    assert(!b->expanded && row(8) < 0);
+    assert(b->page == BT_UNCOMMON_LIST && s->flow.op == BT_IDLE && !s->devices[8].paired);
+    assert(b->focus == 8 && b->top > 0);
+    int top = b->top;
+    click(8);
+    key(NAV_BACK);
+    assert(b->page == BT_UNCOMMON_LIST && b->focus == 8 && b->top == top);
+    key(NAV_BACK);
+    assert(b->page == BT_LIST && b->focus == BT_MORE && row(8) < 0);
+    assert(b->top == b->count - BT_VISIBLE_ROWS);
     key(NAV_UP);
     int keep = b->focus;
     key(NAV_LEFT);
@@ -227,7 +235,7 @@ static void check_audio_output(void)
 static void check_local_and_uncommon(void)
 {
     enter();
-    click(BT_FOLD);
+    click(BT_MORE);
     click(4);
     key(NAV_ENTER);
     stage();
@@ -235,11 +243,11 @@ static void check_local_and_uncommon(void)
     key(NAV_ENTER);
     assert(settings_tick(&m, 10000));
     assert(s->devices[4].connected && b->rows[row(4)].group == BT_ACTIVE);
-    click(BT_FOLD);
+    assert(b->page == BT_LIST);
     click(4);
     key(NAV_ENTER);
     finish();
-    assert(!b->expanded && b->rows[row(4)].group == BT_SAVED);
+    assert(b->page == BT_LIST && b->rows[row(4)].group == BT_SAVED);
     assert(!settings_select(&m, BT_NAME) && !settings_select(&m, BT_DISCOVERABLE));
     key(NAV_LEFT);
     assert(b->focus == BT_POWER);
@@ -300,16 +308,21 @@ static void check_device_catalog(void)
     assert(!strcmp(bt_device_name(&(bt_device_t){.type = BT_OTHER}), "未知设备"));
     assert(!strcmp(bt_device_name(&(bt_device_t){.type = BT_OTHER, .address = "00:12"}), "00:12"));
     bool seen[BT_TYPE_COUNT] = {false};
-    click(BT_FOLD);
     for(int i = 0; i < s->count; i++) {
         const bt_device_t * d = &s->devices[i];
         if(!d->visible) continue;
         assert((unsigned)d->type < BT_TYPE_COUNT);
+        if(row(i) < 0) {
+            assert(b->page == BT_LIST);
+            click(BT_MORE);
+        }
         seen[d->type] = true;
         assert(row(i) >= 0);
         click(i);
         assert(b->page == BT_DETAIL && b->focus == i);
         key(NAV_BACK);
+        if(b->page == BT_UNCOMMON_LIST) key(NAV_LEFT);
+        assert(b->page == BT_LIST);
     }
     for(int i = 0; i < BT_TYPE_COUNT; i++) {
         assert(seen[i]);
@@ -395,17 +408,50 @@ static void check_async_changes(void)
     settings_init(&m);
 }
 
+static void check_uncommon_refresh(void)
+{
+    enter();
+    click(BT_MORE);
+    click(4);
+    key(NAV_ENTER);
+    stage();
+    key(NAV_BACK); /* cancel pairing, then return to the same device */
+    key(NAV_BACK);
+    assert(b->page == BT_UNCOMMON_LIST && b->focus == 4);
+    key(NAV_SCAN);
+    stage();
+    assert(b->page == BT_UNCOMMON_LIST && b->focus == 4 && row(8) == -1);
+    key(NAV_SCAN);
+    key(NAV_BACK);
+    assert(b->page == BT_UNCOMMON_LIST && s->flow.op == BT_IDLE);
+    key(NAV_LEFT);
+    assert(b->page == BT_LIST && b->focus == BT_MORE);
+    key(NAV_RIGHT);
+    assert(b->page == BT_UNCOMMON_LIST && b->top == 0);
+
+    for(int i = 0; i < s->count; i++) s->devices[i].visible = false;
+    bt_rebuild(b);
+    assert(!b->count && b->focus == BT_REFRESH);
+    key(NAV_ENTER);
+    key(NAV_DOWN);
+    assert(!b->count && s->flow.op == BT_SCANNING);
+    stage();
+    assert(b->count && b->page == BT_UNCOMMON_LIST);
+    key(NAV_BACK);
+    assert(b->page == BT_LIST && b->focus == BT_MORE);
+}
+
 static void check_controller_limits(void)
 {
     enter();
     s->count = BT_CAPACITY;
     for(int i = 0; i < BT_CAPACITY; i++) s->devices[i] = (bt_device_t){.type = BT_OTHER, .visible = true};
     bt_rebuild(b);
-    assert(b->uncommon == BT_CAPACITY && b->focus == BT_FOLD);
+    assert(b->uncommon == BT_CAPACITY && b->focus == BT_MORE);
     key(NAV_ENTER);
-    assert(b->count == BT_CAPACITY + 3);
+    assert(b->page == BT_UNCOMMON_LIST && b->count == BT_CAPACITY);
     for(int i = 0; i < BT_CAPACITY; i++) {
-        key(NAV_DOWN);
+        if(i) key(NAV_DOWN);
         assert(b->focus == i && row(i) >= b->top && row(i) < b->top + BT_VISIBLE_ROWS);
     }
     key(NAV_DOWN);
@@ -419,6 +465,7 @@ int main(void)
     check_device_catalog();
     check_async_changes();
     check_controller_limits();
+    check_uncommon_refresh();
     check_listing();
     check_pairing();
     check_audio_output();

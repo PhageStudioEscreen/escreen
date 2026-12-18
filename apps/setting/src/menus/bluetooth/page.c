@@ -27,7 +27,7 @@ static void enter(settings_model_t * m)
     b->page           = BT_LIST;
     b->focus = b->return_id = -1;
     b->top                  = 0;
-    b->expanded             = false;
+    b->detail_parent        = BT_LIST;
     bt_rebuild(b);
 }
 
@@ -35,7 +35,7 @@ static bool select_item(settings_model_t * m, int index)
 {
     settings_bt_t * b = &m->bt;
     if(!b->backend || b->state.flow.count || b->page == BT_EDIT_NAME) return false;
-    if(b->page == BT_LIST) return bt_list_select(b, index);
+    if(bt_is_list(b)) return bt_list_select(b, index);
     if(b->page == BT_LOCAL) {
         if(index != BT_NAME && !(index == BT_DISCOVERABLE && b->state.enabled)) return false;
         b->action = index;
@@ -73,7 +73,7 @@ static bool input(settings_model_t * m, settings_key_t key)
         bt_detail_input(b, key);
     else
         return bt_list_input(b, key);
-    if(b->page == BT_LIST) bt_rebuild(b);
+    if(bt_is_list(b)) bt_rebuild(b);
     return true;
 }
 
@@ -106,14 +106,14 @@ static bool tick(settings_model_t * m, uint32_t elapsed_ms)
     if(b->page == BT_DETAIL && !f->count) {
         if(!b->state.enabled || !bt_valid_id(&b->state, b->focus) ||
            (!bt_action_available(b, BT_PRIMARY) && !bt_action_available(b, BT_UNPAIR))) {
-            b->page    = BT_LIST;
+            b->page    = b->detail_parent;
             b->confirm = false;
         } else if(!bt_action_available(b, b->action)) {
             b->action  = bt_default_action(b);
             b->confirm = false;
         }
     }
-    if(b->page == BT_LIST) bt_rebuild(b);
+    if(bt_is_list(b)) bt_rebuild(b);
     return true;
 }
 

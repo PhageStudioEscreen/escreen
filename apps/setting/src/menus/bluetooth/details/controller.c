@@ -19,11 +19,11 @@ void bt_detail_input(settings_bt_t * b, settings_key_t key)
 {
     const bt_device_t * d = &b->state.devices[b->focus];
     if(key == NAV_BACK) {
-        if(!b->confirm) b->page = BT_LIST;
+        if(!b->confirm) b->page = b->detail_parent;
         b->confirm = false;
     } else if(key == NAV_ENTER && bt_action_available(b, b->action)) {
         if(d->pairing == BT_BROADCAST_ONLY) {
-            b->page = BT_LIST;
+            b->page = b->detail_parent;
         } else if(b->action == BT_AUDIO) {
             bt_audio_toggle(b);
         } else if(b->action == BT_UNPAIR) {

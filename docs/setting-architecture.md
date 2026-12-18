@@ -82,13 +82,13 @@ main.c → pgs_app_setting.c            LVGL 生命周期、分发按键/点击�
 | 功能 | 实现与交互约定 |
 | --- | --- |
 | 本机设置 | [电源](../apps/setting/src/menus/bluetooth/power/)与 WLAN 共用左侧布局。开关右侧齿轮进入[本机设置](../apps/setting/src/menus/bluetooth/local/)，其中[名称](../apps/setting/src/menus/bluetooth/local/name/)和[可被发现](../apps/setting/src/menus/bluetooth/local/discoverable/)各自独立。可被发现控制其他设备能否找到本机，不影响主动扫描。关闭蓝牙断开连接并关闭可见性，保留本机名称与配对记录。 |
-| 分组和排序 | [列表控制器](../apps/setting/src/menus/bluetooth/list/controller.c) 按已连接 → 已保存 → 附近设备分组。组内键盘、鼠标、耳机及耳麦优先，其后是音箱、手柄和通用 HID；同优先级按信号排序。附近的穿戴设备、传感器、信标及未知类型收进“不常见设备”。已配对的设备即使离线或类型不常见也不折叠。 |
+| 分组和排序 | [列表控制器](../apps/setting/src/menus/bluetooth/list/controller.c) 按已连接 → 已保存 → 附近设备分组。组内键盘、鼠标、耳机及耳麦优先，其后是音箱、手柄和通用 HID；同优先级按信号排序。附近的穿戴设备、传感器、信标及未知类型在[不常见设备子页](../apps/setting/src/menus/bluetooth/list/uncommon/)独立列出，点击、Enter 或右键进入。子页支持刷新；从详情返回保留选中项和滚动位置。配对成功后设备回到主列表。 |
 | 设备操作 | [详情](../apps/setting/src/menus/bluetooth/details/) 显示类型、协议、蓝牙地址、信号及设备报告的电量。断开保留配对，忽略需二次确认。离线设备可忽略但不能重连；仅广播设备不可配对。 |
-| 音频输出 | [「播放音乐」开关](../apps/setting/src/menus/bluetooth/details/audio/) 只对已连接的耳机、耳麦和音箱可操作。列表中的扬声器标记和[声音页](../apps/setting/src/menus/sound/page.c)共用同一输出状态，不依赖行号。 |
+| 音频输出 | [「媒体音频」开关](../apps/setting/src/menus/bluetooth/details/audio/) 只对已连接的耳机、耳麦和音箱可操作。列表中的扬声器标记和[声音页](../apps/setting/src/menus/sound/page.c)共用同一输出状态，不依赖行号。 |
 | 配对 | [进度页](../apps/setting/src/menus/bluetooth/progress/) 显示连接、验证、配对和服务发现。键盘显示输入码，数字比较设备需核对确认，免码设备自动推进。模拟验证等待 30 秒，超时可重试，完成前可取消；重连已配对设备不重复验证。 |
 | 共用控件 | [radio.c](../apps/setting/src/ui/radio.c) 和 [steps.c](../apps/setting/src/ui/steps.c) 提供开关、焦点、扫描、单行输入和分段动画。蓝牙与 WLAN 共用渲染，不共用设备状态。 |
 
-[蓝牙回归测试](../sim/tools/test_setting_bluetooth.c) 通过模拟时间检查列表排序、折叠、离线设备、配对码、超时、取消、多设备并存和断开重连。模拟确认不等于真实的外设鉴权。
+[蓝牙回归测试](../sim/tools/test_setting_bluetooth.c) 通过模拟时间检查列表排序、子页返回与焦点恢复、离线设备、配对码、超时、取消、多设备并存和断开重连。模拟确认不等于真实的外设鉴权。
 
 **连接状态和播放设备分开管理。** 每台设备可以独立连接，但 `bt_snapshot_t.audio_output` 只保存一个设备 ID，或用 `BT_SYSTEM_AUDIO` 表示系统声卡。首台音频设备连接成功后自动选中，后续连接不抢占。手动关闭当前输出会直接切回系统声卡，不断开蓝牙。当前输出断开或被忽略时，模拟后端按稳定槽位顺序选择剩余已连接的耳机或音箱；没有可用设备或关闭蓝牙时回退系统声卡。切换在连接操作成功后生效，取消操作不会改变路由。真实后端需在音频服务确认切换后再发布快照；当前模拟实现不会改变主机声卡。
 

@@ -4,8 +4,8 @@
 
 enum { BT_ACTIVE, BT_SAVED, BT_NEARBY, BT_GROUPS };
 /* IDs below BT_CAPACITY always refer to devices, never to row positions. */
-enum { BT_POWER = BT_CAPACITY, BT_SETTINGS, BT_NAME, BT_DISCOVERABLE, BT_REFRESH, BT_FOLD, BT_EMPTY };
-enum { BT_LIST, BT_DETAIL, BT_LOCAL, BT_EDIT_NAME };
+enum { BT_POWER = BT_CAPACITY, BT_SETTINGS, BT_NAME, BT_DISCOVERABLE, BT_REFRESH, BT_MORE, BT_EMPTY };
+enum { BT_LIST, BT_UNCOMMON_LIST, BT_DETAIL, BT_LOCAL, BT_EDIT_NAME };
 enum { BT_PRIMARY, BT_AUDIO, BT_UNPAIR };
 enum { BT_VISIBLE_ROWS = 5, BT_UNCOMMON = 4 };
 
@@ -18,11 +18,16 @@ typedef struct
 {
     const bt_backend_t * backend;
     bt_snapshot_t state;
-    int page, focus, return_id, action;
-    bool expanded, confirm, resumed;
+    int page, detail_parent, focus, return_id, action;
+    bool confirm, resumed;
     bt_row_t rows[BT_CAPACITY + BT_GROUPS + 1];
     int count, top, uncommon, device_count;
 } settings_bt_t;
+
+static inline bool bt_is_list(const settings_bt_t * b)
+{
+    return b->page == BT_LIST || b->page == BT_UNCOMMON_LIST;
+}
 
 void bt_rebuild(settings_bt_t * b);
 bool bt_list_input(settings_bt_t * b, settings_key_t key);

@@ -46,6 +46,8 @@ static void show(void)
         bt_local_show();
     else if(b->page == BT_EDIT_NAME)
         bt_name_show();
+    else if(b->page == BT_UNCOMMON_LIST)
+        bt_uncommon_show();
     else if(b->page == BT_DETAIL)
         bt_detail_show();
     else
