@@ -1,6 +1,4 @@
 #include <unistd.h>
-#include <stdio.h>
-#include <stdlib.h>
 
 #include "pgs_modules.h"
 #include "pgs_utils.h"
@@ -46,17 +44,7 @@ int main(void)
     lv_indev_set_group(pgs_get_keyboard(), gmain);
     pgs_backlist_hidden(true, true);
 
-    /* 设备 */
-    /* WIFI */
-    /* 蓝牙 */
-    /* 锁屏 */
-    /* 显示 */
-    /* 声音 */
-    /* 应用 */
-    /* 更多 */
-
-    /* Reveal the app UI from black instead of a hard cut. */
-    pgs_transition_fade_in(300);
+    pgs_transition_fade_in(PGS_TRANSITION_MS);
 
     while(1) {
         pgs_app_setting_update();

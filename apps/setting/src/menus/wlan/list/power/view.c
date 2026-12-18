@@ -1,0 +1,13 @@
+#include "menus/wlan/view.h"
+
+void wifi_power_show(void)
+{
+    const settings_wifi_t * w = &setting_ui.model.wifi;
+    ui_radio_power(w->state.enabled, w->cursor, 0, -1);
+    if(!w->state.enabled) {
+        lv_label_set_text(setting_ui.status, "");
+        lv_obj_t * off = ui_box(setting_ui.body, 122, 0, 402, BODY_H, 14, PANEL);
+        ui_center(off, "WLAN 已关闭", base_font_18, WHITE, 0, -12);
+        ui_center(off, "开启后可查看附近的网络", base_font_14, MUTED, 0, 14);
+    }
+}

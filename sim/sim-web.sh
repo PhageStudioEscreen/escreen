@@ -1,7 +1,8 @@
+#!/usr/bin/env bash
 # =============================================================================
 #  sim-web.sh - run the PC simulator and expose it to a browser
 #
-#  Chain:  pgs_menu (SDL2 window)  ->  Xvfb (virtual :99)
+#  Chain:  pgs_<app> (SDL2 window)  ->  Xvfb (virtual :99)
 #            ->  x11vnc (VNC :5900, optional auth)
 #            ->  noVNC / websockify (HTTP+WS :6080)
 #
@@ -17,6 +18,7 @@
 #    ./sim/sim-web.sh status          show what is running and where to look
 #
 #  Environment overrides:
+#    PGS_APPS            launch the first listed app (default menu)
 #    PGS_SIM_DISPLAY     X display number        (default :99)
 #    PGS_SIM_VNC_PORT    VNC port                 (default 5900)
 #    PGS_SIM_WEB_PORT    web port                 (default 6080)
@@ -26,6 +28,7 @@
 #    NO_VNC              set to 1 to skip noVNC/websockify and only expose VNC
 # =============================================================================
 set -eu
+shopt -s nullglob  # No pgs_*.pid entries before the first launch.
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "${HERE}/.." && pwd)"
@@ -36,20 +39,32 @@ VNC_PORT="${PGS_SIM_VNC_PORT:-5900}"
 WEB_PORT="${PGS_SIM_WEB_PORT:-6080}"
 VNC_PASSWORD="${PGS_SIM_VNC_PASSWORD:-}"
 
-DEFAULT_SHARE="${ROOT}/../sdk/buildroot/output/rockchip_rk3506_pgs/target/usr/share/pgs"
-SHARE_DIR="${PGS_SHARE_DIR:-${DEFAULT_SHARE}}"
-FONT_PATH="${PGS_FONT_PATH:-${SHARE_DIR}/menu/resources/OPPOSans-M.ttf}"
-
-BUILD_DIR="${ROOT}/build-sim"
-BIN="${BUILD_DIR}/bin/pgs_menu"
+read -r APP _ <<< "${PGS_APPS:-menu}"
+if [[ ! "$APP" =~ ^[a-zA-Z0-9_]+$ ]]; then
+    echo "sim-web: invalid app name: $APP" >&2
+    exit 2
+fi
+PROGRAM="pgs_${APP}"
+BUILD_DIR="${SIM_BUILD_DIR:-${ROOT}/build-sim}"
+BIN="${BUILD_DIR}/bin/${PROGRAM}"
 RUN_DIR="${ROOT}/.sim-run"
 PID_XVFB="${RUN_DIR}/xvfb.pid"
 PID_X11VNC="${RUN_DIR}/x11vnc.pid"
 PID_WEB="${RUN_DIR}/web.pid"
 LOG_DIR="${RUN_DIR}/logs"
 
+# Setting uses the checkout's icons and shared font for offline UI iteration.
+DEFAULT_SHARE="${ROOT}/../sdk/buildroot/output/rockchip_rk3506_pgs/target/usr/share/pgs"
+SHARE_DIR="${PGS_SHARE_DIR:-${DEFAULT_SHARE}}"
+FONT_PATH="${PGS_FONT_PATH:-${SHARE_DIR}/menu/resources/OPPOSans-M.ttf}"
+if [ "$APP" = setting ] && [ -z "${PGS_SHARE_DIR:-}" ]; then
+    SHARE_DIR="$ROOT"
+    FONT_PATH="${PGS_FONT_PATH:-${ROOT}/apps/menu/resources/OPPOSans-M.ttf}"
+fi
+
 LAN_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 LAN_IP="${LAN_IP:-127.0.0.1}"
+WEB_URL="http://${LAN_IP}:${WEB_PORT}/vnc.html?autoconnect=true&resize=scale"
 
 # ---- helpers -----------------------------------------------------------------
 require_cmd() {
@@ -92,22 +107,27 @@ stop_pid() {
     echo "sim-web: stopped $name"
 }
 
+stop_app() {
+    local pidfile name
+    for pidfile in "$RUN_DIR"/pgs_*.pid; do
+        [ -f "$pidfile" ] || continue
+        name="$(basename "$pidfile" .pid)"
+        stop_pid "$pidfile" "$name"
+    done
+}
+
 do_stop() {
+    stop_app
     stop_pid "$PID_WEB" "websockify/noVNC"
     stop_pid "$PID_X11VNC" "x11vnc"
     stop_pid "$PID_XVFB" "Xvfb"
-    # The simulator itself may have been started by hand; kill only the one
-    # this launcher started, tracked here.
-    if is_running "${RUN_DIR}/pgs_menu.pid"; then
-        stop_pid "${RUN_DIR}/pgs_menu.pid" "pgs_menu"
-    fi
-    rm -f "${RUN_DIR}/pgs_menu.pid"
 }
 
 do_status() {
     echo "sim-web status:"
-    for entry in "Xvfb:${PID_XVFB}" "x11vnc:${PID_X11VNC}" "web:${PID_WEB}" "pgs_menu:${RUN_DIR}/pgs_menu.pid"; do
-        local name="${entry%%:*}" pidfile="${entry#*:}"
+    local pidfile name
+    for pidfile in "$PID_XVFB" "$PID_X11VNC" "$PID_WEB" "$RUN_DIR"/pgs_*.pid; do
+        name="$(basename "$pidfile" .pid)"
         if is_running "$pidfile"; then
             printf '  %-10s running (pid %s)\n' "$name" "$(cat "$pidfile")"
         else
@@ -118,21 +138,24 @@ do_status() {
     echo "  display   ${SIM_DISPLAY}"
     echo "  VNC       ${LAN_IP}:${VNC_PORT}"
     if [ "${NO_VNC:-0}" != "1" ]; then
-        echo "  browser   http://${LAN_IP}:${WEB_PORT}/vnc.html"
+        echo "  browser   ${WEB_URL}"
     else
         echo "  browser   (NO_VNC=1 - use any VNC client at the address above)"
     fi
-    echo "  share dir ${SHARE_DIR}"
 }
 
 # ---- start -------------------------------------------------------------------
 do_start() {
     require_cmd Xvfb
     require_cmd x11vnc
+    # Detached children must survive the launching SSH/VS Code terminal closing.
+    if [ "${SIM_WEB_DETACH:-0}" = "1" ]; then
+        trap '' HUP
+    fi
 
     if [ ! -x "$BIN" ]; then
         echo "sim-web: $BIN not found - building (this takes a minute)"
-        make -C "$ROOT" sim || { echo "sim-web: build failed" >&2; exit 1; }
+        make -C "$ROOT" sim PGS_APPS="${PGS_APPS:-menu}" || { echo "sim-web: build failed" >&2; exit 1; }
     fi
 
     if is_running "$PID_XVFB"; then
@@ -149,15 +172,21 @@ do_start() {
 
     # Stop a leftover simulator from a previous session so VNC does not show
     # a stale frame under the new one.
-    if is_running "${RUN_DIR}/pgs_menu.pid"; then
-        stop_pid "${RUN_DIR}/pgs_menu.pid" "stale pgs_menu"
-    fi
+    stop_app
 
     # ---- x11vnc ----------------------------------------------------------------
+    # Show the centered SDL window at browser width for setting. Keep the
+    # full Xvfb desktop for menu's existing frame-grab tools.
+    local clip=1024x600+0+0
+    if [ "$APP" = setting ]; then
+        clip=536x240+244+180
+    fi
     if is_running "$PID_X11VNC"; then
         echo "sim-web: reusing x11vnc"
+        x11vnc -display "$SIM_DISPLAY" -R "clip:$clip"
     else
         local vnc_args=(-display "$SIM_DISPLAY" -rfbport "$VNC_PORT"
+                        -clip "$clip"
                         -shared -forever -noshm -noxdamage -bg
                         -o "${LOG_DIR}/x11vnc.log")
         if [ -n "$VNC_PASSWORD" ]; then
@@ -190,11 +219,11 @@ do_start() {
         [ -n "$pid" ] && echo "$pid" > "$PID_X11VNC"
     fi
 
-    # ---- pgs_menu (SDL2 window on the virtual display) -------------------------
-    echo "sim-web: starting pgs_menu on ${SIM_DISPLAY}"
+    # ---- SDL2 window on the virtual display ------------------------------------
+    echo "sim-web: starting ${PROGRAM} on ${SIM_DISPLAY} (share: ${SHARE_DIR})"
     PGS_SHARE_DIR="$SHARE_DIR" PGS_FONT_PATH="$FONT_PATH" DISPLAY="$SIM_DISPLAY" \
-        SDL_VIDEODRIVER=x11 "$BIN" >"${LOG_DIR}/pgs_menu.log" 2>&1 &
-    echo $! > "${RUN_DIR}/pgs_menu.pid"
+        SDL_VIDEODRIVER=x11 "$BIN" >"${LOG_DIR}/${PROGRAM}.log" 2>&1 &
+    echo $! > "${RUN_DIR}/${PROGRAM}.pid"
 
     # ---- focus the SDL window ---------------------------------------------------
     # Xvfb has no window manager, so the X focus would stay on the root window
@@ -218,6 +247,8 @@ do_start() {
     # ---- noVNC / websockify ----------------------------------------------------
     if [ "${NO_VNC:-0}" = "1" ]; then
         echo "sim-web: NO_VNC=1 - skipping browser bridge"
+    elif is_running "$PID_WEB"; then
+        echo "sim-web: reusing websockify"
     elif command -v websockify >/dev/null 2>&1; then
         local web_dir=""
         for cand in /usr/share/novnc /usr/share/noVNC; do
@@ -235,8 +266,9 @@ do_start() {
 
     echo
     echo "sim-web: up and running."
-    echo "  open in a browser:  http://${LAN_IP}:${WEB_PORT}/vnc.html"
-    echo "  click 'Connect' (password: none unless PGS_SIM_VNC_PASSWORD was set)"
+    if is_running "$PID_WEB"; then
+        echo "  open in a browser:  ${WEB_URL}"
+    fi
     echo "  logs in ${LOG_DIR}/"
 
     # ---- attach: follow the logs; Ctrl+C stops everything ----------------------
@@ -249,7 +281,7 @@ do_start() {
 
     local logs=()
     local f
-    for f in pgs_menu x11vnc web xvfb xfocus; do
+    for f in "$PROGRAM" x11vnc web xvfb xfocus; do
         [ -f "${LOG_DIR}/${f}.log" ] && logs+=("${LOG_DIR}/${f}.log")
     done
     echo "  following logs - press Ctrl+C to stop everything"

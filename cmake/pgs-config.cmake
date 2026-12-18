@@ -182,8 +182,9 @@ set(PGS_BASE_INCLUDES
 
 if(PC_SIM)
     list(APPEND PGS_BASE_INCLUDES "${PGS_ROOT}/modules/cjson")
-    pgs_core_inc(modules/cjson)
-    pgs_core_src(modules/cjson/cJSON.c)
+    # Standalone applications configure from apps/<name>, not PGS_ROOT.
+    pgs_core_inc("${PGS_ROOT}/modules/cjson")
+    pgs_core_src("${PGS_ROOT}/modules/cjson/cJSON.c")
 endif()
 
 # ---- collect shared sources: let modules/ and utils/ declare their own files ----

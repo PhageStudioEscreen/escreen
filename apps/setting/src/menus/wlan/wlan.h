@@ -1,0 +1,34 @@
+#pragma once
+
+#include "core/page.h"
+
+enum { WIFI_CURRENT, WIFI_SAVED, WIFI_NEARBY, WIFI_GROUPS };
+enum { WIFI_CONNECT, WIFI_AUTO, WIFI_FORGET, WIFI_IP };
+enum { WIFI_PASSWORD_MIN = 8, WIFI_PASSWORD_MAX = 63 };
+
+enum { IP_MODE = IP_FIELDS, IP_SAVE };
+typedef struct
+{
+    bool open, editing;
+    int focus;
+    const char * error;
+    wifi_ip_config_t draft;
+} wifi_ip_editor_t;
+
+typedef struct
+{
+    const wifi_backend_t * backend;
+    wifi_snapshot_t state;
+    int ids[WIFI_CAPACITY], count, group_size[WIFI_GROUPS];
+    int cursor, return_id, action;
+    bool details, confirm, password;
+    wifi_ip_editor_t editor;
+} settings_wifi_t;
+
+void settings_wifi_init(settings_wifi_t * w, const wifi_backend_t * backend);
+bool settings_wifi_select(settings_wifi_t * w, int index);
+bool settings_wifi_input(settings_wifi_t * w, settings_key_t key);
+bool settings_wifi_tick(settings_wifi_t * w, uint32_t elapsed_ms);
+bool settings_wifi_submit_password(settings_wifi_t * w, const char * password);
+bool settings_wifi_submit_ip(settings_wifi_t * w, const char * text);
+const char * settings_wifi_ip(const settings_network_t * net, const wifi_ip_config_t * config, int field);

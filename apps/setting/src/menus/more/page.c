@@ -1,0 +1,24 @@
+#include "settings_model.h"
+#include "about/option.h"
+#include "language/option.h"
+#include "storage/option.h"
+#include "system/option.h"
+
+static const char * summary(const settings_model_t * m, char scratch[SETTINGS_SUMMARY_SIZE])
+{
+    (void)scratch;
+    return settings_text(m, KEY_MORE_ABOUT);
+}
+
+static void resolve(const settings_model_t * m, settings_item_t * item)
+{
+    if(item->target == PAGE_LANGUAGE) item->options[0] = settings_choice(m, PAGE_LANGUAGE, KEY_LANGUAGE_LOCALE);
+}
+
+const settings_page_def_t more_page = {
+    .title   = "更多设置",
+    .icon    = "general",
+    .summary = summary,
+    .resolve = resolve,
+    .items   = {&about_option, &language_option, &storage_option, &system_option},
+};

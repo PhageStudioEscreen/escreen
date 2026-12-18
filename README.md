@@ -106,6 +106,7 @@ make sim-stop                             # 停止全部
 | [docs/build.md](docs/build.md) | 构建系统详解与常用命令 |
 | [docs/new-app.md](docs/new-app.md) | 从 template 创建新应用的步骤 |
 | [docs/apps.md](docs/apps.md) | 内置应用一览 |
+| [docs/setting-architecture.md](docs/setting-architecture.md) | 设置应用：独立选项目录、前后端契约、替换模拟后端及无界面测试 |
 | [docs/dev-handoff.md](docs/dev-handoff.md) | **开发交接备忘**:构建陷阱、LVGL 坑、验证方法论、菜单角标现状 |
 
 ## 许可证

@@ -1,0 +1,176 @@
+#include "settings_model.h"
+
+#include <stdio.h>
+
+void settings_init_with_backend(settings_model_t * m, const settings_backend_t * backend)
+{
+    *m = (settings_model_t){.backend = backend};
+    backend->load(&m->data);
+    for(int i = PAGE_HOME + 1; i < PAGE_COUNT; i++) {
+        const settings_controller_t * controller = settings_pages[i]->controller;
+        if(controller) controller->init(m);
+    }
+}
+
+void settings_init(settings_model_t * m)
+{
+    settings_init_with_backend(m, &settings_default_backend);
+}
+
+uint8_t settings_number(const settings_model_t * m, setting_id_t key)
+{
+    return m->editing && m->edit_key == key ? m->draft : m->data.values[key].number;
+}
+
+const char * settings_text(const settings_model_t * m, setting_id_t key)
+{
+    const char * text = m->data.values[key].text;
+    return text ? text : "--";
+}
+
+const char * settings_choice(const settings_model_t * m, settings_page_t page, setting_id_t key)
+{
+    unsigned value = settings_number(m, key);
+    for(int i = 0; i < TILE_COUNT; i++) {
+        const settings_item_t * item = settings_pages[page]->items[i];
+        if(item && item->key == key && value < CHOICE_LIMIT && item->options[value]) return item->options[value];
+    }
+    return "--";
+}
+
+void settings_readonly(settings_item_t * item, const char * text)
+{
+    item->kind       = ITEM_INFO;
+    item->options[0] = text;
+}
+
+settings_item_t settings_item(const settings_model_t * m, int index)
+{
+    const settings_page_def_t * page = settings_pages[m->page];
+    settings_item_t item             = *page->items[index];
+    if(item.kind == ITEM_LINK) item.label = settings_pages[item.target]->title;
+    if((item.kind == ITEM_LINK || item.kind == ITEM_INFO) && item.key != KEY_NONE)
+        item.options[0] = settings_text(m, item.key);
+    if(page->resolve) page->resolve(m, &item);
+    return item;
+}
+
+const char * settings_percent(unsigned value, char scratch[16])
+{
+    snprintf(scratch, 16, "%u%%", value);
+    return scratch;
+}
+
+const char * settings_value(const settings_model_t * m, int index, char scratch[16])
+{
+    settings_item_t item = settings_item(m, index);
+    unsigned value       = settings_number(m, item.key);
+    switch(item.kind) {
+        case ITEM_LEVEL: return settings_percent(value, scratch);
+        case ITEM_TOGGLE: return value ? "开启" : "关闭";
+        case ITEM_CHOICE: return value < CHOICE_LIMIT && item.options[value] ? item.options[value] : "--";
+        default: return item.options[0] ? item.options[0] : "--";
+    }
+}
+
+const char * settings_summary(const settings_model_t * m, char scratch[SETTINGS_SUMMARY_SIZE])
+{
+    return settings_pages[settings_home[m->home]]->summary(m, scratch);
+}
+
+bool settings_select(settings_model_t * m, int index)
+{
+    if(index < 0) return false;
+    if(m->page == PAGE_HOME) {
+        if(index >= HOME_COUNT) return false;
+        m->home = index;
+    } else if(settings_pages[m->page]->controller) {
+        return settings_pages[m->page]->controller->select(m, index);
+    } else {
+        if(index >= TILE_COUNT) return false;
+        if(index != m->tile) m->editing = false;
+        m->tile = index;
+    }
+    return true;
+}
+
+static void edit_input(settings_model_t * m, settings_key_t key)
+{
+    if(key == NAV_BACK) {
+        m->editing = false;
+    } else if(key == NAV_ENTER) {
+        m->write_failed = !m->backend->write(&m->data, m->edit_key, m->draft);
+        m->editing      = m->write_failed;
+    } else {
+        int step             = key == NAV_LEFT || key == NAV_DOWN ? -1 : 1;
+        settings_item_t item = settings_item(m, m->tile);
+        if(item.kind == ITEM_LEVEL) {
+            int next = m->draft + step * item.step;
+            if(next >= item.minimum && next <= item.maximum) m->draft = next;
+        } else {
+            int count = 0;
+            while(count < CHOICE_LIMIT && item.options[count]) count++;
+            if(count) m->draft = settings_cycle(m->draft, count, step);
+        }
+    }
+}
+
+bool settings_tick(settings_model_t * m, uint32_t elapsed_ms)
+{
+    bool changed                             = m->backend->poll && m->backend->poll(&m->data, elapsed_ms);
+    const settings_controller_t * controller = m->page == PAGE_HOME ? NULL : settings_pages[m->page]->controller;
+    /* A background change to an ordinary tile must not recreate a custom
+     * page's input field or interrupt an in-progress animation. */
+    return controller ? controller->tick(m, elapsed_ms) : changed;
+}
+
+bool settings_input(settings_model_t * m, settings_key_t key)
+{
+    m->write_failed                          = false;
+    bool home                                = m->page == PAGE_HOME;
+    const settings_controller_t * controller = home ? NULL : settings_pages[m->page]->controller;
+    if(controller) {
+        if(!controller->input(m, key)) m->page = PAGE_HOME;
+        return true;
+    }
+    if(key == NAV_SCAN) return true;
+    int * cursor             = home ? &m->home : &m->tile;
+    settings_page_t category = settings_home[m->home];
+    if(m->editing) {
+        edit_input(m, key);
+    } else if(key == NAV_UP || key == NAV_DOWN) {
+        int columns = home ? HOME_COLUMNS : 2;
+        *cursor += *cursor < columns ? columns : -columns;
+        if(home && *cursor >= HOME_COUNT) *cursor = HOME_COUNT - 1;
+    } else if(key == NAV_LEFT || key == NAV_RIGHT) {
+        *cursor = settings_cycle(*cursor, home ? HOME_COUNT : TILE_COUNT, key == NAV_LEFT ? -1 : 1);
+    } else if(key == NAV_BACK || (!home && settings_item(m, m->tile).kind == ITEM_INFO)) {
+        if(home) return false;
+        if(m->page == category)
+            m->page = PAGE_HOME;
+        else {
+            m->page = category;
+            m->tile = m->parent_tile;
+        }
+    } else if(home) {
+        m->page    = category;
+        m->tile    = 0;
+        controller = settings_pages[category]->controller;
+        if(controller) controller->enter(m);
+    } else {
+        settings_item_t item = settings_item(m, m->tile);
+        uint8_t value        = settings_number(m, item.key);
+        if(item.kind == ITEM_LINK) {
+            m->parent_tile = m->tile;
+            m->page        = item.target;
+            m->tile        = 0;
+        } else if(item.kind == ITEM_TOGGLE) {
+            m->write_failed = !m->backend->write(&m->data, item.key, !value);
+        } else {
+            m->edit_key = item.key;
+            m->draft    = value;
+            m->editing  = true;
+        }
+    }
+    return true;
+}

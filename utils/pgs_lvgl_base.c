@@ -363,6 +363,19 @@ static void redirection_ttyFIQ0(void)
     setvbuf(stdout, NULL, _IOLBF, 0);
 }
 
+#if defined(PC_SIM) && PC_SIM
+/* Standalone SDL apps have no menu process to resume. Don't touch the
+ * target's menu config or wait for a D-Bus peer when closing the window. */
+void pgs_cleanup_reboot(void)
+{
+    exit(EXIT_SUCCESS);
+}
+
+void pgs_cleanup(void)
+{
+    exit(EXIT_SUCCESS);
+}
+#else
 /* The foreground application must never exit by itself (it would leave the
  * screen black, because menu stays suspended while an app is alive). Its
  * exit path must therefore hand control back to menu FIRST, so the screen
@@ -423,11 +436,15 @@ static void redirection_signal(void)
     signal(SIGINT, signal_handler);
     signal(SIGTERM, signal_handler);
 }
+#endif
 
 void pgs_lvgl_init(const char * name)
 {
     // redirection_ttyFIQ0();
 
+#if defined(PC_SIM) && PC_SIM
+    printf("PC simulator: %s\n", name);
+#else
     /* if not menu, register exit callback */
     if(strncmp(name, PGS_DBUS_MENU, sizeof(PGS_DBUS_MENU - 1))) {
         printf("Initialization Application %s\n", name);
@@ -435,6 +452,7 @@ void pgs_lvgl_init(const char * name)
     } else {
         printf("Initialization Desktop\n");
     }
+#endif
 
     lv_init();
 
@@ -444,6 +462,7 @@ void pgs_lvgl_init(const char * name)
     lv_snprintf(pgs_name, sizeof(pgs_name), PGS_DBUS_NAME_PREFIX "%s", name);
     lv_snprintf(pgs_path, sizeof(pgs_path), PGS_DBUS_PATH_PREFIX "%s", name);
 
+#if !(defined(PC_SIM) && PC_SIM)
     pgs_dbus_handler_init(pgs_name, pgs_path);
 
     /* if not menu, make menu suspend */
@@ -451,6 +470,7 @@ void pgs_lvgl_init(const char * name)
         pgs_dbus_method_call(PGS_DBUS_MENU_NAME, PGS_DBUS_MENU_PATH, 0, 0);
         pgs_wait_become_foreground();
     }
+#endif
 
     /* Acquire the display. If the DRM card cannot be taken (previous owner
      * still releasing it), the retry loop inside lv_linux_disp_init() covers

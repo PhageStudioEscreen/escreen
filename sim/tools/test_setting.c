@@ -1,0 +1,456 @@
+/* See docs/setting-architecture.md for the headless CMake/CTest command. */
+#include <assert.h>
+#include <string.h>
+#include "settings_model.h"
+
+static settings_model_t m;
+
+static void key(settings_key_t k)
+{
+    bool handled = settings_input(&m, k);
+    assert(handled);
+}
+
+static void select_category(settings_page_t page)
+{
+    int i = 0;
+    while(i < HOME_COUNT && settings_home[i] != page) i++;
+    assert(settings_select(&m, i));
+}
+
+static void check_grid(void)
+{
+    settings_init(&m);
+    assert(!settings_input(&m, NAV_BACK));
+    key(NAV_LEFT);
+    assert(m.home == HOME_COUNT - 1);
+    key(NAV_UP);
+    assert(m.home == 3);
+    key(NAV_RIGHT);
+    key(NAV_DOWN);
+    assert(m.home == HOME_COUNT - 1); /* skip empty tenth cell */
+    key(NAV_RIGHT);
+    bool visited[PAGE_COUNT] = {true};
+    for(int i = 0; i < HOME_COUNT; i++) {
+        assert(m.home == i);
+        settings_page_t page = settings_home[i];
+        assert(!visited[page] && settings_pages[page]->title && settings_pages[page]->icon);
+        visited[page] = true;
+        char summary[SETTINGS_SUMMARY_SIZE];
+        assert(settings_summary(&m, summary)[0]);
+        key(NAV_ENTER);
+        settings_page_t category = settings_home[i];
+        assert(m.page == category);
+        if(!settings_pages[category]->controller) {
+            for(int j = 0; j < TILE_COUNT; j++) {
+                char scratch[16];
+                settings_select(&m, j);
+                settings_item_t item = settings_item(&m, j);
+                assert(item.label && settings_value(&m, j, scratch));
+                if(item.kind != ITEM_LINK) continue;
+                key(NAV_ENTER);
+                assert(m.page == item.target && !visited[item.target]);
+                visited[item.target] = true;
+                for(int t = 0; t < TILE_COUNT; t++)
+                    assert(settings_item(&m, t).label && settings_value(&m, t, scratch));
+                key(NAV_BACK);
+                assert(m.page == category && m.tile == j);
+            }
+        }
+        key(NAV_BACK);
+        assert(m.page == PAGE_HOME && m.home == i);
+        key(NAV_RIGHT);
+    }
+    for(int i = 0; i < PAGE_COUNT; i++) assert(visited[i]);
+}
+
+static void check_summaries(void)
+{
+    char scratch[SETTINGS_SUMMARY_SIZE];
+    settings_init(&m);
+    select_category(PAGE_APPS);
+    assert(!strcmp(settings_summary(&m, scratch), "桌面"));
+    key(NAV_ENTER);
+    key(NAV_ENTER);
+    key(NAV_RIGHT);
+    assert(!strcmp(settings_summary(&m, scratch), "键盘主题"));
+    key(NAV_BACK);
+    assert(!strcmp(settings_summary(&m, scratch), "桌面"));
+    key(NAV_BACK);
+    select_category(PAGE_BATTERY);
+    assert(!strcmp(settings_summary(&m, scratch), "78% · 充电中"));
+    select_category(PAGE_BT);
+    assert(!strcmp(settings_summary(&m, scratch), "1 台已连接"));
+}
+
+static void check_edit(void)
+{
+    settings_init(&m);
+    select_category(PAGE_DISPLAY);
+    key(NAV_ENTER);
+    key(NAV_ENTER);
+    for(int i = 0; i < 25; i++) key(NAV_LEFT);
+    assert(m.editing && settings_number(&m, KEY_DISPLAY_BRIGHTNESS) == 5);
+    key(NAV_BACK);
+    assert(!m.editing && settings_number(&m, KEY_DISPLAY_BRIGHTNESS) == 65);
+    key(NAV_DOWN);
+    key(NAV_ENTER);
+    key(NAV_RIGHT);
+    key(NAV_ENTER);
+    char scratch[16];
+    assert(!strcmp(settings_value(&m, m.tile, scratch), "5 分钟"));
+    key(NAV_BACK);
+    select_category(PAGE_USB);
+    key(NAV_ENTER);
+    settings_select(&m, 3);
+    key(NAV_ENTER);
+    assert(!settings_number(&m, KEY_USB_ADB));
+    settings_init(&m);
+    assert(settings_number(&m, KEY_USB_ADB)); /* no persistence */
+}
+
+static void advance_stage(settings_wifi_t * w)
+{
+    uint32_t remaining = w->state.flow.duration_ms - w->state.flow.elapsed_ms;
+    assert(remaining > 0);
+    assert(!settings_wifi_tick(w, remaining - 1));
+    assert(settings_wifi_tick(w, 1));
+}
+
+static void finish_flow(settings_wifi_t * w)
+{
+    assert(w->state.flow.count > 0);
+    while(w->state.flow.step < w->state.flow.count) advance_stage(w);
+    assert(!w->details);
+    advance_stage(w); /* result stays visible before returning to the list */
+    assert(w->state.flow.op == WIFI_IDLE);
+}
+
+static void select_network(settings_wifi_t * w, int id)
+{
+    int i = 0;
+    while(i < w->count && w->ids[i] != id) i++;
+    assert(i < w->count);
+    settings_select(&m, i + 1);
+    key(NAV_ENTER);
+    assert(w->details && w->action == WIFI_CONNECT);
+}
+
+static void check_networks(void)
+{
+    settings_init(&m);
+    settings_wifi_t * w = &m.wifi;
+    key(NAV_ENTER);
+    assert(w->count == 10 && w->group_size[WIFI_CURRENT] == 1 && w->group_size[WIFI_SAVED] == 2);
+    assert(w->group_size[WIFI_NEARBY] == 7);
+    bool seen[WIFI_CAPACITY] = {false};
+    bool low_band = false, high_band = false;
+    for(int i = 1; i <= w->count; i++) {
+        int id = w->ids[i - 1];
+        assert(id >= 0 && id < w->state.network_count && !seen[id]);
+        seen[id]                     = true;
+        const settings_network_t * n = &w->state.networks[id];
+        assert(n->mbps && n->standard && n->router);
+        if(n->channel <= 14)
+            low_band = true;
+        else
+            high_band = true;
+        settings_select(&m, i);
+        key(NAV_ENTER);
+        assert(w->details && w->action == WIFI_CONNECT);
+        key(NAV_BACK);
+        assert(!w->details && w->cursor == i);
+    }
+    assert(low_band && high_band);
+    key(NAV_SCAN);
+    assert(w->state.flow.op == WIFI_SCANNING && w->state.scan_generation == 0);
+    assert(!settings_wifi_tick(w, 500));
+    key(NAV_SCAN);
+    assert(w->state.flow.elapsed_ms == 500);
+    key(NAV_BACK);
+    assert(w->state.flow.op == WIFI_IDLE && w->state.scan_generation == 0 && m.page == PAGE_WLAN);
+    key(NAV_SCAN);
+    key(NAV_ENTER);
+    assert(w->details && w->state.flow.op == WIFI_IDLE);
+    key(NAV_BACK);
+    key(NAV_DOWN);
+    assert(w->cursor == w->count + 1);
+    key(NAV_ENTER);
+    assert(w->state.flow.op == WIFI_SCANNING && w->group_size[WIFI_SAVED] == 2);
+    advance_stage(w);
+    assert(w->count == 10 && w->state.saved[1] && w->group_size[WIFI_SAVED] == 1);
+    assert(w->group_size[WIFI_NEARBY] == 8);
+    for(int i = 0; i < w->count; i++) assert(w->ids[i] != 1);
+    settings_select(&m, 3);
+    int id = w->ids[2];
+    assert(!w->state.saved[id]);
+    key(NAV_ENTER);
+    key(NAV_ENTER);
+    assert(w->state.flow.op == WIFI_JOINING && !w->state.networks[id].secure);
+    assert(w->state.flow.count == 4 && w->state.flow.steps[2] == STEP_IP); /* no authentication */
+    finish_flow(w);
+    assert(w->state.connected == id && w->state.saved[id] && w->cursor == 1);
+    for(int i = 1; i < w->count; i++) assert(w->ids[i] != id);
+    key(NAV_ENTER);
+    key(NAV_RIGHT);
+    key(NAV_ENTER);
+    assert(!w->state.auto_join[id]);
+    key(NAV_RIGHT);
+    key(NAV_ENTER);
+    assert(w->confirm && w->state.saved[id]);
+    key(NAV_BACK);
+    assert(!w->confirm && w->details && w->state.saved[id]);
+    key(NAV_ENTER);
+    key(NAV_ENTER);
+    assert(w->state.flow.op == WIFI_FORGETTING && w->state.saved[id]);
+    finish_flow(w);
+    assert(!w->details && !w->state.saved[id] && w->state.connected == -1);
+    key(NAV_LEFT);
+    key(NAV_ENTER);
+    assert(!w->state.enabled && !w->count);
+    key(NAV_ENTER);
+    assert(w->state.flow.op == WIFI_JOINING && w->state.connected == -1);
+    finish_flow(w);
+    assert(w->state.enabled && w->state.connected == 0);
+    assert(w->cursor == 0);
+    key(NAV_ENTER);
+    assert(w->state.flow.op == WIFI_DISABLING && w->state.connected == 0);
+    finish_flow(w);
+    assert(!w->state.enabled && !w->count && w->state.connected == -1);
+}
+
+static void check_wifi_focus(void)
+{
+    settings_init(&m);
+    settings_wifi_t * w = &m.wifi;
+    key(NAV_ENTER);
+    assert(!settings_select(&m, -1) && !settings_select(&m, w->count + 1));
+    key(NAV_DOWN);
+    key(NAV_DOWN);
+    assert(w->ids[w->cursor - 1] == 2); /* Workshop */
+    key(NAV_LEFT);
+    key(NAV_SCAN);
+    advance_stage(w);
+    assert(w->cursor == 0);
+    key(NAV_RIGHT);
+    assert(w->cursor == 2 && w->ids[w->cursor - 1] == 2);
+    key(NAV_SCAN);
+    advance_stage(w);
+    assert(w->cursor == 3 && w->ids[w->cursor - 1] == 2);
+    key(NAV_UP); /* Home disappears on the next scan. */
+    key(NAV_LEFT);
+    key(NAV_SCAN);
+    advance_stage(w);
+    key(NAV_RIGHT);
+    assert(w->cursor == 1);
+
+    select_network(w, 4);
+    assert(!settings_select(&m, WIFI_AUTO) && !settings_select(&m, WIFI_FORGET));
+    assert(w->action == WIFI_CONNECT);
+    key(NAV_BACK);
+    select_network(w, 0);
+    key(NAV_RIGHT);
+    key(NAV_ENTER); /* Studio no longer auto-joins; Home is out of range. */
+    key(NAV_BACK);
+    key(NAV_LEFT);
+    key(NAV_ENTER);
+    key(NAV_BACK); /* cancel disabling */
+    assert(w->state.enabled && w->state.connected == 0);
+    key(NAV_ENTER);
+    finish_flow(w);
+    assert(!settings_select(&m, 1));
+    key(NAV_ENTER);
+    assert(w->state.enabled && w->state.connected == -1 && w->state.flow.op == WIFI_IDLE);
+    key(NAV_RIGHT);
+    assert(w->cursor == 1);
+}
+
+static void check_wifi_password_and_switch(void)
+{
+    settings_init(&m);
+    settings_wifi_t * w = &m.wifi;
+    key(NAV_ENTER);
+    select_network(w, 4); /* Pixel Hotspot, new WPA2 network */
+    key(NAV_ENTER);
+    assert(w->password && !w->state.saved[4]);
+    assert(!settings_wifi_tick(w, 60000));
+    assert(!settings_wifi_submit_password(w, ""));
+    assert(!settings_wifi_submit_password(w, "aaaaaaa"));
+    char limit[WIFI_PASSWORD_MAX + 2];
+    memset(limit, 'a', sizeof(limit) - 1);
+    limit[sizeof(limit) - 1] = '\0';
+    assert(!settings_wifi_submit_password(w, limit));
+    key(NAV_BACK);
+    assert(w->details && w->state.connected == 0 && w->state.flow.op == WIFI_IDLE);
+    assert(!settings_wifi_submit_password(w, "aaaaaaaa"));
+    key(NAV_ENTER);
+    limit[WIFI_PASSWORD_MAX] = '\0';
+    assert(settings_wifi_submit_password(w, limit));
+    assert(w->state.flow.op == WIFI_JOINING && w->state.flow.count == 5);
+    assert(settings_wifi_tick(w, w->state.flow.duration_ms + 150));
+    assert(w->state.flow.step == 1 && w->state.flow.elapsed_ms == 150);
+    key(NAV_SCAN);
+    key(NAV_ENTER);
+    key(NAV_BACK);
+    assert(w->state.flow.op == WIFI_IDLE && w->details && w->state.connected == 0 && !w->state.saved[4]);
+    key(NAV_ENTER);
+    assert(settings_wifi_submit_password(w, "aaaaaaaa"));
+    const wifi_step_t steps[] = {STEP_DISCONNECT, STEP_ASSOCIATE, STEP_AUTH, STEP_IP, STEP_CHECK};
+    for(unsigned i = 0; i < WIFI_STEP_COUNT; i++) {
+        assert(w->state.flow.step == i && w->state.flow.steps[i] == steps[i]);
+        assert(w->state.connected == 0 && !w->state.saved[4]);
+        advance_stage(w);
+    }
+    assert(w->state.connected == 4 && w->state.saved[4] && w->state.auto_join[4] && w->cursor == 1);
+    key(NAV_BACK); /* result can be dismissed but not rolled back */
+    assert(w->state.flow.op == WIFI_IDLE && w->state.connected == 4);
+    select_network(w, 4);
+    key(NAV_ENTER);
+    assert(w->state.flow.op == WIFI_LEAVING && w->state.connected == 4);
+    finish_flow(w);
+    assert(w->state.connected == -1 && w->state.saved[4] && w->group_size[WIFI_CURRENT] == 0);
+    select_network(w, 4);
+    key(NAV_ENTER);
+    assert(w->state.flow.op == WIFI_JOINING && w->state.flow.steps[0] == STEP_ASSOCIATE);
+    finish_flow(w);
+    assert(w->state.connected == 4);
+    select_network(w, 1); /* saved network, switch directly without a prompt */
+    key(NAV_ENTER);
+    assert(w->state.flow.op == WIFI_JOINING && w->state.flow.steps[0] == STEP_DISCONNECT);
+    assert(settings_wifi_tick(w, 60000)); /* catch up after a long frame */
+    assert(w->state.flow.op == WIFI_IDLE && w->state.connected == 1 && w->state.last == 1);
+    /* Home is absent from the second scan but still connected. */
+    key(NAV_SCAN);
+    advance_stage(w);
+    assert(w->count == w->state.network_count && w->ids[0] == 1);
+    for(int i = 1; i < w->count; i++) assert(w->ids[i] != 1);
+}
+
+static void check_invalid_ip(void)
+{
+    settings_init(&m);
+    settings_wifi_t * w  = &m.wifi;
+    wifi_ip_editor_t * e = &w->editor;
+    key(NAV_ENTER);
+    select_network(w, 0);
+    key(NAV_UP);
+    key(NAV_ENTER);
+    assert(!settings_select(&m, IP_ADDRESS)); /* read-only in DHCP */
+    key(NAV_RIGHT);
+    key(NAV_DOWN);
+    key(NAV_ENTER);
+    assert(!settings_wifi_submit_ip(w, "0.0.0.0"));
+    assert(!settings_wifi_submit_ip(w, "127.0.0.1"));
+    assert(!settings_wifi_submit_ip(w, "239.1.2.3"));
+    assert(!settings_wifi_submit_ip(w, "255.255.255.255"));
+    assert(!settings_wifi_submit_ip(w, "192.168.200.1234"));
+    key(NAV_BACK);
+    const char * invalid[] = {"192.168.2.0", "192.168.2.255", "192.168.2.1", "192.168.3.33"};
+    for(unsigned i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+        assert(settings_select(&m, IP_ADDRESS));
+        key(NAV_ENTER);
+        assert(settings_wifi_submit_ip(w, invalid[i]));
+        assert(settings_select(&m, IP_SAVE));
+        key(NAV_ENTER);
+        assert(e->open && e->error && !w->state.ip[0].manual);
+    }
+    /* The draft survives a rejected save; changing the router fixes it. */
+    assert(e->focus == IP_ROUTER);
+    key(NAV_ENTER);
+    assert(settings_wifi_submit_ip(w, "192.168.3.1"));
+    assert(settings_select(&m, IP_SAVE));
+    key(NAV_ENTER);
+    assert(!e->open && w->state.ip[0].manual && !strcmp(w->state.ip[0].value[IP_ADDRESS], "192.168.3.33"));
+    key(NAV_ENTER);
+    key(NAV_DOWN);
+    key(NAV_ENTER);
+    assert(settings_wifi_submit_ip(w, "192.168.3.44"));
+    key(NAV_UP);
+    key(NAV_LEFT);
+    key(NAV_DOWN);
+    key(NAV_ENTER);
+    assert(!w->state.ip[0].manual && !strcmp(w->state.ip[0].value[IP_ADDRESS], "192.168.3.33"));
+}
+
+static void check_ip_settings(void)
+{
+    settings_init(&m);
+    settings_wifi_t * w  = &m.wifi;
+    wifi_ip_editor_t * e = &w->editor;
+    key(NAV_ENTER);
+    select_network(w, 1);
+    key(NAV_LEFT);
+    assert(w->action == WIFI_FORGET); /* no IP configuration while offline */
+    key(NAV_BACK);
+    select_network(w, 0);
+    key(NAV_UP);
+    assert(w->action == WIFI_IP);
+    key(NAV_ENTER);
+    assert(e->open && e->focus == IP_MODE && !e->draft.manual);
+    key(NAV_DOWN);
+    assert(e->focus == IP_SAVE); /* DHCP is read-only */
+    key(NAV_UP);
+    key(NAV_RIGHT);
+    key(NAV_DOWN);
+    key(NAV_ENTER);
+    assert(e->editing && e->focus == IP_ADDRESS);
+    assert(!settings_wifi_submit_ip(w, "192.168.2.300"));
+    assert(!settings_wifi_submit_ip(w, "192.168.2"));
+    assert(settings_wifi_submit_ip(w, "192.168.2.99"));
+    key(NAV_BACK);
+    assert(!e->open && !w->state.ip[0].manual);
+    key(NAV_ENTER);
+    key(NAV_ENTER);
+    assert(e->draft.manual && !strcmp(e->draft.value[IP_ADDRESS], w->state.networks[0].ip));
+    key(NAV_DOWN);
+    key(NAV_ENTER);
+    assert(settings_wifi_submit_ip(w, "192.168.2.88"));
+    key(NAV_RIGHT);
+    key(NAV_ENTER);
+    assert(e->focus == IP_ROUTER && settings_wifi_submit_ip(w, "192.168.2.254"));
+    key(NAV_DOWN);
+    key(NAV_ENTER);
+    assert(e->focus == IP_DNS && settings_wifi_submit_ip(w, "192.168.2.53"));
+    key(NAV_LEFT);
+    key(NAV_ENTER);
+    assert(e->focus == IP_MASK && !settings_wifi_submit_ip(w, "255.0.255.0"));
+    assert(!settings_wifi_submit_ip(w, "255.255.255.255")); /* no space for a distinct router */
+    assert(!settings_wifi_submit_ip(w, "0.0.0.0"));
+    key(NAV_BACK);
+    assert(!e->editing && e->open && !strcmp(e->draft.value[IP_MASK], "255.255.255.0"));
+    key(NAV_DOWN);
+    key(NAV_ENTER);
+    assert(!e->open && w->state.ip[0].manual && !w->state.ip[1].manual);
+    assert(!strcmp(settings_wifi_ip(&w->state.networks[0], &w->state.ip[0], IP_ADDRESS), "192.168.2.88"));
+    assert(!strcmp(settings_wifi_ip(&w->state.networks[0], &w->state.ip[0], IP_ROUTER), "192.168.2.254"));
+    key(NAV_ENTER);
+    key(NAV_LEFT);
+    key(NAV_DOWN);
+    key(NAV_ENTER);
+    assert(!w->state.ip[0].manual &&
+           !strcmp(settings_wifi_ip(&w->state.networks[0], &w->state.ip[0], IP_ADDRESS), w->state.networks[0].ip));
+    key(NAV_ENTER);
+    key(NAV_RIGHT);
+    assert(!strcmp(e->draft.value[IP_DNS], "192.168.2.53"));
+    key(NAV_UP);
+    key(NAV_ENTER);
+    key(NAV_LEFT);
+    key(NAV_ENTER);
+    key(NAV_ENTER);
+    assert(w->state.flow.op == WIFI_FORGETTING);
+    finish_flow(w);
+    assert(!w->state.ip[0].manual && !w->state.ip[0].value[IP_ADDRESS][0]);
+}
+
+int main(void)
+{
+    check_grid();
+    check_summaries();
+    check_edit();
+    check_networks();
+    check_wifi_focus();
+    check_wifi_password_and_switch();
+    check_invalid_ip();
+    check_ip_settings();
+    return 0;
+}

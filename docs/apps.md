@@ -3,7 +3,7 @@
 | 应用 | 说明 | 默认构建 | 备注 |
 |---|---|---|---|
 | **menu** | 桌面启动器 | ✅ | 扫描 `info.json` 生成应用列表;唯一常驻前台的应用 |
-| **setting** | 系统设置 | ✅ | 显示/声音/网络等配置项 |
+| **setting** | 系统设置 UI 预览 | ✅ | 5×2 图标、WLAN 连接、蓝牙中心设备配对、开关和数值编辑；尚未接入设备后端 |
 | **keyboard** | 屏幕键盘 | ✅ | HID 方式向主机发送按键;含按键主题/配色配置 |
 | **helloworld** | 音频播放 + 实时频谱 | ✅ | 播放 PCM、2048 点 FFT，不采集麦克风 |
 | **flappybird** | Flappy Bird 复刻 | ✅ | 触屏/按键小游戏 |
@@ -22,6 +22,15 @@
   LV_COLOR_DEPTH=32)`,私有目录 `nes_lib/`(模拟器内核)与 `assets/`(卡带/字体);
 - **sushi**:`pgs_app_def(_536x240)` 适配屏幕方向,私有目录 `src/Magic-Sushi/`;
 - **keyboard**:`pgs_app_inc(src/widgets)` 私有控件目录;
+- **setting**：菜单与选项按目录独立维护，见[设置应用架构与修改指南](setting-architecture.md)。
+  191 横屏使用 [Figma 导出的图标](https://www.figma.com/design/rsOQ9SOvLCLuFn0xStbX6v/Escreen?node-id=4073-568)，资源在
+  `apps/setting/resources/icons/`。方向键选择，Enter 进入、切换或确认；编辑中 Esc 撤销，其他页面 Esc 逐级返回，首页 Esc 打开 BACK / MENU。
+  WLAN 左键选开关、右键返回列表，上下选网络，Enter 查看详情，按 R 或选右上角「刷新」启动模拟扫描。
+  列表显示各网络的频段。已连接网络的详情中，按 ↑ → Enter 进入「IP 设置」，可选 DHCP 或编辑静态 IPv4 配置。
+  新加密网络需用实体键盘输入 8 至 63 位测试密码，已保存及开放网络免输入。断开和连接分阶段显示进度，完成前可按 Esc 取消。
+  蓝牙开关右侧的齿轮进入本机设置，可改名或切换可被发现；键盘、鼠标、耳机优先，其他低频类型在列表末尾展开。按 R 扫描，Enter 进入详情并操作。
+  蓝牙设备详情和配对页使用 [Figma 设备图标](https://www.figma.com/design/rsOQ9SOvLCLuFn0xStbX6v/Escreen?node-id=4082-568)，未知类型回退蓝牙标志。
+  所有值只保存在进程内，退出后恢复示例数据。USB 调试、无线网络、音量、亮度和重启等选项都不会操作系统。
 - **helloworld**:对 FFmpeg 解码、重采样后实际写入 ALSA 的 48 kHz 双声道 PCM
   做 2048 点 FFT，合并左右声道功率，显示 60 个频带和 RMS 电平（dBFS）。
   单曲循环和播放列表使用同一条分析路径，不打开麦克风，也不保存音频。

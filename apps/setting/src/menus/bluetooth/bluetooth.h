@@ -1,0 +1,41 @@
+#pragma once
+
+#include "core/page.h"
+
+enum { BT_ACTIVE, BT_SAVED, BT_NEARBY, BT_GROUPS };
+/* IDs below BT_CAPACITY always refer to devices, never to row positions. */
+enum { BT_POWER = BT_CAPACITY, BT_SETTINGS, BT_NAME, BT_DISCOVERABLE, BT_REFRESH, BT_FOLD, BT_EMPTY };
+enum { BT_LIST, BT_DETAIL, BT_LOCAL, BT_EDIT_NAME };
+enum { BT_PRIMARY, BT_AUDIO, BT_UNPAIR };
+enum { BT_VISIBLE_ROWS = 5, BT_UNCOMMON = 4 };
+
+typedef struct
+{
+    int id, group;
+} bt_row_t;
+
+typedef struct
+{
+    const bt_backend_t * backend;
+    bt_snapshot_t state;
+    int page, focus, return_id, action;
+    bool expanded, confirm, resumed;
+    bt_row_t rows[BT_CAPACITY + BT_GROUPS + 1];
+    int count, top, uncommon, device_count;
+} settings_bt_t;
+
+void bt_rebuild(settings_bt_t * b);
+bool bt_list_input(settings_bt_t * b, settings_key_t key);
+bool bt_list_select(settings_bt_t * b, int index);
+void bt_local_input(settings_bt_t * b, settings_key_t key);
+void bt_detail_input(settings_bt_t * b, settings_key_t key);
+bool bt_action_available(const settings_bt_t * b, int action);
+int bt_default_action(const settings_bt_t * b);
+bool bt_audio_selectable(const settings_bt_t * b);
+void bt_audio_toggle(settings_bt_t * b);
+const char * bt_output_name(const settings_bt_t * b);
+int bt_priority(bt_type_t type);
+const char * bt_device_name(const bt_device_t * d);
+const char * bt_device_icon(bt_type_t type);
+const char * bt_type_name(bt_type_t type);
+bool bt_save_name(settings_bt_t * b, const char * name);

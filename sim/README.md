@@ -6,7 +6,7 @@
 ## 链路
 
 ```
-pgs_menu (SDL2, DISPLAY=:99)
+pgs_menu 或 pgs_setting (SDL2, DISPLAY=:99)
    └─> Xvfb(虚拟 X 服务器,:99)
          └─> x11vnc(VNC 服务,:5900,可选密码)
                └─> websockify/noVNC(HTTP+WS,:6080)
@@ -19,33 +19,38 @@ pgs_menu (SDL2, DISPLAY=:99)
 ## 使用
 
 ```sh
-# 1. 一次性安装依赖(需要 root,交互输密码)
-sudo ./install-sim-deps.sh
+# 在 escreen/ 目录下执行。首次安装网页依赖需要 root:
+sudo bash sim/install-sim-deps.sh
 
-# 2. 启动(escreen/ 目录下,或 make sim-web)
-./sim-web.sh            # = make sim-web:构建(如需)+ 启动全部组件,
-                        # 然后前台实时打印日志,Ctrl+C 全部停止
-./sim-web.sh detach     # 同上但启动后立即返回(后台运行)
+# 构建并启动一个应用。修改代码后重跑同一条命令即可刷新应用。
+make sim-web-detach PGS_APPS=setting  # 直接打开设置，不依赖板子或菜单进程
+make sim-web-detach                   # 切回默认菜单
+make sim-web PGS_APPS=setting         # 前台运行，Ctrl+C 全部停止
 
-# 3. 浏览器打开打印出的地址
-#    http://192.168.110.13:6080/vnc.html  → 点 Connect
-
-# 其他
-./sim-web.sh status     # 各组件运行状态
-./sim-web.sh stop       # 停止全部
-./sim-web.sh restart    # 重启(后台,不打印日志)
+make sim-status                       # 查看进程和浏览器地址
+make sim-stop                         # 停止全部
 ```
+
+打开打印的 noVNC 链接，使用方向键、Enter 和 Esc 操作。设置页面按 536×240
+显示，浏览器等比缩放；默认从源码读取设置图标和菜单字体，无需更新 Buildroot。
+WLAN 中按 R 启动模拟扫描。选 Pixel Hotspot → 连接，用实体键盘输入 8 至 63 位
+测试密码后按 Enter，可查看切换网络的各阶段；完成前按 Esc 可取消。模拟器不验证
+真实密码，默认网页连接未加密，**请勿输入真实密码**。
+蓝牙页点击齿轮进入本机设置，或从列表按 ←、→、Enter。Esc 返回齿轮，→ 回设备列表。选 K380 蓝牙键盘 → 配对并连接，看到配对码后按 Enter 模拟外设确认。R 刷新；列表末尾可展开“不常见设备”。
+首页按 Esc 后选 BACK 继续，选 MENU 退出独立
+模拟进程（不会拉起桌面）。PC 模拟器不执行实板的 D-Bus 前后台交接。
 
 ## 环境变量覆盖
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
+| `PGS_APPS` | `menu` | 启动构建列表中的第一个应用，如 `setting` |
 | `PGS_SIM_DISPLAY` | `:99` | Xvfb 显示号 |
 | `PGS_SIM_VNC_PORT` | `5900` | VNC 端口 |
 | `PGS_SIM_WEB_PORT` | `6080` | 网页端口 |
 | `PGS_SIM_VNC_PASSWORD` | 空(无密码) | VNC 连接密码 |
-| `PGS_SHARE_DIR` | Buildroot target 的 `usr/share/pgs` | 资源根 |
-| `PGS_FONT_PATH` | `$PGS_SHARE_DIR/menu/resources/OPPOSans-M.ttf` | 字体 |
+| `PGS_SHARE_DIR` | 设置用源码根目录，其他用 Buildroot target 的 `usr/share/pgs` | 可指定已安装的资源根 |
+| `PGS_FONT_PATH` | 设置默认用 `apps/menu/resources/OPPOSans-M.ttf`，指定资源根后用其下的 `menu/resources/OPPOSans-M.ttf` | 字体 |
 | `NO_VNC` | `0` | 设 `1` 只开 VNC(用本地 VNC 客户端看) |
 
 ## 安全提示
@@ -57,7 +62,7 @@ sudo ./install-sim-deps.sh
 
 ## 故障排查
 
-- 日志在 `escreen/.sim-run/logs/`(xvfb.log / x11vnc.log / web.log / pgs_menu.log)。
+- 日志在 `escreen/.sim-run/logs/`(xvfb.log / x11vnc.log / web.log / pgs_setting.log 或 pgs_menu.log)。
 - `x11vnc did not come up` → 看 x11vnc.log,常见是 :99 已有残留 Xvfb。
 - 浏览器黑屏/连不上 → `make sim-status` 看 web 是否在跑;`ss -ltn | grep 6080`。
 - 端口被占 → `PGS_SIM_WEB_PORT=6081 ./sim-web.sh`。

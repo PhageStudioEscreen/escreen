@@ -1,0 +1,34 @@
+#pragma once
+
+#include "core/page.h"
+#include "menus/wlan/wlan.h"
+#include "menus/bluetooth/bluetooth.h"
+
+struct settings_model
+{
+    const settings_backend_t * backend;
+    settings_data_t data;
+    settings_page_t page;
+    int home, tile, parent_tile;
+    bool editing, write_failed;
+    setting_id_t edit_key;
+    uint8_t draft;
+    settings_wifi_t wifi;
+    settings_bt_t bt;
+};
+
+void settings_init(settings_model_t * m);
+void settings_init_with_backend(settings_model_t * m, const settings_backend_t * backend);
+/* False requests the app's standard BACK / MENU overlay. */
+bool settings_input(settings_model_t * m, settings_key_t key);
+bool settings_tick(settings_model_t * m, uint32_t elapsed_ms);
+bool settings_select(settings_model_t * m, int index);
+
+settings_item_t settings_item(const settings_model_t * m, int index);
+uint8_t settings_number(const settings_model_t * m, setting_id_t key);
+const char * settings_text(const settings_model_t * m, setting_id_t key);
+const char * settings_choice(const settings_model_t * m, settings_page_t page, setting_id_t key);
+const char * settings_percent(unsigned value, char scratch[16]);
+const char * settings_value(const settings_model_t * m, int index, char scratch[16]);
+const char * settings_summary(const settings_model_t * m, char scratch[SETTINGS_SUMMARY_SIZE]);
+void settings_readonly(settings_item_t * item, const char * text);
