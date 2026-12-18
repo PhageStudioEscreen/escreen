@@ -12,6 +12,7 @@ static bool reject;
 static void load(settings_data_t * data)
 {
     data->values[KEY_DISPLAY_BRIGHTNESS].number = 30;
+    data->values[KEY_USB_ENABLED].number        = 1;
     data->values[KEY_USB_STATUS].text           = "未连接";
 }
 
@@ -24,7 +25,7 @@ static bool poll_values(settings_data_t * data, uint32_t elapsed_ms)
 
 static bool write_value(settings_data_t * data, setting_id_t key, uint8_t value)
 {
-    assert(key == KEY_DISPLAY_BRIGHTNESS || key == KEY_USB_ADB);
+    assert(key == KEY_DISPLAY_BRIGHTNESS || key == KEY_USB_ADB || key == KEY_USB_ENABLED);
     writes++;
     if(reject) return false;
     data->values[key].number = value;
@@ -107,9 +108,29 @@ int main(void)
     open_page(PAGE_USB);
     char scratch[SETTINGS_SUMMARY_SIZE];
     assert(!strcmp(settings_summary(&m, scratch), "未连接"));
-    assert(settings_select(&m, 3));
+    assert(!settings_select(&m, USB_CONFIG)); /* optional network provider not installed */
+    key(NAV_UP);
+    assert(m.usb.focus == USB_SHARE); /* skip unavailable configuration */
+    assert(settings_select(&m, USB_DEBUG));
+    reject = true;
     key(NAV_ENTER);
-    assert(writes == 3 && settings_number(&m, KEY_USB_ADB) == 1);
+    assert(m.write_failed && writes == 3 && !settings_number(&m, KEY_USB_ADB));
+    reject = false;
+    key(NAV_ENTER);
+    assert(!m.write_failed && writes == 4 && settings_number(&m, KEY_USB_ADB) == 1);
+    key(NAV_LEFT);
+    reject = true;
+    key(NAV_ENTER);
+    assert(m.write_failed && writes == 5 && usb_enabled(&m) && settings_number(&m, KEY_USB_ADB));
+    reject = false;
+    key(NAV_ENTER);
+    assert(!m.write_failed && writes == 6 && !usb_enabled(&m) && settings_number(&m, KEY_USB_ADB));
+    reject = true;
+    key(NAV_ENTER);
+    assert(m.write_failed && writes == 7 && !usb_enabled(&m) && !settings_select(&m, USB_DEBUG));
+    reject = false;
+    key(NAV_ENTER);
+    assert(!m.write_failed && writes == 8 && usb_enabled(&m) && settings_number(&m, KEY_USB_ADB));
     key(NAV_BACK);
 
     open_page(PAGE_WLAN);

@@ -18,5 +18,7 @@ void wifi_scan_show(bool focused)
     const settings_wifi_t * w = &setting_ui.model.wifi;
     char summary[32];
     snprintf(summary, sizeof(summary), "%d 个网络", w->count);
-    ui_scan_show(&scan, w->state.flow.op == WIFI_SCANNING, focused, summary);
+    bool scanning = w->state.flow.op == WIFI_SCANNING;
+    ui_scan_show(&scan, scanning, focused, summary);
+    if(!scanning && w->state.connected >= 0) ui_network_result(w->state.ping.state);
 }

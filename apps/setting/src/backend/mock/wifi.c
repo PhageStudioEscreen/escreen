@@ -1,4 +1,5 @@
 #include "backend/wifi_backend.h"
+#include "backend/mock/network_ping.h"
 
 #include <string.h>
 
@@ -54,16 +55,19 @@ static void init(wifi_snapshot_t * w)
 
 static uint32_t duration_ms(const wifi_flow_t * f)
 {
-    static const uint32_t duration[] = {
-        [STEP_DISCONNECT] = 1000, [STEP_ASSOCIATE] = 850, [STEP_AUTH] = 950, [STEP_IP] = 1050, [STEP_CHECK] = 800};
+    static const uint32_t duration[] = {[STEP_DISCONNECT] = 1000,
+                                        [STEP_ASSOCIATE]  = 850,
+                                        [STEP_AUTH]       = 950,
+                                        [STEP_IP]         = 1050,
+                                        [STEP_CHECK]      = NETWORK_CHECK_TIMEOUT_MS};
     if(f->op == WIFI_SCANNING) return 1800;
     if(!f->count) return 0;
-    if(f->step == f->count) return 950;
+    if(f->step == f->count) return f->op == WIFI_JOINING ? NETWORK_RESULT_MS : 950;
     return duration[f->steps[f->step]];
 }
 
-/* Leave the original snapshot intact until the last step succeeds, so
- * cancelling a switch never loses a working connection or saves a new one. */
+/* Until the new IP is ready, cancellation preserves the old association
+ * and its reachability result. Testing the internet is not part of joining. */
 static void wifi_start(wifi_snapshot_t * w, wifi_operation_t op, int id)
 {
     wifi_flow_t * f = &w->flow;
@@ -85,13 +89,15 @@ static void wifi_forget(wifi_snapshot_t * w, int id)
     w->ip[id] = (wifi_ip_config_t){0};
 }
 
-static void wifi_finish(wifi_snapshot_t * w)
+static void publish_connection(wifi_snapshot_t * w)
 {
     int id = w->flow.id;
     if(w->flow.op == WIFI_JOINING) {
         if(!w->saved[id]) w->saved[id] = w->auto_join[id] = true;
         w->connected = w->last = id;
+        mock_ping_wifi(&w->ping);
     } else {
+        mock_ping_cancel(&w->ping);
         w->connected = -1;
         if(w->flow.op == WIFI_DISABLING) w->enabled = false;
         if(w->flow.op == WIFI_FORGETTING) wifi_forget(w, id);
@@ -151,14 +157,34 @@ static void set_auto_join(wifi_snapshot_t * w, int id, bool enabled)
 
 static void save_ip(wifi_snapshot_t * w, int id, const wifi_ip_config_t * config)
 {
+    if(id == w->connected && !wifi_ip_equal(&w->ip[id], config)) mock_ping_cancel(&w->ping);
     if(config->manual)
         w->ip[id] = *config;
     else
         w->ip[id].manual = false; /* Preserve only previously committed static settings. */
 }
 
+static bool checking(const wifi_flow_t * f)
+{
+    return f->step < f->count && f->steps[f->step] == STEP_CHECK;
+}
+
+static void end_check(wifi_snapshot_t * w)
+{
+    wifi_flow_t * f = &w->flow;
+    f->step         = f->count;
+    f->elapsed_ms   = 0;
+    f->duration_ms  = duration_ms(f);
+    w->poll_pending = w->ping.job != NULL;
+}
+
 static void cancel(wifi_snapshot_t * w)
 {
+    if(checking(&w->flow)) {
+        mock_ping_cancel(&w->ping);
+        end_check(w);
+        return;
+    }
     w->flow = (wifi_flow_t){0};
 }
 
@@ -166,6 +192,20 @@ static wifi_update_t poll(wifi_snapshot_t * w, uint32_t elapsed_ms)
 {
     wifi_flow_t * f      = &w->flow;
     wifi_update_t result = WIFI_NO_CHANGE;
+    mock_ping_poll(&w->ping);
+    if(w->poll_pending && !w->ping.job) w->poll_pending = false;
+    if(checking(f)) {
+        uint32_t left = f->duration_ms - f->elapsed_ms;
+        f->elapsed_ms += elapsed_ms < left ? elapsed_ms : left;
+        if(f->elapsed_ms < NETWORK_CHECK_MIN_MS) return WIFI_NO_CHANGE;
+        if(w->ping.state == NET_PING_RUNNING) {
+            if(f->elapsed_ms < f->duration_ms) return WIFI_NO_CHANGE;
+            mock_ping_cancel(&w->ping);
+            w->ping.state = NET_PING_NO_REPLY;
+        }
+        end_check(w);
+        return WIFI_PROGRESS;
+    }
     while(f->duration_ms) {
         uint32_t left = f->duration_ms - f->elapsed_ms;
         if(elapsed_ms < left) {
@@ -185,11 +225,14 @@ static wifi_update_t poll(wifi_snapshot_t * w, uint32_t elapsed_ms)
             cancel(w);
             break;
         }
-        if(++f->step == f->count) {
-            wifi_finish(w);
+        f->step++;
+        f->duration_ms = duration_ms(f);
+        if(checking(f) || f->step == f->count) {
+            publish_connection(w);
+            /* Time spent in earlier stages predates the asynchronous probe. */
+            if(checking(f)) return WIFI_SNAPSHOT;
             result = WIFI_SNAPSHOT;
         }
-        f->duration_ms = duration_ms(f);
     }
     return result;
 }

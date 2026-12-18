@@ -8,7 +8,7 @@ void settings_init_with_backend(settings_model_t * m, const settings_backend_t *
     backend->load(&m->data);
     for(int i = PAGE_HOME + 1; i < PAGE_COUNT; i++) {
         const settings_controller_t * controller = settings_pages[i]->controller;
-        if(controller) controller->init(m);
+        if(controller && controller->init) controller->init(m);
     }
 }
 
@@ -117,11 +117,13 @@ static void edit_input(settings_model_t * m, settings_key_t key)
 
 bool settings_tick(settings_model_t * m, uint32_t elapsed_ms)
 {
-    bool changed                             = m->backend->poll && m->backend->poll(&m->data, elapsed_ms);
+    bool changed = m->backend->poll && m->backend->poll(&m->data, elapsed_ms);
+    /* A skipped test can still have a child to reap after leaving WLAN. */
+    if(m->page != PAGE_WLAN && m->wifi.state.poll_pending) settings_wifi_tick(&m->wifi, elapsed_ms);
     const settings_controller_t * controller = m->page == PAGE_HOME ? NULL : settings_pages[m->page]->controller;
     /* A background change to an ordinary tile must not recreate a custom
      * page's input field or interrupt an in-progress animation. */
-    return controller ? controller->tick(m, elapsed_ms) : changed;
+    return controller && controller->tick ? controller->tick(m, elapsed_ms) : changed;
 }
 
 bool settings_input(settings_model_t * m, settings_key_t key)

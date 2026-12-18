@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/page.h"
+#include "core/network_form.h"
 
 enum { WIFI_CURRENT, WIFI_SAVED, WIFI_NEARBY, WIFI_GROUPS };
 enum { WIFI_CONNECT, WIFI_AUTO, WIFI_FORGET, WIFI_IP };
@@ -10,7 +10,7 @@ enum { IP_MODE = IP_FIELDS, IP_SAVE };
 typedef struct
 {
     bool open, editing;
-    int focus;
+    int focus, confirm;
     const char * error;
     wifi_ip_config_t draft;
 } wifi_ip_editor_t;
@@ -31,4 +31,5 @@ bool settings_wifi_input(settings_wifi_t * w, settings_key_t key);
 bool settings_wifi_tick(settings_wifi_t * w, uint32_t elapsed_ms);
 bool settings_wifi_submit_password(settings_wifi_t * w, const char * password);
 bool settings_wifi_submit_ip(settings_wifi_t * w, const char * text);
+bool wifi_ip_dirty(const settings_wifi_t * w);
 const char * settings_wifi_ip(const settings_network_t * net, const wifi_ip_config_t * config, int field);

@@ -1,5 +1,8 @@
 #pragma once
 
+#include "backend/ipv4_config.h"
+#include "backend/network_ping.h"
+
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -20,12 +23,17 @@ typedef struct
     const char *mask, *dns;
 } settings_network_t;
 
-enum { IP_ADDRESS, IP_ROUTER, IP_MASK, IP_DNS, IP_FIELDS };
 typedef struct
 {
     bool manual;
-    char value[IP_FIELDS][16];
+    ipv4_values_t value;
 } wifi_ip_config_t;
+
+static inline bool wifi_ip_equal(const wifi_ip_config_t * a, const wifi_ip_config_t * b)
+{
+    /* In DHCP mode the editor may prefill a local copy of the lease. */
+    return a->manual == b->manual && (!a->manual || ipv4_values_equal(a->value, b->value));
+}
 
 typedef enum { WIFI_IDLE, WIFI_SCANNING, WIFI_JOINING, WIFI_LEAVING, WIFI_DISABLING, WIFI_FORGETTING } wifi_operation_t;
 typedef enum { STEP_DISCONNECT, STEP_ASSOCIATE, STEP_AUTH, STEP_IP, STEP_CHECK, WIFI_STEP_COUNT } wifi_step_t;
@@ -49,6 +57,8 @@ typedef struct
     bool saved[WIFI_CAPACITY], auto_join[WIFI_CAPACITY];
     wifi_ip_config_t ip[WIFI_CAPACITY];
     wifi_flow_t flow;
+    network_ping_t ping; /* Only for the currently associated network. */
+    bool poll_pending;   /* Finish asynchronous cleanup even after leaving the page. */
 } wifi_snapshot_t;
 
 typedef enum { WIFI_NO_CHANGE, WIFI_PROGRESS, WIFI_SNAPSHOT } wifi_update_t;

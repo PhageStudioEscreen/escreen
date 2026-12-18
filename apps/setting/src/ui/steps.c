@@ -12,8 +12,19 @@ static void progress_width(void * obj, int32_t width)
     lv_obj_set_width(obj, width);
 }
 
+static void animate_fill(lv_obj_t * fill, int start, int width, uint32_t duration)
+{
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, fill);
+    lv_anim_set_exec_cb(&a, progress_width);
+    lv_anim_set_values(&a, start, width);
+    lv_anim_set_duration(&a, duration);
+    lv_anim_start(&a);
+}
+
 /* The panel and its spinner live across all stages. An optional note
- * describes an external pairing action without replacing the panel. */
+ * describes the current action without replacing the panel. */
 bool ui_steps_update(unsigned step, uint32_t elapsed, uint32_t duration, const char * message, const char * note)
 {
     unsigned count = progress.count;
@@ -35,8 +46,16 @@ bool ui_steps_update(unsigned step, uint32_t elapsed, uint32_t duration, const c
     /* The model clock can advance past a segment before LVGL draws its
      * final frame. Finish it explicitly, including any skipped steps. */
     for(unsigned i = 0; i < step; i++) {
-        lv_anim_delete(progress.fills[i], progress_width);
-        lv_obj_set_width(progress.fills[i], lv_pct(100));
+        lv_obj_t * fill = progress.fills[i];
+        lv_anim_delete(fill, progress_width);
+        int current = lv_obj_get_style_width(fill, 0);
+        int width   = lv_obj_get_style_width(lv_obj_get_parent(fill), 0);
+        /* A probe may finish well before its deadline. Ease the last
+         * segment to full rather than jumping most of the track at once. */
+        if(done && i + 1 == count && current > 0 && current < width - 2)
+            animate_fill(fill, current, width, 180);
+        else
+            lv_obj_set_width(fill, lv_pct(100));
         if(multi) lv_obj_set_style_text_color(progress.labels[i], lv_color_hex(MUTED), 0);
     }
     if(done) return true;
@@ -44,13 +63,7 @@ bool ui_steps_update(unsigned step, uint32_t elapsed, uint32_t duration, const c
     lv_obj_t * fill = progress.fills[step];
     int width       = lv_obj_get_style_width(lv_obj_get_parent(fill), 0);
     if(duration <= elapsed) return true; /* Unknown duration: show only the spinner. */
-    lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, fill);
-    lv_anim_set_exec_cb(&a, progress_width);
-    lv_anim_set_values(&a, 1 + (width - 1) * elapsed / duration, width);
-    lv_anim_set_duration(&a, duration - elapsed);
-    lv_anim_start(&a);
+    animate_fill(fill, 1 + (width - 1) * elapsed / duration, width, duration - elapsed);
     return true;
 }
 
@@ -65,7 +78,7 @@ void ui_steps_create(const char * const * labels, unsigned count)
     lv_obj_null_on_delete(&progress.spinner);
     lv_obj_align(progress.spinner, LV_ALIGN_LEFT_MID, 21, y);
     progress.message = ui_text_at(panel, "", base_font_20, WHITE, LV_ALIGN_LEFT_MID, 55, y);
-    progress.note    = ui_text_at(panel, "", base_font_14, MUTED, LV_ALIGN_LEFT_MID, 55, -7);
+    progress.note    = ui_text_at(panel, "", base_font_14, MUTED, LV_ALIGN_LEFT_MID, 55, multi ? -7 : 7);
     /* A phase can last less than a second. Keep the action visible rather
      * than scrolling it away for a long name, and leave room for the count. */
     lv_obj_set_size(progress.message, 270, lv_font_get_line_height(base_font_20));

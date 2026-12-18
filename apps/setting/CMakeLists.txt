@@ -18,15 +18,16 @@ if(NOT setting_provider)
 endif()
 file(GLOB_RECURSE setting_pages CONFIGURE_DEPENDS
     "src/menus/page.c" "src/menus/controller.c")
-set(setting_model src/settings_model.c src/core/catalog.c ${setting_pages})
+set(setting_model src/settings_model.c src/core/catalog.c src/core/ipv4.c ${setting_pages})
 
 if(PGS_SETTING_TESTS_ONLY AND NOT DEFINED PGS_CORE_LIB_FOR_APP)
     enable_testing()
     add_executable(test_setting ../../sim/tools/test_setting.c ${setting_model} ${setting_provider})
     add_executable(test_setting_bluetooth ../../sim/tools/test_setting_bluetooth.c ${setting_model} ${setting_provider})
+    add_executable(test_setting_usb ../../sim/tools/test_setting_usb.c ${setting_model} ${setting_provider})
     # Intentionally link a second implementation, without any mock objects.
     add_executable(test_setting_backend ../../sim/tools/test_setting_backend.c ${setting_model})
-    foreach(test IN ITEMS test_setting test_setting_bluetooth test_setting_backend)
+    foreach(test IN ITEMS test_setting test_setting_bluetooth test_setting_usb test_setting_backend)
         target_include_directories(${test} PRIVATE src)
         target_compile_options(${test} PRIVATE -std=gnu99 -Wall -Wextra -Werror -UNDEBUG)
         add_test(NAME ${test} COMMAND ${test})

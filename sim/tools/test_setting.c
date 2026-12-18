@@ -102,7 +102,7 @@ static void check_edit(void)
     key(NAV_BACK);
     select_category(PAGE_USB);
     key(NAV_ENTER);
-    settings_select(&m, 3);
+    assert(settings_select(&m, USB_DEBUG));
     key(NAV_ENTER);
     assert(!settings_number(&m, KEY_USB_ADB));
     settings_init(&m);
@@ -111,7 +111,11 @@ static void check_edit(void)
 
 static void advance_stage(settings_wifi_t * w)
 {
-    uint32_t remaining = w->state.flow.duration_ms - w->state.flow.elapsed_ms;
+    const wifi_flow_t * f = &w->state.flow;
+    uint32_t duration     = f->duration_ms;
+    if(f->step < f->count && f->steps[f->step] == STEP_CHECK && w->state.ping.state != NET_PING_RUNNING)
+        duration = NETWORK_CHECK_MIN_MS;
+    uint32_t remaining = duration - f->elapsed_ms;
     assert(remaining > 0);
     assert(!settings_wifi_tick(w, remaining - 1));
     assert(settings_wifi_tick(w, 1));
@@ -298,7 +302,10 @@ static void check_wifi_password_and_switch(void)
     const wifi_step_t steps[] = {STEP_DISCONNECT, STEP_ASSOCIATE, STEP_AUTH, STEP_IP, STEP_CHECK};
     for(unsigned i = 0; i < WIFI_STEP_COUNT; i++) {
         assert(w->state.flow.step == i && w->state.flow.steps[i] == steps[i]);
-        assert(w->state.connected == 0 && !w->state.saved[4]);
+        if(steps[i] == STEP_CHECK)
+            assert(w->state.connected == 4 && w->state.saved[4] && !w->details);
+        else
+            assert(w->state.connected == 0 && !w->state.saved[4]);
         advance_stage(w);
     }
     assert(w->state.connected == 4 && w->state.saved[4] && w->state.auto_join[4] && w->cursor == 1);
@@ -317,13 +324,92 @@ static void check_wifi_password_and_switch(void)
     select_network(w, 1); /* saved network, switch directly without a prompt */
     key(NAV_ENTER);
     assert(w->state.flow.op == WIFI_JOINING && w->state.flow.steps[0] == STEP_DISCONNECT);
-    assert(settings_wifi_tick(w, 60000)); /* catch up after a long frame */
+    assert(settings_wifi_tick(w, 60000)); /* A long frame cannot time out a just-started probe. */
+    assert(w->state.flow.steps[w->state.flow.step] == STEP_CHECK && !w->state.flow.elapsed_ms);
+    finish_flow(w);
     assert(w->state.flow.op == WIFI_IDLE && w->state.connected == 1 && w->state.last == 1);
     /* Home is absent from the second scan but still connected. */
     key(NAV_SCAN);
     advance_stage(w);
     assert(w->count == w->state.network_count && w->ids[0] == 1);
     for(int i = 1; i < w->count; i++) assert(w->ids[i] != 1);
+}
+
+static void advance_to_wifi_check(settings_wifi_t * w)
+{
+    const wifi_flow_t * f = &w->state.flow;
+    assert(f->op == WIFI_JOINING);
+    while(f->step < f->count && f->steps[f->step] != STEP_CHECK) advance_stage(w);
+    assert(f->step < f->count && !f->elapsed_ms);
+}
+
+static void check_wifi_connectivity(void)
+{
+    settings_init(&m);
+    settings_wifi_t * w = &m.wifi;
+    wifi_snapshot_t * s = &w->state;
+    wifi_flow_t * f     = &s->flow;
+    key(NAV_ENTER);
+    m.data.usb_ping.state = NET_PING_ONLINE;
+    select_network(w, 3); /* open network */
+    key(NAV_ENTER);
+    advance_to_wifi_check(w);
+    assert(s->connected == 3 && s->saved[3] && w->cursor == 1 && s->ping.state != NET_PING_IDLE);
+    /* Supply deterministic results without launching a network child. */
+    s->ping.state = NET_PING_RUNNING;
+    assert(!settings_tick(&m, 2400));
+    s->ping.state = NET_PING_NO_REPLY;
+    assert(settings_tick(&m, 1));
+    assert(f->step == f->count && s->connected == 3 && s->saved[3]);
+    advance_stage(w);
+    assert(s->ping.state == NET_PING_NO_REPLY && m.data.usb_ping.state == NET_PING_ONLINE);
+    key(NAV_SCAN);
+    advance_stage(w);
+    assert(s->ping.state == NET_PING_NO_REPLY && s->connected == 3);
+
+    select_network(w, 0);
+    key(NAV_ENTER);
+    advance_stage(w);
+    key(NAV_BACK);
+    assert(w->details && s->connected == 3 && s->ping.state == NET_PING_NO_REPLY);
+    key(NAV_ENTER);
+    advance_to_wifi_check(w);
+    assert(s->connected == 0 && s->ping.state != NET_PING_NO_REPLY);
+    s->ping.state = NET_PING_RUNNING;
+    key(NAV_BACK); /* skip the check, not the local connection */
+    assert(f->step == f->count && s->connected == 0 && s->ping.state == NET_PING_IDLE);
+    key(NAV_BACK);
+    assert(f->op == WIFI_IDLE && !w->details && w->cursor == 1);
+
+    select_network(w, 3);
+    key(NAV_ENTER);
+    advance_to_wifi_check(w);
+    s->ping.state = NET_PING_RUNNING;
+    assert(!settings_tick(&m, NETWORK_CHECK_TIMEOUT_MS - 1));
+    assert(settings_tick(&m, 1) && f->step == f->count);
+    assert(s->ping.state == NET_PING_NO_REPLY && s->connected == 3);
+    advance_stage(w);
+    key(NAV_LEFT);
+    key(NAV_ENTER);
+    finish_flow(w);
+    assert(s->ping.state == NET_PING_IDLE && s->connected == -1);
+    key(NAV_ENTER); /* auto-join must also test, but keep focus on the switch */
+    advance_to_wifi_check(w);
+    s->ping.state = NET_PING_ONLINE;
+    finish_flow(w);
+    assert(!w->cursor && s->connected >= 0 && s->ping.state == NET_PING_ONLINE);
+    key(NAV_RIGHT);
+    select_network(w, s->connected);
+    key(NAV_UP);
+    key(NAV_ENTER);
+    key(NAV_DOWN);
+    key(NAV_ENTER); /* unchanged lease keeps the result */
+    assert(s->ping.state == NET_PING_ONLINE);
+    key(NAV_ENTER);
+    key(NAV_RIGHT);
+    key(NAV_UP);
+    key(NAV_ENTER); /* do not claim the new static IP was already tested */
+    assert(s->ip[s->connected].manual && s->ping.state == NET_PING_IDLE);
 }
 
 static void check_invalid_ip(void)
@@ -387,6 +473,13 @@ static void check_ip_settings(void)
     assert(w->action == WIFI_IP);
     key(NAV_ENTER);
     assert(e->open && e->focus == IP_MODE && !e->draft.manual);
+    assert(!wifi_ip_dirty(w)); /* a prefilled DHCP lease isn't an edit */
+    key(NAV_RIGHT);
+    assert(wifi_ip_dirty(w));
+    key(NAV_LEFT);
+    key(NAV_BACK);
+    assert(!e->open && w->details && w->action == WIFI_IP);
+    key(NAV_ENTER);
     key(NAV_DOWN);
     assert(e->focus == IP_SAVE); /* DHCP is read-only */
     key(NAV_UP);
@@ -398,6 +491,18 @@ static void check_ip_settings(void)
     assert(!settings_wifi_submit_ip(w, "192.168.2"));
     assert(settings_wifi_submit_ip(w, "192.168.2.99"));
     key(NAV_BACK);
+    assert(e->confirm == IP_KEEP_EDITING && !settings_select(&m, IP_SAVE) && !settings_select(&m, IP_ADDRESS));
+    key(NAV_ENTER);
+    assert(e->open && !e->confirm && e->focus == IP_ADDRESS && !strcmp(e->draft.value[IP_ADDRESS], "192.168.2.99"));
+    key(NAV_BACK);
+    key(NAV_RIGHT);
+    key(NAV_SCAN);
+    assert(e->confirm == IP_DISCARD && w->state.flow.op == WIFI_IDLE);
+    key(NAV_BACK);
+    assert(!e->confirm && e->open && wifi_ip_dirty(w));
+    key(NAV_BACK);
+    assert(settings_select(&m, IP_DISCARD));
+    key(NAV_ENTER);
     assert(!e->open && !w->state.ip[0].manual);
     key(NAV_ENTER);
     key(NAV_ENTER);
@@ -423,6 +528,14 @@ static void check_ip_settings(void)
     assert(!e->open && w->state.ip[0].manual && !w->state.ip[1].manual);
     assert(!strcmp(settings_wifi_ip(&w->state.networks[0], &w->state.ip[0], IP_ADDRESS), "192.168.2.88"));
     assert(!strcmp(settings_wifi_ip(&w->state.networks[0], &w->state.ip[0], IP_ROUTER), "192.168.2.254"));
+    key(NAV_ENTER);
+    assert(settings_select(&m, IP_DNS));
+    key(NAV_ENTER);
+    assert(settings_wifi_submit_ip(w, "123.123.123.123") && wifi_ip_dirty(w));
+    key(NAV_ENTER);
+    assert(settings_wifi_submit_ip(w, "192.168.2.53") && !wifi_ip_dirty(w));
+    key(NAV_BACK);
+    assert(!e->open);
     key(NAV_ENTER);
     key(NAV_LEFT);
     key(NAV_DOWN);
@@ -450,6 +563,7 @@ int main(void)
     check_networks();
     check_wifi_focus();
     check_wifi_password_and_switch();
+    check_wifi_connectivity();
     check_invalid_ip();
     check_ip_settings();
     return 0;

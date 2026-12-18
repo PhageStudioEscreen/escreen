@@ -26,20 +26,8 @@ static bool wifi_view_input(settings_key_t key)
 
 static bool wifi_text_key(uint32_t key)
 {
-    bool ip = setting_ui.model.wifi.editor.editing;
-    if((ip || setting_ui.model.wifi.password) && key != LV_KEY_ESC) {
-        /* Keep the root as the sole keyboard target. In particular R is
-         * ordinary text here; Enter is handled once, on CLICKED. */
-        bool printable = ip ? ((key >= '0' && key <= '9') || key == '.') : (key >= ' ' && key <= '~');
-        if(setting_ui.text_input && (printable || key == LV_KEY_BACKSPACE || key == LV_KEY_DEL || key == LV_KEY_LEFT ||
-                                     key == LV_KEY_RIGHT || key == LV_KEY_HOME || key == LV_KEY_END)) {
-            if(ip && setting_ui.replace_text && printable) lv_textarea_set_text(setting_ui.text_input, "");
-            setting_ui.replace_text = false;
-            lv_obj_send_event(setting_ui.text_input, LV_EVENT_KEY, &key);
-        }
-        return true;
-    }
-    return false;
+    const settings_wifi_t * w = &setting_ui.model.wifi;
+    return (w->editor.editing || w->password) && ui_radio_text_key(key, w->editor.editing);
 }
 
 static void show(void)

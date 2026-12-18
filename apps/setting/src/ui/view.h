@@ -31,7 +31,8 @@ typedef struct
 
 extern settings_ui_t setting_ui;
 
-/* Only pages that need more than the tile renderer supply a view. */
+/* Only pages that need more than the tile renderer supply a view.
+ * create/reset are optional for views with no long-lived controls. */
 typedef struct
 {
     void (*create)(lv_obj_t * root);

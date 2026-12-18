@@ -71,6 +71,7 @@ bool settings_wifi_select(settings_wifi_t * w, int index)
     if(index < 0 || w->state.flow.count || w->password) return false;
     if(w->editor.open) {
         wifi_ip_editor_t * e = &w->editor;
+        if(e->confirm) return ip_confirm_select(&e->confirm, index);
         if(e->editing || index > IP_SAVE || (index < IP_FIELDS && !e->draft.manual)) return false;
         e->focus = index;
     } else if(w->details) {

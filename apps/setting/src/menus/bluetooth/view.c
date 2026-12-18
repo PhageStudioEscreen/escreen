@@ -22,15 +22,7 @@ static bool input(settings_key_t key)
 
 static bool text_key(uint32_t key)
 {
-    if(setting_ui.model.bt.page != BT_EDIT_NAME || key == LV_KEY_ESC) return false;
-    bool printable = key >= ' ' && key <= '~';
-    if(setting_ui.text_input && (printable || key == LV_KEY_BACKSPACE || key == LV_KEY_DEL || key == LV_KEY_LEFT ||
-                                 key == LV_KEY_RIGHT || key == LV_KEY_HOME || key == LV_KEY_END)) {
-        if(printable && setting_ui.replace_text) lv_textarea_set_text(setting_ui.text_input, "");
-        setting_ui.replace_text = false;
-        lv_obj_send_event(setting_ui.text_input, LV_EVENT_KEY, &key);
-    }
-    return true;
+    return setting_ui.model.bt.page == BT_EDIT_NAME && ui_radio_text_key(key, false);
 }
 
 static void show(void)

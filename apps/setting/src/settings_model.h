@@ -3,6 +3,7 @@
 #include "core/page.h"
 #include "menus/wlan/wlan.h"
 #include "menus/bluetooth/bluetooth.h"
+#include "menus/usb/usb.h"
 
 struct settings_model
 {
@@ -15,6 +16,7 @@ struct settings_model
     uint8_t draft;
     settings_wifi_t wifi;
     settings_bt_t bt;
+    settings_usb_t usb;
 };
 
 void settings_init(settings_model_t * m);

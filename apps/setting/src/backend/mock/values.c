@@ -1,9 +1,10 @@
-#include "backend/settings_backend.h"
+#include "backend/mock/network_ping.h"
 
 extern const bt_backend_t mock_bluetooth_backend;
 extern const wifi_backend_t mock_wifi_backend;
 
 static const settings_data_t defaults = {.values = {
+                                             [KEY_USB_ENABLED]           = {.number = 1},
                                              [KEY_USB_STATUS]            = {.text = "已连接"},
                                              [KEY_USB_TETHERING]         = {.number = 1},
                                              [KEY_USB_MTP]               = {.number = 0},
@@ -66,6 +67,14 @@ static const settings_data_t defaults = {.values = {
 static void load(settings_data_t * data)
 {
     *data = defaults;
+    /* Windows ICS example: the computer's USB adapter is 192.168.137.1. */
+    data->usb_network = (usb_network_t){
+        .mode  = USB_RNDIS,
+        .value = {[IP_ADDRESS] = "192.168.137.100",
+                  [IP_ROUTER]  = "192.168.137.1",
+                  [IP_MASK]    = "255.255.255.0",
+                  [IP_DNS]     = "192.168.137.1"},
+    };
 }
 
 static bool write_value(settings_data_t * data, setting_id_t key, uint8_t value)
@@ -74,9 +83,18 @@ static bool write_value(settings_data_t * data, setting_id_t key, uint8_t value)
     return true;
 }
 
+static bool save_usb_network(settings_data_t * data, const usb_network_t * config)
+{
+    data->usb_network = *config;
+    return true;
+}
+
 const settings_backend_t settings_default_backend = {
-    .load  = load,
-    .write = write_value,
-    .wifi  = &mock_wifi_backend,
-    .bluetooth = &mock_bluetooth_backend,
+    .load             = load,
+    .write            = write_value,
+    .wifi             = &mock_wifi_backend,
+    .bluetooth        = &mock_bluetooth_backend,
+    .save_usb_network = save_usb_network,
+    .ping_usb         = mock_ping_usb,
+    .poll             = mock_poll_usb_ping,
 };

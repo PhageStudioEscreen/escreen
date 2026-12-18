@@ -41,7 +41,8 @@ typedef struct
 
 typedef struct settings_model settings_model_t;
 /* Ordinary pages need no hooks. A custom controller owns its navigation,
- * and returns false on Back when the common router should show home. */
+ * and returns false on Back when the common router should show home.
+ * init and tick are optional for pages backed by the ordinary data snapshot. */
 typedef struct
 {
     void (*init)(settings_model_t *);

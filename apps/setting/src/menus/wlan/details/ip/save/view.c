@@ -13,11 +13,9 @@ void wifi_ip_save_show(const wifi_ip_editor_t * e)
     lv_obj_t * save = ui_box(setting_ui.body, 122, 134, 402, 37, 9, 0x202128);
     if(e->focus == IP_SAVE) ui_radio_focus(save, 9);
     ip_hint = ui_center(save, "保存", base_font_14, WHITE, 0, 0);
-    if(e->error)
-        wifi_ip_feedback(true);
-    else if(e->editing) {
-        wifi_ip_feedback(false);
+    if(e->error || e->editing) wifi_ip_feedback(e->error != NULL);
+    if(e->editing)
         ui_clickable(save, ui_click_key, NAV_ENTER);
-    } else
+    else if(!e->error)
         ui_clickable(save, ui_click_item, IP_SAVE);
 }

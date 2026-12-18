@@ -39,11 +39,16 @@ void wifi_show_network_details(void)
     int id                       = w->ids[w->cursor - 1];
     const settings_network_t * n = &w->state.networks[id];
     bool active                  = id == w->state.connected;
-    ui_radio_heading("WLAN  /  网络详情", n->ssid,
-                     active               ? "已连接"
-                     : w->state.saved[id] ? "已保存"
-                                          : "附近网络",
-                     active ? CONNECTED : MUTED);
+    const char * caption         = w->state.saved[id] ? "已保存" : "附近网络";
+    uint32_t caption_color       = MUTED;
+    if(active) {
+        /* Joining a LAN alone does not establish internet access. */
+        network_ping_state_t state = w->state.ping.state;
+        bool offline               = state == NET_PING_NO_REPLY || state == NET_PING_UNAVAILABLE;
+        caption       = offline ? ui_network_offline : state == NET_PING_ONLINE ? "已连接" : "已加入 WLAN";
+        caption_color = offline ? 0xff928f : CONNECTED;
+    }
+    ui_radio_heading("WLAN  /  网络详情", n->ssid, caption, caption_color);
     lv_label_set_text(setting_ui.hint_enter, w->action == WIFI_IP ? "进入" : "确认");
     if(w->confirm) lv_label_set_text(setting_ui.hint_back, "取消");
 

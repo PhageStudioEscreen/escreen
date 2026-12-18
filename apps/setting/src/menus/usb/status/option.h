@@ -1,5 +1,9 @@
 #pragma once
 
-#include "core/page.h"
+#include "settings_model.h"
 
-static const settings_item_t status_option = {.key = KEY_USB_STATUS, .label = "连接状态", .kind = ITEM_INFO};
+/* Cable state is independent of the three configured gadget functions. */
+static inline const char * usb_status(const settings_model_t * m)
+{
+    return settings_text(m, KEY_USB_STATUS);
+}

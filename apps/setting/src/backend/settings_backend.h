@@ -1,5 +1,7 @@
 #pragma once
 
+#include "backend/ipv4_config.h"
+#include "backend/network_ping.h"
 #include "backend/wifi_backend.h"
 #include "backend/bluetooth_backend.h"
 
@@ -63,6 +65,7 @@ typedef enum {
     KEY_SYSTEM_RESET,
     KEY_SYSTEM_DIAGNOSTICS,
     KEY_SYSTEM_RESTART,
+    KEY_USB_ENABLED, /* Master gate; child settings are retained while off. */
     KEY_COUNT
 } setting_id_t;
 
@@ -72,9 +75,18 @@ typedef struct
     const char * text;
 } setting_value_t;
 
+typedef enum { USB_RNDIS, USB_ECM } usb_mode_t;
+typedef struct
+{
+    usb_mode_t mode;
+    ipv4_values_t value; /* Screen address; the computer is the gateway. */
+} usb_network_t;
+
 typedef struct
 {
     setting_value_t values[KEY_COUNT];
+    usb_network_t usb_network;
+    network_ping_t usb_ping;
 } settings_data_t;
 
 /* Callbacks run on the application thread. A successful write updates
@@ -86,7 +98,13 @@ typedef struct
     /* Optional: publish device changes (e.g. battery) without blocking. */
     bool (*poll)(settings_data_t * data, uint32_t elapsed_ms);
     const wifi_backend_t * wifi;
-    const bt_backend_t *bluetooth;
+    const bt_backend_t * bluetooth;
+    /* Optional. Publish mode and static IPv4 together, or leave both unchanged. */
+    bool (*save_usb_network)(settings_data_t * data, const usb_network_t * config);
+    /* Optional, nonblocking. NULL cancels/invalidates. A new request supersedes
+     * the old one. The config pointer is borrowed only for this call; poll
+     * publishes completion even after the USB page has been closed. */
+    void (*ping_usb)(settings_data_t * data, const usb_network_t * config);
 } settings_backend_t;
 
 extern const settings_backend_t settings_default_backend;

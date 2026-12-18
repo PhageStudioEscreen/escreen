@@ -75,7 +75,7 @@ lv_obj_t * pgs_app_setting_init(lv_obj_t * parent, lv_group_t * group, void (*ke
     ui_chrome(root);
     rendered = NULL;
     for(int i = 0; i < PAGE_COUNT; i++) {
-        if(setting_views[i]) setting_views[i]->create(root);
+        if(setting_views[i] && setting_views[i]->create) setting_views[i]->create(root);
     }
     ui_create_home(root);
     setting_ui.body  = ui_box(root, 0, BODY_Y, 536, BODY_H, 0, NO_FILL);
@@ -97,9 +97,10 @@ void pgs_app_setting_update(void)
     bool at_home     = setting_ui.model.page == PAGE_HOME;
     lv_obj_update_flag(setting_ui.home, LV_OBJ_FLAG_HIDDEN, !at_home);
     lv_obj_update_flag(setting_ui.body, LV_OBJ_FLAG_HIDDEN, at_home);
-    if(rendered) rendered->reset();
-    rendered              = setting_views[setting_ui.model.page];
-    setting_ui.text_input = NULL;
+    if(rendered && rendered->reset) rendered->reset();
+    rendered                = setting_views[setting_ui.model.page];
+    setting_ui.text_input   = NULL;
+    setting_ui.replace_text = false;
     ui_footer(false, false);
     lv_obj_clean(setting_ui.body);
     lv_obj_set_style_text_font(setting_ui.status, base_font_14, 0);
