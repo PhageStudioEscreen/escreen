@@ -1,0 +1,95 @@
+"""Build only the default ARM targets and test the resulting clean install tree."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+root = Path(__file__).resolve().parents[2]
+os.chdir(root)
+work = Path(os.environ["RUNNER_TEMP"]) / "escreen"
+build, stage = work / "build", work / "stage"
+sdk = Path(os.environ["ESCREEN_BR_OUTPUT"]).resolve(strict=True)
+tools = sdk / "host/bin"
+cc = tools / "arm-buildroot-linux-gnueabihf-gcc"
+cmake = tools / "cmake"
+summary = Path(os.environ["GITHUB_STEP_SUMMARY"])
+
+
+def report(line):
+    print(line, flush=True)
+    with summary.open("a") as out:
+        print(line, file=out)
+
+
+def run(*args, **kwargs):
+    subprocess.run(args, check=True, **kwargs)
+
+
+def configure():
+    # Ask CMake for the resolved targets, including all distinct core profiles.
+    # No app list, directory glob or previous CMake cache is used as CI input.
+    work.mkdir()
+    api = build / ".cmake/api/v1"
+    (api / "query").mkdir(parents=True)
+    (api / "query/codemodel-v2").touch()
+    run(cc, "--version")
+    run(cmake, "--version")
+    run("make", "configure", f"BUILD_DIR={build}", f"CMAKE={cmake}", f"CC={cc}",
+        f"STAGING_DIR={sdk / 'staging'}", "PREFIX=/usr", "PGS_APPS=",
+        "CFLAGS=-ffile-prefix-map=" + str(root) + "=.")
+    reply = api / "reply"
+
+    def read(file):
+        return json.loads((reply / file).read_text())
+
+    index = read(next(reply.glob("index-*.json")))
+    model = read(index["reply"]["codemodel-v2"]["jsonFile"])
+    targets = [read(entry["jsonFile"]) for entry in model["configurations"][0]["targets"]]
+    libs = [t for t in targets if t["type"] == "SHARED_LIBRARY"]
+    apps = [t for t in targets if t["type"] == "EXECUTABLE" and t["name"].startswith("pgs_")]
+    if not apps:
+        sys.exit("CMake did not configure any default apps")
+    return libs, apps
+
+
+def compile_all(targets):
+    failures = []
+    report("\n| Target | Result | Seconds | Bytes |\n|---|---|---:|---:|")
+    for target in targets:
+        name = target["name"]
+        print(f"::group::{name}", flush=True)
+        start = time.monotonic()
+        result = subprocess.run([cmake, "--build", build, "--parallel", os.getenv("PGS_JOBS", "4"),
+                                 "--target", name])
+        print("::endgroup::")
+        binary = build / target["artifacts"][0]["path"]
+        ok = result.returncode == 0 and binary.is_file()
+        if not ok:
+            failures.append(name)
+            print(f"::error::Build failed: {name}")
+        size = binary.stat().st_size if ok else "—"
+        report(f"| {name} | {'PASS' if ok else 'FAIL'} | {time.monotonic() - start:.1f} | {size} |")
+    if failures:
+        sys.exit("Failed targets: " + ", ".join(failures))
+
+
+def main():
+    libs, apps = configure()
+    report("### RK3506 Linux ARMHF")
+    report("Buildroot config SHA-256: " + os.getenv("ESCREEN_BR_CONFIG_SHA256", "unavailable"))
+    compile_all(libs + apps)
+    run(cmake, "--install", build, "--strip", env=dict(os.environ, DESTDIR=str(stage)))
+    names = [t["name"].removeprefix("pgs_") for t in apps]
+    if set(names) != {p.name for p in (stage / "usr/lib/pgs/apps").iterdir()}:
+        sys.exit("Installed app set differs from CMake defaults")
+    run(sys.executable, "sim/tools/test_pgs_install.py", stage, *names)
+    if "setting" in names:  # the package-manager fixtures use the installed settings bundle
+        for test in ("packages", "local", "versions"):
+            run(sys.executable, f"sim/tools/test_pgs_{test}.py", stage)
+    report("\nInstallation and package checks passed: " + ", ".join(names))
+
+
+if __name__ == "__main__":
+    main()
