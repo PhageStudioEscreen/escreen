@@ -22,6 +22,7 @@
 - 服务状态：`systemctl --user status gh-escreen-ci-@{01,02}.service`。处理任务后需要十几秒重新注册，ID 会变化。
 - 日志：`journalctl --user -u gh-escreen-ci-@01.service -n 50`。
 - 主机配置：`~/github-runner/escreen/host.conf` 中的 `ESCREEN_BR_OUTPUT` 指向固定的 Buildroot 输出目录，而不是易变的 latest。服务映射 host 及其 staging 到任务内的 `/opt/buildroot`。工作流不会在主机安装软件或修改 SDK。
+- 两个公开子模块可使用只读 Git 快照加速检出。快照按已发布的完整提交 SHA 匹配；没有对应快照就从上游获取，并对网络中断退避重试。更新子模块时，先将提交推到其远端，再推送主仓库指针，不需要更新 Runner。
 - 新增依赖：在对应 Buildroot 配置中启用包并更新 SDK 的 staging，必要时同步项目链接选项和 Buildroot 包依赖。不要在构建期间替换 sysroot。原路径下更新的头文件和库会对下一次构建生效；切换路径时在两个实例空闲时更新主机配置并重启它们。摘要中的配置摘要值不代表所有库的二进制指纹。
 - 需要可复现的旧工具链时，保留独立版本的 Buildroot 输出，切换主机配置即可，无需把 SDK 上传至 GitHub。
 
