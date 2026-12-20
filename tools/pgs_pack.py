@@ -82,6 +82,10 @@ def build(args, out):
 
     names = args.app or [p.name for p in (share / "apps").iterdir() if p.is_dir() and not p.name.startswith(".")]
     require(names, "no applications selected")
+    if args.full:
+        # Only the current build determines which apps are offered. Keep the
+        # signed version history of those apps, not previously removed apps.
+        apps = {k: v for k, v in apps.items() if k[0] in names}
     for app in sorted(set(names)):
         bundle = share / "apps" / identifier(app)
         require(bundle.is_dir() and not bundle.is_symlink(), f"missing bundle {app}")
@@ -93,19 +97,17 @@ def build(args, out):
         core = info["dependencies"]["pgs_core"]
         soname = core_key(core)
         library = runtime / core["version"] / soname
-        if soname not in libs:
-            check_library(library, core)
-            asset = archive(out / f"{soname}-{TARGET}.pgslib", {soname: library}, base_url)
-            libs[soname] = {"id": "pgs_core", **core, "asset": asset}
-        elif soname not in checked and library.exists():
-            # A previously published SONAME is immutable. Do not silently
-            # replace its bytes underneath other applications.
+        if soname not in checked and (args.full or soname not in libs or library.exists()):
             check_library(library, core)
             candidate = out / f"{soname}-{TARGET}.pgslib"
-            if not candidate.exists():
-                check = archive(candidate, {soname: library}, base_url)
-                require(check["sha256"] == libs[soname]["asset"]["sha256"], f"{soname} changed: bump core version")
+            asset = archive(candidate, {soname: library}, base_url)
+            if soname in libs:
+                # A published SONAME is immutable, even when re-uploaded.
+                require(asset["sha256"] == libs[soname]["asset"]["sha256"], f"{soname} changed: bump core version")
+            if soname in libs and not args.full:
                 candidate.unlink()
+            else:
+                libs[soname] = {"id": "pgs_core", **core, "asset": asset}
         checked.add(soname)
         file = out / f"{app}-{info['version']}-{TARGET}.pgsapp"
         asset = archive(file, files, base_url, offline=dict(info=info, source=source,
@@ -116,8 +118,9 @@ def build(args, out):
             require(version(info["version"]) >= version(old["manifest"]["version"]), f"{app}: version regression")
             if info["version"] == old["manifest"]["version"]:
                 require(asset["sha256"] == old["asset"]["sha256"], f"{app} changed: bump app version")
-                file.unlink()
-                continue
+                if not args.full:
+                    file.unlink()
+                    continue
         apps[app, info["version"]] = {"manifest": info, "asset": asset}
 
     needed = {core_key(a["manifest"]["dependencies"]["pgs_core"]) for a in apps.values()}
@@ -153,6 +156,8 @@ def main():
     parser.add_argument("--repo", help="GitHub OWNER/REPO or project URL")
     parser.add_argument("--tag", help="immutable release tag")
     parser.add_argument("--previous", type=Path, help="previous signed release index to extend")
+    parser.add_argument("--full", action="store_true",
+                        help="publish all selected apps and runtimes again, retaining their signed history")
     args = parser.parse_args()
     out = args.out.absolute()
     require(not out.exists() or (out.is_dir() and not any(out.iterdir())), "use a new/empty --out directory")

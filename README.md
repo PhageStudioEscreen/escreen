@@ -1,5 +1,7 @@
 # PhageStudio EScreen
 
+[![CI Build](https://github.com/PhageStudioEscreen/escreen/actions/workflows/cibuild.yml/badge.svg?branch=master)](https://github.com/PhageStudioEscreen/escreen/actions/workflows/cibuild.yml) · [CI 与自动发布](docs/ci.md)
+
 [English](README.en.md)
 
 基于 [LVGL](https://github.com/lvgl/lvgl) v9 的多进程嵌入式 UI 系统,面向 Rockchip
