@@ -2,8 +2,8 @@
 #
 # Single-app build:  cd apps/keyboard && cmake -B build . && cmake --build build
 
-cmake_minimum_required(VERSION 3.13)
-if(NOT DEFINED PGS_CORE_LIB_FOR_APP)
+cmake_minimum_required(VERSION 3.19)
+if(NOT DEFINED PGS_CONFIG_INCLUDED)
     project(pgs_keyboard C)
     list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/../../cmake")
     include(pgs-config)

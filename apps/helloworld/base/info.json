@@ -1,11 +1,25 @@
 {
+  "id": "helloworld",
   "name": {
     "en": "helloworld",
     "zh-cn": "你好世界"
+  },
+  "description": {
+    "en": "Music playback with a live spectrum display.",
+    "zh-cn": "播放音乐并实时显示音频频谱。"
   },
   "index": 0,
   "author": "egahp",
   "version": "0.1.0",
   "package": "com.pgsapp.helloworld.service",
-  "paths": ["/usr/bin/pgs_helloworld", "/usr/share/pgs/apps/helloworld"]
+  "dependencies": {
+    "pgs_core": {
+      "version": "1.0.0"
+    }
+  },
+  "paths": {
+    "executable": "pgs_helloworld",
+    "config": "config.json",
+    "defaults": "resources/defaults.json"
+  }
 }

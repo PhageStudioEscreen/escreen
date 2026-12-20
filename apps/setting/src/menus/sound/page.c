@@ -1,9 +1,8 @@
 #include "settings_model.h"
 #include "volume/option.h"
-#include "mute/option.h"
+#include "output/option.h"
 #include "keys/option.h"
 #include "system/option.h"
-#include <stdio.h>
 
 static const char * summary(const settings_model_t * m, char scratch[SETTINGS_SUMMARY_SIZE])
 {
@@ -13,14 +12,29 @@ static const char * summary(const settings_model_t * m, char scratch[SETTINGS_SU
 
 static const char * status(const settings_model_t * m, char scratch[SETTINGS_SUMMARY_SIZE])
 {
-    snprintf(scratch, SETTINGS_SUMMARY_SIZE, "音频输出  ·  %s", bt_output_name(&m->bt));
-    return scratch;
+    (void)scratch;
+    return bt_output_name(&m->bt);
+}
+
+static void resolve(const settings_model_t * m, settings_item_t * item)
+{
+    if(item->kind == ITEM_INFO) settings_readonly(item, bt_output_name(&m->bt));
+}
+
+bool sound_set_volume(settings_model_t * m, unsigned value)
+{
+    return m->page == PAGE_SOUND && audio_set_level(m, value);
 }
 
 const settings_page_def_t sound_page = {
-    .title   = "声音",
-    .icon    = "sound",
-    .summary = summary,
-    .status  = status,
-    .items   = {&volume_option, &mute_option, &keys_option, &system_option},
+    .title      = "声音",
+    .icon       = "sound",
+    .summary    = summary,
+    .status     = status,
+    .items      = {[SOUND_VOLUME] = &volume_option,
+                   [SOUND_OUTPUT] = &output_option,
+                   [SOUND_KEYS]   = &keys_option,
+                   [SOUND_SYSTEM] = &system_option},
+    .resolve    = resolve,
+    .controller = &audio_controller,
 };

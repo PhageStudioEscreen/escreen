@@ -10,6 +10,7 @@
 #include "InfoNES.h"
 #include "InfoNES_System.h"
 #include "pgs_modules.h"
+#include "pgs_paths.h"
 
 #define EVDEV_PATH "/dev/input/event3"
 
@@ -232,9 +233,8 @@ static void * nes_emulator_thread(void * arg)
         return NULL;
     }
 
-    SaveSRAM();
-
     InfoNES_Main();
+    SaveSRAM();
 
     nes_emu_thread_alive = 0;
     return NULL;
@@ -270,7 +270,9 @@ static void nes_start_emulator(void)
 
     if (!nes_mask_applied) {
         if (!nes_mask_dsc) {
-            nes_mask_dsc = pgs_libpng_decode("/usr/share/pgs/apps/nes/resources/mask.png");
+            char path[PGS_PATH_MAX];
+            if (pgs_path_join(path, pgs_paths()->dir, "resources/mask.png"))
+                nes_mask_dsc = pgs_libpng_decode(path);
         }
         if (nes_mask_dsc) {
             lv_obj_set_style_bg_img_src(lv_screen_active(), nes_mask_dsc, LV_PART_MAIN);
@@ -295,9 +297,10 @@ lv_obj_t * nes_app_init(lv_obj_t * parent, lv_group_t * group, void (*key_cb)(ui
     lv_obj_add_event_cb(ui_container, key_event_cb, LV_EVENT_KEY, NULL);
     lv_obj_clear_flag(ui_container, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 
+    char selected[PGS_PATH_MAX];
     const char * rom_path = getenv("PGS_NES_ROM");
     if (rom_path == NULL || *rom_path == '\0') {
-        rom_path = "/usr/share/pgs/apps/nes/resources/roms/Mario.nes";
+        rom_path = pgs_load_selection(selected);
     }
     nes_app_inst.rom_path = strdup(rom_path);
 

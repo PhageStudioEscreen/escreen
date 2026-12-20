@@ -1,11 +1,25 @@
 {
+  "id": "menu",
   "name": {
     "en": "menu",
     "zh-cn": "桌面"
+  },
+  "description": {
+    "en": "Browse and launch installed applications.",
+    "zh-cn": "浏览并启动已安装的应用。"
   },
   "index": 0,
   "author": "egahp",
   "version": "0.1.0",
   "package": "com.pgsapp.menu.service",
-  "paths": ["/usr/bin/pgs_menu", "/usr/share/pgs/menu"]
+  "dependencies": {
+    "pgs_core": {
+      "version": "1.0.0"
+    }
+  },
+  "paths": {
+    "executable": "pgs_menu",
+    "config": "config.json",
+    "defaults": "resources/config.json"
+  }
 }

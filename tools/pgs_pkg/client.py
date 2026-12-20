@@ -1,0 +1,431 @@
+"""Pinned software sources, verified local snapshots and content-addressed package cache."""
+import contextlib
+import fcntl
+import http.client
+import json
+import os
+import shutil
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+from .formats import (BLOCK, INDEX_LIMIT, check_index, core_key, identifier, load,
+                      openssl, parse, require, sha256, signing_bytes, source_id, verify, version)
+from .install import Packages, directory, sync_dir
+from .sources import custom_label, fingerprint, github_assets, github_project, label, official
+
+
+def write_json(path, obj):
+    directory(path.parent, 0o700)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        tmp = Path(f.name)
+        try:
+            f.write((json.dumps(obj, ensure_ascii=False, indent=2) + "\n").encode())
+            f.flush()
+            os.fsync(f.fileno())
+            os.replace(tmp, path)
+            sync_dir(path.parent)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def https(url):
+    u = urllib.parse.urlsplit(url)
+    require(u.scheme == "https" and u.hostname and not u.username and not u.fragment, "HTTPS required")
+    return url
+
+
+class SecureRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return super().redirect_request(req, fp, code, msg, headers, https(newurl))
+
+
+@contextlib.contextmanager
+def reader(location, asset=None):
+    # Only a locally configured directory may supply local paths. The signed
+    # catalog cannot request arbitrary files from a device.
+    if location.startswith("/"):
+        if not asset or asset["url"] == asset["file"]:
+            path = Path(location)
+            if asset:
+                path = path.parent / asset["file"]
+            require(path.is_file() and not path.is_symlink(), "missing local release file")
+            with path.open("rb") as f:
+                yield f
+            return
+    url = urllib.parse.urljoin(location, asset["url"]) if asset else location
+    request = urllib.request.Request(https(url), headers={"User-Agent": "EScreen-PGS/1"})
+    opener = urllib.request.build_opener(SecureRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+    with opener.open(request, timeout=15) as response:
+        require(response.status == 200, "unexpected HTTP response")
+        yield response
+
+
+def fetch(location, asset=None, output=None):
+    limit = asset["bytes"] if asset else INDEX_LIMIT
+    total = 0
+    body = bytearray()
+    deadline = time.monotonic() + (180 if asset else 30)
+    with reader(location, asset) as fp:
+        while True:
+            block = fp.read(BLOCK)
+            if not block:
+                break
+            total += len(block)
+            require(total <= limit, "response larger than expected")
+            require(time.monotonic() <= deadline, "download timeout")
+            if output:
+                output.write(block)
+            else:
+                body.extend(block)
+    if asset:
+        require(total == limit, "incomplete download")
+    return body
+
+
+class Client:
+    def __init__(self, root):
+        self.root = root.resolve()
+        if self.root == Path("/"):
+            require(os.path.ismount("/userdata") and (self.root / "usr/lib/pgs/apps").is_dir(),
+                    "expected an EScreen device with mounted userdata; for testing use --root")
+        self.packages = Packages(self.root)
+        self.config = self.root / "etc/pgs/sources.json"
+        self.cache = directory(self.root / "userdata/pgs/cache", 0o700)
+        self.indexes = directory(self.cache / "indexes", 0o700)
+        self.objects = directory(self.cache / "packages", 0o700)
+        self.records = directory(self.cache / "records", 0o700)
+        self.sources = [official()]
+        self.catalogs = {}
+
+    @contextlib.contextmanager
+    def locked(self):
+        with (self.cache / ".lock").open("a") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if self.config.exists():
+                cfg = load(self.config)
+                entries = cfg["sources"]
+                require(isinstance(entries, list) and len(entries) <= 16, "invalid source count")
+                enabled = cfg.get("official_enabled", True)
+                require(type(enabled) is bool, "invalid official switch")
+                self.sources[0]["enabled"] = enabled
+                ids = set()
+                for src in entries:
+                    name = source_id(src["id"])
+                    require(name not in ids and type(src["priority"]) is int and type(src["enabled"]) is bool,
+                            "invalid or duplicate source")
+                    ids.add(name)
+                    if name == "official":
+                        # Migrate only the switch, never the old URL or a different signing key.
+                        self.sources[0]["enabled"] = src["enabled"]
+                        continue
+                    if not src["url"].startswith("/"):
+                        https(src["url"])
+                    self.sources.append(src)
+            yield
+
+    def github(self, args):
+        project = github_project(args.project)
+        base = github_assets(project)
+        url = base + "index.json"
+        index = parse(fetch(url))
+        name = source_id(index["source"])
+        old = next((s for s in self.sources if s["id"] == args.replace), None)
+        require(not args.replace or (old and old["id"] != "official"), "cannot edit this source")
+        require(not any(s is not old and (s["id"] == name or s["url"].lower() == url.lower())
+                        for s in self.sources), "reserved or duplicate source")
+        if getattr(args, "key", None):
+            key = openssl("pkey", "-pubin", "-in", args.key, "-pubout").decode("ascii")
+        else:
+            raw = fetch(base + name + ".pub")
+            require(len(raw) < 1024 and raw.startswith(b"-----BEGIN PUBLIC KEY-----"), "invalid publisher key")
+            key = raw.decode("ascii")
+        digest = fingerprint(key)
+        verify(index, key)
+        apps, _ = check_index(index, name)
+        if args.action == "inspect-github":
+            # A valid self-signature is not trust. Only display identity until confirmed.
+            view = {"id": name, "project": project, "fingerprint": digest, "count": len(apps)}
+            if args.ui:
+                write_json(self.cache / "github.json", view)
+            print(json.dumps(view))
+            return
+        require(old or len(self.sources) < 16, "too many sources")
+        require(args.key or args.fingerprint == digest, "publisher key changed or not verified")
+        require(not args.id or name == args.id, "source ID changed, verify again")
+        src = dict(old or {"enabled": True, "priority": 100, "apps": []})
+        src.update(id=name, url=url, public_key=key)
+        if args.priority is not None:
+            src["priority"] = args.priority
+        if args.app:
+            src["apps"] = [identifier(a) for a in args.app]
+        if args.name:
+            src["label"] = custom_label(args.name)
+        dest = self.indexes / (name + ".json")
+        if old:
+            if old["id"] == name and dest.exists() and old["public_key"] == key:
+                previous = load(dest)
+                verify(previous, key)
+                require(index["revision"] > previous["revision"] or signing_bytes(index) == signing_bytes(previous),
+                        "catalog replay or reused revision")
+            self.sources[self.sources.index(old)] = src
+        else:
+            self.sources.append(src)
+        self.save_sources()
+        write_json(dest, index)
+        if old and old["id"] != name:
+            (self.indexes / (old["id"] + ".json")).unlink(missing_ok=True)
+        self.snapshot()
+
+    def save_sources(self):
+        write_json(self.config, {"official_enabled": self.sources[0]["enabled"], "sources": self.sources[1:]})
+
+    def source(self, args):
+        if args.action in ("inspect-github", "add-github"):
+            return self.github(args)
+        if args.action == "list":
+            for src in self.sources:
+                print(src["id"], "enabled" if src["enabled"] else "disabled", src["priority"], src["url"], src.get("label", ""))
+            return
+        name = source_id(args.id)
+        old = next((s for s in self.sources if s["id"] == name), None)
+        if args.action == "add":
+            require(not old and len(self.sources) < 16, "duplicate source or too many sources")
+            if args.github:
+                url = github_assets(args.url) + "index.json"
+            else:
+                url = https(args.url) if "://" in args.url else str(Path(args.url).resolve(strict=True))
+            key = openssl("pkey", "-pubin", "-in", args.key, "-pubout").decode("ascii")
+            self.sources.append({"id": name, "url": url, "public_key": key, "priority": args.priority,
+                                 "enabled": True, "apps": [identifier(app) for app in args.app or []]})
+        else:
+            require(old, "no such source")
+            if args.action in ("remove", "rename", "priority"):
+                require(name != "official", "the official source can only be enabled or disabled")
+                if args.action == "remove":
+                    self.sources.remove(old)
+                elif args.action == "rename":
+                    old["label"] = custom_label(args.name)
+                else:
+                    old["priority"] = args.value
+            else:
+                old["enabled"] = args.action == "enable"
+        self.save_sources()
+        if args.action == "remove":
+            (self.indexes / (name + ".json")).unlink(missing_ok=True)
+        self.snapshot()
+
+    def catalog(self, src, refresh=False):
+        name = src["id"]
+        if not refresh and name in self.catalogs:
+            return self.catalogs[name]
+        dest = self.indexes / (name + ".json")
+        old = None
+        if dest.exists():
+            try:
+                old = load(dest)
+                verify(old, src["public_key"])
+            except (ValueError, OSError, TypeError, KeyError):
+                if not refresh:
+                    raise
+                old = None  # Allow a fresh, signed copy to repair a corrupt local cache.
+        if refresh:
+            index = parse(fetch(src["url"]))
+            verify(index, src["public_key"])
+            entries = check_index(index, name)
+            if old:
+                require(index["revision"] > old["revision"] or signing_bytes(index) == signing_bytes(old),
+                        "catalog replay or reused revision")
+            write_json(dest, index)
+        else:
+            require(old is not None, "refresh this source first")
+            entries = check_index(old, name)
+        self.catalogs[name] = entries
+        return entries
+
+    def refresh(self):
+        successes = failed = 0
+        for src in self.sources:
+            if not src["enabled"]:
+                continue
+            try:
+                apps, _ = self.catalog(src, refresh=True)
+                successes += 1
+                print(f"{src['id']}: {len(apps)} apps", flush=True)
+            except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, http.client.HTTPException) as exc:
+                failed += 1
+                print(f"{src['id']}: {exc}; keeping previous verified catalog", file=sys.stderr)
+        self.snapshot(failed)
+        require(successes, "no enabled source refreshed")
+
+    def choices(self, only=None, number=None):
+        # Keep each signed (app, version, publisher) combination. Priority
+        # orders suggestions, never removes choices from the picker.
+        choices = []
+        for src in self.sources:
+            if not src["enabled"] or (only and src["id"] != only):
+                continue
+            if not (self.indexes / (src["id"] + ".json")).is_file():
+                continue
+            try:
+                apps, libs = self.catalog(src)
+            except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+                print(f"{src['id']}: cached index rejected: {exc}", file=sys.stderr)
+                continue
+            for (name, release), entry in apps.items():
+                if number and release != number:
+                    continue
+                if src.get("apps") and name not in src["apps"]:
+                    continue
+                lib = libs[core_key(entry["manifest"]["dependencies"]["pgs_core"])]
+                choices.append((src, entry, lib))
+        return sorted(choices, key=lambda c: (c[0]["priority"], version(c[1]["manifest"]["version"])), reverse=True)
+
+    def candidates(self, only=None, number=None):
+        chosen = {}
+        for item in self.choices(only, number):
+            chosen.setdefault(item[1]["manifest"]["id"], item)
+        return chosen
+
+    def snapshot(self, failed=0):
+        # Display hints only. Both worker commands revalidate source, version
+        # and digest against signed catalogs, including on offline installs.
+        result = {"sources": [{"id": s["id"], "name": label(s), "enabled": s["enabled"]} for s in self.sources],
+                  "failed_sources": failed, "offers": []}
+        for src, entry, lib in self.choices():
+            info = entry["manifest"]
+            name = info["id"]
+            try:
+                installed = self.packages.installed(name)
+                origin = self.packages.origin(name) if installed else {}
+            except (ValueError, KeyError, OSError, TypeError) as exc:
+                print(f"{name}: unreadable installation: {exc}", file=sys.stderr)
+                continue
+            asset = entry["asset"]
+            total = asset["bytes"]
+            cached = self.present(asset)
+            if not self.packages.runtime(lib).is_file():
+                total += lib["asset"]["bytes"]
+                cached = cached and self.present(lib["asset"])
+            current = installed["version"] if installed else None
+            result["offers"].append({
+                "id": name, "name": info["name"]["zh-cn"], "version": info["version"], "source": src["id"],
+                "sha256": asset["sha256"], "installed": current, "cached": cached,
+                "current": current == info["version"] and origin.get("source") == src["id"]
+                           and origin.get("sha256") == asset["sha256"],
+                "update": bool(current and version(info["version"]) > version(current)),
+                "older": bool(current and version(info["version"]) < version(current)),
+                "size": asset["unpacked_bytes"], "bytes": total,
+            })
+        write_json(self.cache / "updates.json", result)
+
+    def present(self, asset):
+        path = self.objects / (asset["sha256"] + Path(asset["file"]).suffix)
+        return path.is_file() and not path.is_symlink() and path.stat().st_size == asset["bytes"]
+
+    def authorize(self, source, args, downgrade=False):
+        if source != "official":
+            print(f"Warning: non-official publisher {source}; this application can run native code.", file=sys.stderr)
+            require(args.allow_unofficial, "confirm with --allow-unofficial")
+        if downgrade:
+            require(args.allow_downgrade, "older version; confirm with --allow-downgrade")
+
+    def cached(self, src, asset, offline):
+        dest = self.objects / (asset["sha256"] + Path(asset["file"]).suffix)
+        if dest.is_file() and not dest.is_symlink() and dest.stat().st_size == asset["bytes"] and sha256(dest) == asset["sha256"]:
+            return dest
+        require(not offline, f"{asset['file']}: missing or corrupt cached file")
+        require(shutil.disk_usage(self.objects).free > asset["bytes"] + (1 << 20), "insufficient cache space")
+        print("Downloading", asset["file"], flush=True)
+        with tempfile.NamedTemporaryFile(dir=self.objects, suffix=".part", delete=False) as fp:
+            tmp = Path(fp.name)
+            try:
+                fetch(src["url"], asset, fp)
+                fp.flush()
+                os.fsync(fp.fileno())
+                require(sha256(tmp) == asset["sha256"], f"{asset['file']}: SHA-256 mismatch")
+                os.replace(tmp, dest)
+                sync_dir(self.objects)
+            finally:
+                tmp.unlink(missing_ok=True)
+        return dest
+
+    def run(self, args):
+        if args.command in ("install-local", "scan-local"):
+            from .local import run_local
+            return run_local(self, args)
+        if args.command == "source":
+            return self.source(args)
+        if args.command == "refresh":
+            return self.refresh()
+        if args.command in ("cache", "clean"):
+            from .cache import manage
+            print(json.dumps(manage(self, args)))
+            return
+        if args.command == "rollback":
+            print("Restored", args.id, self.packages.rollback(args.id))
+            return self.after_commit()
+        if args.version is not None:
+            version(args.version)
+        chosen = self.candidates(args.source, args.version)
+        if args.command == "list":
+            records = []
+            entries = self.choices(args.source, args.version) if args.all_versions else chosen.values()
+            for src, entry, _ in entries:
+                name = entry["manifest"]["id"]
+                info = entry["manifest"]
+                installed = self.packages.installed(name)
+                current = installed["version"] if installed else None
+                update = bool(current and version(info["version"]) > version(current))
+                if args.updates and not update:
+                    continue
+                records.append({"id": name, "name": info["name"], "source": src["id"], "installed": current,
+                                "source_name": label(src), "installed_source": self.packages.origin(name).get("source"),
+                                "available": info["version"], "update": update, "cached": self.present(entry["asset"]),
+                                "bytes": entry["asset"]["bytes"]})
+            print(json.dumps(records, ensure_ascii=False, indent=2))
+            return
+        name = identifier(args.id)
+        require(name in chosen, f"{name}: not in enabled sources; run refresh")
+        src, entry, lib = chosen[name]
+        require(not args.expect or entry["asset"]["sha256"] == args.expect, "selection changed; refresh and reconfirm")
+        info = entry["manifest"]
+        installed = self.packages.installed(name)
+        if args.command == "upgrade":
+            require(installed, "not installed")
+        if args.command != "download":
+            older = installed and version(info["version"]) < version(installed["version"])
+            self.authorize(src["id"], args, older)
+            if installed and version(info["version"]) <= version(installed["version"]):
+                require(args.version and args.source, "choose --source and --version for a switch or downgrade")
+                origin = self.packages.origin(name)
+                require(older or origin.get("source") != src["id"] or origin.get("sha256") != entry["asset"]["sha256"],
+                        "already installed")
+        runtime = None
+        if not self.packages.has_runtime(lib):
+            runtime = self.cached(src, lib["asset"], args.offline)
+        archive = self.cached(src, entry["asset"], args.offline)
+        write_json(self.records / (entry["asset"]["sha256"] + ".json"),
+                   {"id": name, "version": info["version"], "source": src["id"], "runtime": lib["asset"]["sha256"]})
+        if args.command == "download":
+            print("Verified", archive)
+            self.snapshot()
+            return
+        origin = {"source": src["id"], "label": label(src), "method": "repository"}
+        if src["url"].startswith("https://github.com/"):
+            origin["url"] = src["url"].split("?", 1)[0]
+        self.packages.install(entry, archive, lib, runtime, origin)
+        print("Installed", name, info["version"])
+        self.after_commit()
+
+    def after_commit(self):
+        # A failure rebuilding the display cache cannot undo a published bundle.
+        try:
+            self.snapshot()
+        except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+            print(f"Installed; run refresh to rebuild display cache: {exc}", file=sys.stderr)

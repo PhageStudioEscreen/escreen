@@ -24,7 +24,10 @@
 #    PGS_SIM_WEB_PORT    web port                 (default 6080)
 #    PGS_SIM_VNC_PASSWORD  VNC password (optional; unset = no auth)
 #    PGS_SHARE_DIR       resource root            (default: Buildroot target)
-#    PGS_FONT_PATH       font file                (default: $PGS_SHARE_DIR/..)
+#    PGS_DATA_DIR        isolated writable root   (default: .sim-run/data)
+#    PGS_CATALOG_DIR     optional settings catalog root
+#    PGS_PKG_ROOT        opt-in, isolated writable package-manager test root
+#    PGS_FONT_PATH       optional shared font override
 #    NO_VNC              set to 1 to skip noVNC/websockify and only expose VNC
 # =============================================================================
 set -eu
@@ -53,13 +56,40 @@ PID_X11VNC="${RUN_DIR}/x11vnc.pid"
 PID_WEB="${RUN_DIR}/web.pid"
 LOG_DIR="${RUN_DIR}/logs"
 
-# Setting uses the checkout's icons and shared font for offline UI iteration.
-DEFAULT_SHARE="${ROOT}/../sdk/buildroot/output/rockchip_rk3506_pgs/target/usr/share/pgs"
+# Prefer the installed layout; setting previews use the live checkout by default.
+DEFAULT_SHARE="${ROOT}/../sdk/buildroot/output/rockchip_rk3506_pgs/target/usr/lib/pgs"
+if [ "$APP" = setting ] && [ -z "${PGS_SHARE_DIR:-}${PGS_CATALOG_DIR:-}${PGS_PKG_ROOT:-}${PGS_DATA_DIR:-}" ]; then
+    # Seed the simulator once. Never give an install worker write access to
+    # Buildroot's target or replace a developer's saved sources on restart.
+    preview="$RUN_DIR/pgs-root"
+    if [ ! -e "$preview" ] && [ -f "$DEFAULT_SHARE/apps/setting/info.json" ] && [ -d "$DEFAULT_SHARE/libs" ]; then
+        mkdir -p "$RUN_DIR"
+        staging="$(mktemp -d "$RUN_DIR/.preview.XXXXXXXX")"
+        mkdir -p "$staging/usr/lib/pgs"
+        cp -a "$DEFAULT_SHARE/apps" "$DEFAULT_SHARE/libs" "$staging/usr/lib/pgs/"
+        mv -T "$staging" "$preview"
+    fi
+    if [ -d "$preview/usr/lib/pgs/apps" ]; then PGS_PKG_ROOT="$preview"; fi
+fi
+if [ "$APP" = setting ] && [ -z "${PGS_SHARE_DIR:-}" ] && [ -f "$DEFAULT_SHARE/apps/setting/info.json" ]; then
+    # Measure the ARM packages, while editing the UI and its icons live.
+    export PGS_CATALOG_DIR="${PGS_CATALOG_DIR:-$DEFAULT_SHARE}"
+fi
+if [ "$APP" = setting ] || [ ! -f "$DEFAULT_SHARE/apps/$APP/info.json" ]; then
+    DEFAULT_SHARE="$ROOT"
+fi
 SHARE_DIR="${PGS_SHARE_DIR:-${DEFAULT_SHARE}}"
-FONT_PATH="${PGS_FONT_PATH:-${SHARE_DIR}/menu/resources/OPPOSans-M.ttf}"
-if [ "$APP" = setting ] && [ -z "${PGS_SHARE_DIR:-}" ]; then
-    SHARE_DIR="$ROOT"
-    FONT_PATH="${PGS_FONT_PATH:-${ROOT}/apps/menu/resources/OPPOSans-M.ttf}"
+DATA_DIR="${PGS_DATA_DIR:-${RUN_DIR}/data}"
+if [ "$APP" = setting ] && [ -n "${PGS_PKG_ROOT:-}" ]; then
+    PGS_PKG_ROOT="$(realpath "$PGS_PKG_ROOT")"
+    if [ "$PGS_PKG_ROOT" = / ] || [ ! -d "$PGS_PKG_ROOT/usr/lib/pgs/apps" ] ||
+       [ "$PGS_PKG_ROOT" = "$(realpath -m "$ROOT/../sdk/buildroot/output/rockchip_rk3506_pgs/target")" ]; then
+        echo "sim-web: PGS_PKG_ROOT must be a separate staged test root" >&2
+        exit 2
+    fi
+    export PGS_PKG_ROOT PGS_CATALOG_DIR="$PGS_PKG_ROOT/usr/lib/pgs" PGS_PKG_BIN="$ROOT/tools/pgs-pkg"
+    DATA_DIR="$PGS_PKG_ROOT/userdata/pgs"
+    mkdir -p "$PGS_PKG_ROOT/userdata"
 fi
 
 LAN_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
@@ -221,7 +251,7 @@ do_start() {
 
     # ---- SDL2 window on the virtual display ------------------------------------
     echo "sim-web: starting ${PROGRAM} on ${SIM_DISPLAY} (share: ${SHARE_DIR})"
-    PGS_SHARE_DIR="$SHARE_DIR" PGS_FONT_PATH="$FONT_PATH" DISPLAY="$SIM_DISPLAY" \
+    PGS_SHARE_DIR="$SHARE_DIR" PGS_DATA_DIR="$DATA_DIR" PGS_SIM_BIN_DIR="$BUILD_DIR/bin" DISPLAY="$SIM_DISPLAY" \
         SDL_VIDEODRIVER=x11 "$BIN" >"${LOG_DIR}/${PROGRAM}.log" 2>&1 &
     echo $! > "${RUN_DIR}/${PROGRAM}.pid"
 

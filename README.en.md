@@ -10,14 +10,20 @@ as an independent process. Processes coordinate foreground/background switching 
 the session D-Bus. Shared code (LVGL + common modules) is grouped automatically by
 LVGL configuration and built into shared libraries reused across apps.
 
+Each application, including the launcher, installs under `/usr/lib/pgs/apps/<id>/`.
+Settings and saves live separately under `/userdata/pgs/apps/<id>/`. See the
+[build and migration guide](docs/build.md) before upgrading an existing image.
+
+The [release guide](docs/packages.md) covers signed multi-source catalogs, `.pgsapp` and `.pgslib` packages, offline installation and rollback.
+
 ## Features
 
 - **Multi-process architecture**: a crashing app never takes the desktop down; each
   app can be built, installed and replaced independently
 - **D-Bus coordination**: an app's name is its D-Bus service name `com.pgsapp.<id>`;
   foreground/background switching and key-focus handover are handled via D-Bus calls
-- **Shared core library**: apps with identical LVGL configuration share one
-  `libpgs_core_*.so`; executables are only ~100 KB
+- **Shared core library**: apps pin a release and LVGL profile; shared libraries coexist
+  in `/usr/lib/pgs/libs/pgs_core/<version>/`
 - **Key / touch / mouse input**: DRM input devices (libinput + xkbcommon keyboard
   mapping)
 - **App metadata**: `info.json` carries localized names and icons, scanned by the

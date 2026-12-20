@@ -3,7 +3,7 @@
 bool usb_test_enabled(const settings_model_t * m)
 {
     /* A probe only describes the applied configuration, never a draft. */
-    return usb_configuring(&m->usb) && m->backend->ping_usb && usb_network_enabled(m) && !usb_config_dirty(m);
+    return usb_configuring(&m->usb) && m->backend->ping_usb && usb_can_configure(m) && !usb_config_dirty(m);
 }
 
 void usb_test_reset(settings_model_t * m)
@@ -30,21 +30,21 @@ static void begin_step(settings_model_t * m)
 
 void usb_progress_start(settings_model_t * m, bool test_only)
 {
+    if(!usb_can_configure(m)) return;
     settings_usb_t * u = &m->usb;
     usb_flow_t * f     = &u->flow;
-    bool enabled       = usb_network_enabled(m);
     *f                 = (usb_flow_t){.test_only = test_only};
     u->error           = NULL;
     /* These stages preview a gadget restart; the UI never controls USB. */
     if(!test_only) {
-        if(enabled && u->draft.mode != m->data.usb_network.mode) {
+        if(u->draft.mode != m->data.usb_network.mode) {
             f->steps[f->count++] = USB_STOP;
             f->steps[f->count++] = USB_ENUMERATE;
             f->steps[f->count++] = USB_CONNECT;
         }
         f->steps[f->count++] = USB_APPLY;
     }
-    if(enabled && m->backend->ping_usb) f->steps[f->count++] = USB_CHECK;
+    if(m->backend->ping_usb) f->steps[f->count++] = USB_CHECK;
     begin_step(m);
 }
 
@@ -91,7 +91,7 @@ bool usb_progress_tick(settings_model_t * m, uint32_t elapsed_ms)
     } else {
         if(f->elapsed_ms < f->duration_ms) return false;
         if(step == USB_APPLY) {
-            if(!m->backend->save_usb_network(&m->data, &u->draft)) {
+            if(!usb_can_configure(m) || !m->backend->save_usb_network(&m->data, &u->draft)) {
                 *f       = (usb_flow_t){0};
                 u->error = "设置未保存，请重试";
                 return true;

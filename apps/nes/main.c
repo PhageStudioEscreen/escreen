@@ -23,11 +23,7 @@ static void rom_event_cb(lv_event_t * event)
     if (code == LV_EVENT_CLICKED && target && lv_obj_get_user_data(target)) {
         const char * rom_path = (const char *)lv_obj_get_user_data(target);
         
-        FILE * f = fopen("/usr/share/pgs/apps/nes/current", "w");
-        if (f) {
-            fprintf(f, "%s", rom_path);
-            fclose(f);
-        }
+        pgs_save_selection(rom_path);
 
         setenv("PGS_NES_ROM", rom_path, 1);
         nes_app_request_stop();
@@ -56,8 +52,8 @@ static void rom_find(const char * dir_path)
             continue;
         }
 
-        char full_path[512];
-        lv_snprintf(full_path, sizeof(full_path), "%s/%s", dir_path, entry->d_name);
+        char full_path[PGS_PATH_MAX];
+        if(!pgs_path_join(full_path, dir_path, entry->d_name)) continue;
 
         if (stat(full_path, &statbuf) == 0 && S_ISREG(statbuf.st_mode)) {
             const char * ext = strrchr(entry->d_name, '.');
@@ -135,27 +131,11 @@ int main(void)
 
     pgs_backlist_init(lv_layer_top(), gback, back_key_cb);
     
-    rom_find("/userdata/nes");
-    rom_find("/usr/share/pgs/apps/nes/resources/roms");
-    
-    const char * rom_path = getenv("PGS_NES_ROM");
-    if (rom_path == NULL || *rom_path == '\0') {
-        FILE * f = fopen("/usr/share/pgs/apps/nes/current", "r");
-        if (f) {
-            static char selected_rom[512];
-            if (fgets(selected_rom, sizeof(selected_rom), f)) {
-                char * p = strchr(selected_rom, '\n');
-                if (p) *p = '\0';
-                rom_path = selected_rom;
-                setenv("PGS_NES_ROM", rom_path, 1);
-            }
-            fclose(f);
-        }
-    }
-    if (rom_path == NULL || *rom_path == '\0') {
-        rom_path = "/usr/share/pgs/apps/nes/resources/roms/Mario.nes";
-    }
-    
+    char path[PGS_PATH_MAX];
+    if (pgs_path_join(path, pgs_paths()->data, "roms")) rom_find(path);
+    rom_find("/userdata/nes"); /* Existing external imports. */
+    if (pgs_path_join(path, pgs_paths()->dir, "resources/roms")) rom_find(path);
+
     nes_app_init(lv_screen_active(), gmain, main_key_cb);
 
     lv_indev_set_group(pgs_get_keyboard(), gmain);

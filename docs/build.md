@@ -5,13 +5,14 @@ Buildroot 的集成方式。
 
 ## 构建框架组成
 
-构建系统是 CMake(经 n32h4_sdk 风格的封装),由三个部分组成:
+构建需要 CMake 3.19 或更高版本，以便直接解析和校验 JSON 清单。主要文件：
 
 | 文件 | 职责 |
 |---|---|
 | `Makefile`(顶层) | 薄封装:把 `CC` / `STAGING_DIR` / `PREFIX` 等变量转发给 CMake |
 | `cmake/cmake-ext.cmake` | 细粒度声明函数:`pgs_app_src()` / `pgs_app_inc()` / `pgs_core_src()` … 及 `*_glob`、`*_ifdef`/`*_ifndef` 功能开关变体 |
-| `cmake/pgs-config.cmake` | 工程配置:staging 头文件路径、编译选项、外部库清单、`pgs_app()` 与 `pgs_core_create()` 入口 |
+| `cmake/pgs-config.cmake` | 工程配置:staging 头文件路径、编译选项、外部库清单、`pgs_app()` 与安装清单 |
+| [pgs-runtime.cmake](../cmake/pgs-runtime.cmake) | 共享库版本、配置分组、归档库校验及运行时搜索路径 |
 
 源码归属遵循"谁使用谁声明":
 
@@ -24,8 +25,8 @@ Buildroot 的集成方式。
 一个典型的应用 `CMakeLists.txt`(`apps/nes/CMakeLists.txt` 摘要):
 
 ```cmake
-cmake_minimum_required(VERSION 3.13)
-if(NOT DEFINED PGS_CORE_LIB_FOR_APP)      # 独立构建时的引导
+cmake_minimum_required(VERSION 3.19)
+if(NOT DEFINED PGS_CONFIG_INCLUDED)      # 独立构建时的引导
     project(pgs_nes C)
     list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/../../cmake")
     include(pgs-config)
@@ -82,11 +83,32 @@ make install DESTDIR=$O/target
 
 | 安装路径 | 内容 |
 |---|---|
-| `/usr/bin/pgs_<app>` | 各应用可执行文件 |
-| `/usr/lib/libpgs_core_<组>.so` | 共享 core 库(见 [architecture.md](architecture.md)) |
-| `/usr/share/dbus-1/services/com.pgsapp.<app>.service` | D-Bus 服务描述 |
-| `/usr/share/pgs/menu/`、`/usr/share/pgs/apps/<app>/` | 图标、`info.json`、resources |
+| `/usr/lib/pgs/apps/<id>/` | 独立应用包：`pgs_<id>`、`info.json`、`icon.png`、`resources/` 和 `com.pgsapp.<id>.service` |
+| `/usr/lib/pgs/fonts/` | 所有应用共用的 OPPOSans 字体 |
+| `/usr/lib/pgs/libs/pgs_core/<版本>/` | 对应版本的共享 core，按 LVGL 配置区分 SONAME，详见[运行库](architecture.md#core-库分组机制) |
+| `/usr/share/dbus-1/services/com.pgsapp.<id>.service` | 指向包内服务文件的相对符号链接 |
+| `/userdata/pgs/apps/<id>/` | 运行时创建的用户配置、存档和日志，不属于安装包 |
 | `/usr/share/X11` | xkb 键盘布局数据 |
+
+下面的组件暂存目录用于开发与镜像集成。要生成可发布的 `.pgsapp`、`.pgslib` 和签名清单，使用[软件源发布工具](packages.md)。
+
+## 单应用升级与旧数据迁移
+
+在 `escreen/` 根目录执行：
+
+```sh
+source env.sh
+pgs bundle-setting   # 仅设置应用包与 D-Bus 注册链接
+pgs bundle-libs      # 仅当前构建选中的共享运行库
+```
+
+每个命令分别打印独立暂存目录，也可指定空的 `DESTDIR`。应用包不会携带其他应用、字体或共享库。首次安装或升级库时先部署所需的版本目录，再替换应用包；不要删除仍被旧应用依赖的版本。安装前缀在配置时确定，`DESTDIR` 仅用于暂存。
+
+所有应用在 `base/info.json` 的 `dependencies.pgs_core.version` 指定完整版本。若某个应用依赖的版本不是本份源码的版本，可用 `pgs PGS_CORE_ARCHIVE=/path/to/archive bundle-setting`。归档目录应包含 `pgs_core/<版本>/<精确 SONAME>`，可直接使用之前暂存的 `usr/lib/pgs/libs` 目录。缺件、错误 SONAME 或配置不匹配将阻止构建，不回退到别的版本。构建新镜像时应一起提供旧应用仍需要的归档。增量同步不会删除旧版库目录。
+
+**从旧版首次迁移**：先备份原数据，在旧系统仍可访问且 `/userdata` 已挂载时运行 [migrate-pgs-data.sh](../tools/migrate-pgs-data.sh)（例如将脚本复制到板端临时目录后用 `sh` 执行）。也可传入包含旧 `usr/` 与已挂载 `userdata/` 的绝对根目录在主机上迁移。脚本只复制桌面配置、主题选择、最高分、当前 ROM 和 SRAM 存档，转换旧选择路径，不删除原文件，也不覆盖已有新数据。刷写时保留用户分区或从备份恢复。仅重建 SDK 不能迁移实板数据。
+
+从未版本化的旧布局首次迁移时，需要同时更新桌面、全部应用、公共库、字体、D-Bus 注册链接和 `S32escreen`。随后升级时先确认目标库就绪，停止目标应用，将新目录放在同一文件系统的隐藏暂存目录，核对清单与入口后整体替换并保留旧包以便回滚。不要把用户目录放进应用包，也不要把新资源直接叠加到旧包。标准 D-Bus 链接目标不随版本变化。检查单独的应用包时，可给下方安装检查脚本传入 `--runtime-root <包含共享库的根文件系统>`。详见[路径字段和数据归属](architecture.md#应用元数据)。
 
 ## 独立目录构建(单应用)
 
@@ -101,12 +123,12 @@ cmake --build build
 ```
 
 原理:各应用 `CMakeLists.txt` 开头有 standalone 引导块——当未被顶层 include 时
-自行 `project()` + `include(pgs-config)`,并即时创建本应用的 core 库。
+自行 `project()` + `include(pgs-config)`，单独构建时仍使用与镜像一致的版本化共享库。
 
 ## Buildroot 集成
 
 包定义在 SDK 内:`sdk/buildroot/package/pgs-escreen/pgs-escreen.mk`(generic-package)。
-它把交叉工具链参数传给上面的封装 Makefile:
+它按源码同步应用输入，先在临时目录安装，再逐包同步到生成的 target，移除包内废弃资源。旧版布局的对应文件保留在包构建目录的 `legacy.*` 下，不会重复打入新镜像。此操作不访问实板。交叉工具链参数如下：
 
 ```
 PGS_ESCREEN_MAKE_ARGS = CMAKE="$(HOST_DIR)/bin/cmake" CC="$(TARGET_CC)" \
@@ -118,6 +140,13 @@ PGS_ESCREEN_MAKE_ARGS = CMAKE="$(HOST_DIR)/bin/cmake" CC="$(TARGET_CC)" \
 ```sh
 cd sdk/buildroot
 make O=output/rockchip_rk3506_pgs ARCH=arm pgs-escreen-rebuild
+```
+
+在 `escreen/` 根目录可用[安装检查](../sim/tools/test_pgs_install.py)核对生成的目录、清单、可执行权限、服务链接和启动入口。迁移回归只使用临时目录，不改动指定的安装树：
+
+```sh
+python3 sim/tools/test_pgs_install.py ../sdk/buildroot/output/rockchip_rk3506_pgs/target \
+    menu helloworld keyboard setting flappybird sushi nes
 ```
 
 依赖的外部库由 `.mk` 的 `PGS_ESCREEN_DEPENDENCIES` 声明(host-cmake libdrm libpng

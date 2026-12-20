@@ -53,16 +53,7 @@ static bool input(settings_model_t * m, settings_key_t key)
     if(!b->backend) return key != NAV_BACK;
     const bt_flow_t * f = &b->state.flow;
     if(f->count) {
-        if(key == NAV_BACK) {
-            b->backend->cancel(&b->state);
-        } else if(key == NAV_ENTER && f->waiting && bt_valid_id(&b->state, f->id) &&
-                  (b->state.simulated || b->state.devices[f->id].pairing == BT_COMPARE)) {
-            b->backend->confirm(&b->state);
-            b->resumed = true;
-        } else if(key == NAV_ENTER && f->failed) {
-            b->backend->cancel(&b->state);
-            bt_detail_input(b, NAV_ENTER);
-        }
+        bt_progress_input(b, key);
         return true;
     }
     if(b->page == BT_EDIT_NAME) {
@@ -84,9 +75,7 @@ static bool tick(settings_model_t * m, uint32_t elapsed_ms)
     const bt_flow_t * f = &b->state.flow;
     int target          = f->id;
     bool busy           = f->count && f->step < f->count;
-    bool changed        = b->backend->poll(&b->state, elapsed_ms);
-    if(!changed && !b->resumed) return false;
-    b->resumed = false;
+    if(!bt_poll(b, elapsed_ms)) return false;
     /* A scan may complete under the local settings page. Do not recreate
      * the editor (and lose its unsaved text); rebuild on return instead. */
     if(b->page == BT_EDIT_NAME) return false;

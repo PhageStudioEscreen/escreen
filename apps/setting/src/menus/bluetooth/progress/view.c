@@ -2,6 +2,15 @@
 
 #include <stdio.h>
 
+bool bt_progress_key(settings_key_t key)
+{
+    const bt_flow_t * f = &setting_ui.model.bt.state.flow;
+    if(!f->count || f->failed || key == NAV_BACK) return false;
+    /* Confirm the passkey without rebuilding the animated panel. */
+    if(f->waiting && key == NAV_ENTER) settings_input(&setting_ui.model, key);
+    return true;
+}
+
 static const char * result(bt_operation_t op)
 {
     switch(op) {

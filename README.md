@@ -9,11 +9,17 @@ RK3506 软硬件平台(Buildroot 根文件系统,DRM/KMS 显示)。
 session D-Bus 协调前后台切换;共享代码(LVGL + 公共模块)按 LVGL 配置自动分组,
 编译为共享库在应用间复用。
 
+每个应用（含桌面）独立安装在 `/usr/lib/pgs/apps/<id>/`，配置、存档等位于
+`/userdata/pgs/apps/<id>/`。安装包不写用户分区。旧设备升级前请先看
+[目录布局、单应用打包和旧数据迁移](docs/build.md#单应用升级与旧数据迁移)。
+
+默认启用官方 GitHub 软件源，可在设置页添加自定义软件源（GitHub 仓库）或离线安装本地包。应用发布采用签名软件源：`.pgsapp` 为应用包，`.pgslib` 为共享库包。见[打包、GitHub Releases、软件源、离线安装与回滚](docs/packages.md)。
+
 ## 特性
 
 - **多进程架构**:应用崩溃不影响桌面;单个应用可独立编译、安装、替换
 - **D-Bus 进程协调**:应用名即 D-Bus 服务名 `com.pgsapp.<id>`,前台/后台切换、按键焦点移交
-- **共享 core 库**:相同 LVGL 配置的应用共用一个 `libpgs_core_*.so`,可执行文件仅百余 KB
+- **共享 core 库**:同版本、同 LVGL 配置的应用共用一个运行库。不同版本在 `/usr/lib/pgs/libs/pgs_core/<版本>/` 并存
 - **按键/触摸/鼠标输入**:DRM 输入设备(libinput + xkbcommon 键盘映射)
 - **应用描述元数据**:`info.json` 多语言名称/图标,由桌面进程扫描展示
 - **快速上手**:复制 `apps/template` 即可开始写新应用(见 [docs/new-app.md](docs/new-app.md))
@@ -69,7 +75,7 @@ make install DESTDIR=<rootfs>
 
 `PC_SIM` 构建分支用 SDL2 窗口替代 DRM/libinput,在 PC 上原生运行 menu 等应用,
 资源路径可通过环境变量覆盖(`PGS_SHARE_DIR` 指向 Buildroot target 的
-`usr/share/pgs` 即可显示真实应用列表和字体)。
+`usr/lib/pgs` 即可显示真实应用列表和字体；`PGS_DATA_DIR` 单独指定可写根目录)。
 
 ```sh
 make sim                                  # 主机构建 menu(默认 build-sim/)

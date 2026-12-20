@@ -635,14 +635,22 @@ int InfoNES_Cycle()
   InfoNES_MemorySet( (void *)wave_buffers[4], 0, 1470 );
 
   // Emulation loop
+  int saved_at_pause = 0;
   for (;;)
   {
     if (InfoNES_IsPaused()) {
+      /* MENU can terminate this process without another emulation cycle.
+       * Save once on the emulation thread, never from the UI thread. */
+      if (!saved_at_pause) {
+        SaveSRAM();
+        saved_at_pause = 1;
+      }
       if (InfoNES_ShouldQuit())
         return -1;
       usleep(5000);
       continue;
     }
+    saved_at_pause = 0;
     if (InfoNES_ShouldQuit())
       return -1;
     int nStep;

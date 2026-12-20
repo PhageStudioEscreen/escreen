@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=com.pgsapp.@app@
+Exec=@CMAKE_INSTALL_PREFIX@/@_bundle@/@PGS_APP_TARGET@

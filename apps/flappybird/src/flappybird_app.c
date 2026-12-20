@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/wait.h>
 
 #include "pgs_modules.h"
 #include "pgs_utils.h"
@@ -95,7 +96,6 @@ typedef struct {
     uint8_t * framebuffer;
 
     flappy_assets_t assets;
-    char asset_base[256];
     bool assets_loaded;
 
     flappy_state_t state;
@@ -119,61 +119,38 @@ static flappy_app_t g_app;
 
 static void flappy_log(const char * fmt, ...);
 
-static const char * flappy_audio_root(void)
-{
-    return "/usr/share/pgs/apps/flappybird/resources/audio";
-}
-
 static void play_sound(const char * name)
 {
-    char path[320];
-    char cmd[384];
-    int rc;
+    char path[PGS_PATH_MAX], file[128];
+    lv_snprintf(file, sizeof(file), "resources/audio/%s", name);
+    if(!pgs_path_join(path, pgs_paths()->dir, file) || access(path, R_OK)) return;
 
-    lv_snprintf(path, sizeof(path), "%s/%s", flappy_audio_root(), name);
-    if (access(path, R_OK) != 0) {
-        flappy_log("audio missing: %s", path);
-        return;
+    /* Pass the resolved path as a positional argument, not shell source. */
+    pid_t child = fork();
+    if(child == 0) {
+        execl("/bin/sh", "sh", "-c", "aplay -q \"$1\" >/dev/null 2>&1 &", "sh", path, (char *)NULL);
+        _exit(127);
     }
-
-    lv_snprintf(cmd, sizeof(cmd), "aplay -q %s >/dev/null 2>&1 &", path);
-    rc = system(cmd);
-    flappy_log("audio play: %s rc=%d", path, rc);
-}
-
-static const char * flappy_best_path(void)
-{
-    return "/usr/share/pgs/apps/flappybird/best";
+    if(child > 0) waitpid(child, NULL, 0);
 }
 
 static void load_best_score(void)
 {
-    FILE * f = fopen(flappy_best_path(), "r");
-    if (!f) {
-        g_app.best_score = 0;
-        return;
-    }
-
-    if (fscanf(f, "%u", &g_app.best_score) != 1) {
-        g_app.best_score = 0;
-    }
-
-    fclose(f);
+    char * text = pgs_read_data("best");
+    if(!text || sscanf(text, "%u", &g_app.best_score) != 1) g_app.best_score = 0;
+    free(text);
 }
 
 static void save_best_score(uint32_t value)
 {
-    FILE * f = fopen(flappy_best_path(), "w");
-    if (!f) {
-        return;
-    }
-    fprintf(f, "%u", value);
-    fclose(f);
+    char text[16];
+    snprintf(text, sizeof(text), "%u", value);
+    pgs_write_data("best", text, strlen(text));
 }
 
 static void flappy_log(const char * fmt, ...)
 {
-    FILE * f = fopen("/root/flappybird.log", "a");
+    FILE * f = pgs_open_log("flappybird.log");
     if (!f) {
         return;
     }
@@ -193,19 +170,11 @@ static void key_event_cb(lv_event_t * event)
     }
 }
 
-static const char * get_asset_root(void)
-{
-    lv_snprintf(g_app.asset_base, sizeof(g_app.asset_base), "/usr/share/pgs/apps/flappybird/resources/assets");
-    flappy_log("assets base fixed: %s", g_app.asset_base);
-    return g_app.asset_base;
-}
-
 static const lv_image_dsc_t * load_png(const char * name)
 {
-    char path[320];
-    const char * root = get_asset_root();
-
-    lv_snprintf(path, sizeof(path), "%s/%s", root, name);
+    char path[PGS_PATH_MAX], file[128];
+    lv_snprintf(file, sizeof(file), "resources/assets/%s", name);
+    if(!pgs_path_join(path, pgs_paths()->dir, file)) return NULL;
     flappy_log("load png: %s", path);
     return pgs_libpng_decode(path);
 }

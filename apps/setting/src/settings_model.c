@@ -19,6 +19,7 @@ void settings_init(settings_model_t * m)
 
 uint8_t settings_number(const settings_model_t * m, setting_id_t key)
 {
+    if(key >= KEY_MIC_GAIN && key <= KEY_MIC_NOISE_REDUCTION) return mic_control_value(m, mic_settings_device(m), key);
     return m->editing && m->edit_key == key ? m->draft : m->data.values[key].number;
 }
 
@@ -28,12 +29,18 @@ const char * settings_text(const settings_model_t * m, setting_id_t key)
     return text ? text : "--";
 }
 
+static const char * choice_label(const settings_item_t * item, unsigned value)
+{
+    if(item->kind == ITEM_DURATION) return value <= item->maximum ? item->durations[value].label : "--";
+    return value < CHOICE_LIMIT && item->options[value] ? item->options[value] : "--";
+}
+
 const char * settings_choice(const settings_model_t * m, settings_page_t page, setting_id_t key)
 {
     unsigned value = settings_number(m, key);
     for(int i = 0; i < TILE_COUNT; i++) {
         const settings_item_t * item = settings_pages[page]->items[i];
-        if(item && item->key == key && value < CHOICE_LIMIT && item->options[value]) return item->options[value];
+        if(item && item->key == key) return choice_label(item, value);
     }
     return "--";
 }
@@ -66,9 +73,10 @@ const char * settings_value(const settings_model_t * m, int index, char scratch[
     settings_item_t item = settings_item(m, index);
     unsigned value       = settings_number(m, item.key);
     switch(item.kind) {
-        case ITEM_LEVEL: return settings_percent(value, scratch);
+        case ITEM_LEVEL: return settings_percent(settings_clamp_level(&item, value), scratch);
         case ITEM_TOGGLE: return value ? "开启" : "关闭";
-        case ITEM_CHOICE: return value < CHOICE_LIMIT && item.options[value] ? item.options[value] : "--";
+        case ITEM_DURATION:
+        case ITEM_CHOICE: return choice_label(&item, value);
         default: return item.options[0] ? item.options[0] : "--";
     }
 }
@@ -107,6 +115,8 @@ static void edit_input(settings_model_t * m, settings_key_t key)
         if(item.kind == ITEM_LEVEL) {
             int next = m->draft + step * item.step;
             if(next >= item.minimum && next <= item.maximum) m->draft = next;
+        } else if(item.kind == ITEM_DURATION) {
+            m->draft = settings_cycle(m->draft, item.maximum + 1, step);
         } else {
             int count = 0;
             while(count < CHOICE_LIMIT && item.options[count]) count++;

@@ -10,12 +10,12 @@
  │  pgs_menu (桌面)     │◄───────────────────────────►│  pgs_<app> (应用)    │
  │  com.pgsapp.menu    │                              │  com.pgsapp.<id>    │
  └─────────┬───────────┘                              └─────────┬───────────┘
-           │  扫描 /usr/share/pgs/{menu,apps/*}/info.json        │
+           │  扫描 /usr/lib/pgs/apps/*/info.json                │
            │  展示应用列表(图标 + 本地化名称)                    │
            └── pgs_dbus_method_call() 通知目标应用前台/后台 ──────┘
 ```
 
-- **桌面进程** `pgs_menu`:扫描 `/usr/share/pgs/menu` 与 `/usr/share/pgs/apps/<id>/`
+- **桌面进程** `pgs_menu`:扫描 `/usr/lib/pgs/apps/<id>/`（跳过自身、隐藏目录和不完整的包）
   下的 `info.json`,`index` 字段排序、`name` 字段按语言显示;用户选中某应用后,
   通过 D-Bus 方法调用通知该应用的进程。
 - **应用进程**:每个应用是一个独立可执行文件 `pgs_<app>`,启动后调用
@@ -45,21 +45,42 @@
 
 ## 应用元数据
 
-每个应用 `base/` 目录下有三个描述文件,安装后进入 `/usr/share/pgs/apps/<id>/`:
+每个应用的 `base/info.json`、`base/icon.png` 与可执行文件、资源和生成的 D-Bus 服务描述一起安装到 `/usr/lib/pgs/apps/<id>/`。以键盘为例：
 
 ```jsonc
-// info.json - 桌面列表展示用
+// base/info.json - 应用和共享库版本各自独立
 {
+  "id": "keyboard",
+  "description": { "en": "Keyboard status and themes", "zh-cn": "键盘状态与主题" },
   "name": { "en": "keyboard", "zh-cn": "键盘主题" },  // 本地化名称
   "index": 1,                                        // 排序
   "author": "egahp",
   "version": "0.1.0",
   "package": "com.pgsapp.keyboard.service",
-  "paths": ["/usr/bin/pgs_keyboard", "/usr/share/pgs/apps/keyboard"]
+  "dependencies": { "pgs_core": { "version": "1.0.0" } },
+  "paths": {
+    "executable": "pgs_keyboard",
+    "config": "current",
+    "defaults": "resources/default.current"
+  }
 }
 ```
 
-加上 `icon.png`(列表图标)与 `com.pgsapp.<id>.service`(D-Bus 激活描述)。
+[公共路径解析器](../utils/pgs_paths.c)用同一个目录 ID 解析桌面、应用进程和设置列表。目录名与 `id` 一致，只允许字母、数字、下划线，不以数字开头，长度不超过 100 字节。包名和入口必须分别匹配 `com.pgsapp.<id>.service` 和 `pgs_<id>`。已安装应用需有可执行入口；PC 源码预览可以读取 `base/info.json`。清单不再列出散落在系统各处的绝对路径。
+
+| 字段 | 相对哪个目录 | 用途 |
+| --- | --- | --- |
+| `paths.executable` | 应用包 | 可执行文件，与自动生成的 D-Bus 描述匹配 |
+| `paths.defaults` | 应用包 | 只读出厂配置模板，与用户配置格式一致。主题和 ROM 只用文本引用，不复制资源本体 |
+| `paths.hardware`（可选） | 应用包 | 只读硬件策略。例如设置应用的麦克风排除表，独立于用户配置 |
+| `paths.config` | 私有数据目录 | 主配置或选择记录，可包含子目录。无自定义选项的应用使用空 JSON 对象作为模板 |
+
+包根为 `$PGS_SHARE_DIR/apps/<id>`，可写根为 `$PGS_DATA_DIR/apps/<id>`，板端分别默认在 `/usr/lib/pgs` 和 `/userdata/pgs` 下。拒绝绝对配置路径、空段和 `.`、`..` 段。扫描清单和查看详情只读。应用启动时，如果用户配置缺失，才从本包的出厂模板创建独立文件；已有配置在升级和重启时保持原样。初始化用独占原子发布，普通保存用原子替换。用户分区未挂载时不向系统分区回写。公共字体、共享 core 和 D-Bus 注册链接都不计入单个应用的大小。
+
+- 桌面从私有 `config.json` 读取语言和上次应用，缺省用包内配置。子应用退出时只更新已有的桌面记录，不重建刚被清除的配置。
+- 键盘与 NES 的 `current` 用 `app:`、`data:` 前缀记录相对路径。新主题和 ROM 分别放在各自私有目录的 `themes/`、`roms/`；兼容原来的 `/userdata/themes`、`/userdata/nes` 外部导入目录，不计入私有数据。NES 存档写入 `saves/{bundle,user,external}/`，区分内置、私有与外部同名 ROM。
+- 飞扬的小鸟最高分写入私有 `best`。应用日志同样写入私有目录。设置的麦克风排除规则始终读取包内硬件策略。清除数据仅删除 `paths.config` 指向的普通文件，保留出厂配置、硬件策略、最高分、存档、导入内容与日志。下次启动按届时安装的模板初始化。
+- 单应用打包、旧格式首次切换见[构建指南](build.md#单应用升级与旧数据迁移)。
 
 ## 运行时公共设施
 
@@ -74,20 +95,11 @@
 
 ## core 库分组机制
 
-LVGL 的行为由编译期配置决定,配置不同的两棵 LVGL 树不能混进同一进程。构建系统
-因此按 `apps/<app>/src/lv_conf_self.h` 的内容(MD5)把应用分组:
+[运行库构建规则](../cmake/pgs-runtime.cmake)中 `PGS_CORE_VERSION` 标识本份源码的版本。应用清单中的 `dependencies.pgs_core.version` 指定它需要的**完整版本**，不从应用自身的 `version` 推导。即使只构建单个应用，也按同样的规则动态链接。
 
-- **多应用组** → 生成一个共享库 `libpgs_core_<代表应用>.so`(LVGL + modules +
-  utils),安装到 `/usr/lib`,组内所有应用动态链接它——可执行文件因此只有百余 KB,
-  运行时同组进程共享同一份代码页;
-- **单应用组** → core 直接静态链接进可执行文件(不产生 .so,单文件自包含);
-- 应用需要 LVGL demos(如 benchmark)时,在自己的 CMakeLists 里声明
-  `set(PGS_DEMOS_NEEDED 1)`,共享 core 会带上 `lvgl/demos/`。
+- 安装槽为 `/usr/lib/pgs/libs/pgs_core/<版本>/`。库名为 `libpgs_core_<配置标识>.so.<版本>`，配置标识来自公共与应用级 LVGL 配置文件和是否启用 demos，和应用顺序、构建子集无关。相同版本且配置一致的应用复用同一个库。
+- 构建时将精确 SONAME 写入安装清单的 `dependencies.pgs_core.soname`，同时写入应用 ELF 的 `DT_NEEDED`。搜索路径为 `$ORIGIN/../../libs/pgs_core/<版本>`；Buildroot 收尾时可将其转为对应板端绝对路径。不依赖全局 `LD_LIBRARY_PATH` 或可变的 latest 链接。
+- 桌面检查目标应用自己的库，不要求它与桌面同版本。缺少依赖的应用不会被启动；设置仍能列出其包。修改安装清单不能改变已链接的 ELF。
+- 发布不兼容修改时，升级源码库版本以及需要新库的应用的版本依赖。旧应用可继续使用原有槽。重建依赖旧版的应用时，提供与该应用头文件、目标架构和配置匹配的已发布库，不能把新库改名伪装成旧版。
 
-`lv_conf_self.h` 是叠加在 `apps/lv_conf.h` 基础配置之上的薄覆盖层(所有应用当前
-统一为 `LV_USE_SYSMON 0` + 5MB 文件读缓存),因此默认只产生**一个**
-`libpgs_core_menu.so`。修改任一应用的 `lv_conf_self.h` 会自动产生新分组,无需改
-构建代码。
-
-分组逻辑在顶层 `CMakeLists.txt`,core 库创建在 `cmake/pgs-config.cmake` 的
-`pgs_core_create()`。详见 [build.md](build.md)。
+构建、分包和回归步骤见[构建指南](build.md#单应用升级与旧数据迁移)。

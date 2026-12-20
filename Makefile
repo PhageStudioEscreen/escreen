@@ -11,6 +11,8 @@
 #     make <app>               build a single app, e.g. `make nes`,
 #                              `make menu` (configures only that app)
 #     make install             build, then install into DESTDIR (or /)
+#     make bundle-setting      stage only that app and its D-Bus link (no shared libraries)
+#     make bundle-libs         stage the exact shared runtime versions for PGS_APPS
 #     make clean               remove the whole build directory
 #     make clean <app>         remove just one app's artifacts, e.g. `make clean nes`
 #     make rebuild             clean + build
@@ -23,6 +25,7 @@
 #     BUILD_DIR              build directory             (default: build)
 #     CMAKE                  cmake executable            (default: cmake)
 #     PGS_APPS               space-separated app subset  (default: all)
+#     PGS_CORE_ARCHIVE       root of previously released pgs_core/<version>/ libraries
 #     PGS_JOBS               parallel build jobs         (default: physical cores)
 #
 #  Cross build example (as used by the Buildroot package):
@@ -76,7 +79,8 @@ endif
 CMAKE_ARGS   := -DCMAKE_INSTALL_PREFIX=$(PREFIX) \
                 -DCMAKE_C_COMPILER=$(CC) \
                 $(if $(STAGING_DIR),-DSTAGING_DIR=$(STAGING_DIR),) \
-                $(if $(PGS_APPS),-DPGS_APPS="$(PGS_APPS)",) \
+                $(if $(PGS_APPS),-DPGS_APPS="$(PGS_APPS)",-UPGS_APPS) \
+                $(if $(PGS_CORE_ARCHIVE),-DPGS_CORE_ARCHIVE:PATH="$(abspath $(PGS_CORE_ARCHIVE))",-UPGS_CORE_ARCHIVE) \
                 $(CROSS_ARGS)
 
 .PHONY: all configure build install install/strip clean rebuild pgs-size \
@@ -97,10 +101,10 @@ STAMP_FILE  := $(BUILD_DIR)/.pgs-configure.stamp
 STAMP_INPUT := $(CMAKE_ARGS) $(CMAKE) Makefile
 
 configure:
-	@if [ ! -f $(STAMP_FILE) ] || [ "$$(cat $(STAMP_FILE) 2>/dev/null)" != "$(STAMP_INPUT)" ]; then \
+	@set -e; if [ ! -f $(STAMP_FILE) ] || [ "$$(cat $(STAMP_FILE) 2>/dev/null)" != '$(STAMP_INPUT)' ]; then \
 		mkdir -p $(BUILD_DIR); \
 		( cd $(BUILD_DIR) && $(CMAKE) $(CURDIR) $(CMAKE_ARGS) ); \
-		echo "$(STAMP_INPUT)" > "$(STAMP_FILE)"; \
+		printf '%s\n' '$(STAMP_INPUT)' > "$(STAMP_FILE)"; \
 	fi
 
 build: configure
@@ -119,7 +123,7 @@ pgs-size:
 	if [ -n "$$size_tool" ]; then \
 	    printf "%-26s %8s %8s %8s %9s\n" "文件" "text" "data" "bss" "文件"; \
 	    printf "%-26s %8s %8s %8s %9s\n" "--------------------------" "--------" "--------" "--------" "---------"; \
-	    for f in $(BUILD_DIR)/bin/pgs_* $(BUILD_DIR)/libpgs_core_*.so; do \
+	    for f in $(BUILD_DIR)/bin/pgs_* $(BUILD_DIR)/libs/pgs_core/*/libpgs_core_*.so.*; do \
 	        [ -f "$$f" ] || continue; \
 	        set -- $$("$$size_tool" "$$f" | tail -1); \
 	        printf "%-26s %7dK %7dK %7dK %9s\n" \
@@ -127,17 +131,17 @@ pgs-size:
 	            "$$(du -h "$$f" | cut -f1)"; \
 	    done; \
 	    printf "%-26s %8s %8s %8s %9s\n" "--------------------------" "--------" "--------" "--------" "---------"; \
-	    total=$$(du -ch $(BUILD_DIR)/bin/pgs_* $(BUILD_DIR)/libpgs_core_*.so 2>/dev/null | tail -1 | cut -f1); \
+	    total=$$(du -ch $(BUILD_DIR)/bin/pgs_* $(BUILD_DIR)/libs/pgs_core/*/libpgs_core_*.so.* 2>/dev/null | tail -1 | cut -f1); \
 	    printf "%-26s %9s\n" "合计(文件占用)" "$${total:-0}"; \
 	else \
 	    printf "%-26s %9s\n" "文件" "尺寸"; \
 	    printf "%-26s %9s\n" "--------------------------" "---------"; \
-	    for f in $(BUILD_DIR)/bin/pgs_* $(BUILD_DIR)/libpgs_core_*.so; do \
+	    for f in $(BUILD_DIR)/bin/pgs_* $(BUILD_DIR)/libs/pgs_core/*/libpgs_core_*.so.*; do \
 	        [ -f "$$f" ] || continue; \
 	        printf "%-26s %9s\n" "$$(basename "$$f")" "$$(du -h "$$f" | cut -f1)"; \
 	    done; \
 	    printf "%-26s %9s\n" "--------------------------" "---------"; \
-	    total=$$(du -ch $(BUILD_DIR)/bin/pgs_* $(BUILD_DIR)/libpgs_core_*.so 2>/dev/null | tail -1 | cut -f1); \
+	    total=$$(du -ch $(BUILD_DIR)/bin/pgs_* $(BUILD_DIR)/libs/pgs_core/*/libpgs_core_*.so.* 2>/dev/null | tail -1 | cut -f1); \
 	    printf "%-26s %9s\n" "合计(文件占用)" "$${total:-0}"; \
 	fi
 
@@ -149,15 +153,18 @@ pgs-size:
 #    make sim          configure + build only `menu` (host gcc, no STAGING_DIR)
 #    make sim-run      build, then launch it against the Buildroot rootfs copy
 #                      so the real app list/icons/font are shown:
-#                        PGS_SHARE_DIR=<rootfs>/usr/share/pgs
-#                        PGS_FONT_PATH=<rootfs>/usr/share/pgs/menu/resources/OPPOSans-M.ttf
+#                        PGS_SHARE_DIR=<rootfs>/usr/lib/pgs
+#                        PGS_FONT_PATH=<rootfs>/usr/lib/pgs/fonts/OPPOSans-M.ttf
 #
-#  Override the resource root:  make sim-run PGS_SHARE_DIR=/path/to/share/pgs
+#  Override the resource root:  make sim-run PGS_SHARE_DIR=/path/to/lib/pgs
 #  Any app can be simulated by passing PGS_APPS:  make sim PGS_APPS="menu setting"
 # =============================================================================
 SIM_BUILD_DIR ?= build-sim
 DEFAULT_SIM_APPS := menu
-SHARE_DIR ?= $(PWD)/../sdk/buildroot/output/rockchip_rk3506_pgs/target/usr/share/pgs
+SIM_INSTALLED_ROOT := $(CURDIR)/../sdk/buildroot/output/rockchip_rk3506_pgs/target/usr/lib/pgs
+SIM_FIRST_APP := $(firstword $(or $(PGS_APPS),$(DEFAULT_SIM_APPS)))
+SHARE_DIR ?= $(or $(PGS_SHARE_DIR),$(if $(wildcard $(SIM_INSTALLED_ROOT)/apps/$(SIM_FIRST_APP)/info.json),$(SIM_INSTALLED_ROOT),$(CURDIR)))
+PGS_DATA_DIR ?= $(CURDIR)/.sim-run/data
 
 # The simulator ALWAYS builds for this PC. Force the host compiler and drop
 # any cross-toolchain settings inherited from the command line - notably the
@@ -182,10 +189,11 @@ sim:
 	    CC=$(SIM_CC) STAGING_DIR= all
 
 sim-run: sim
-	@BIN=$(SIM_BUILD_DIR)/bin/pgs_$(or $(firstword $(or $(PGS_APPS),$(DEFAULT_SIM_APPS))),menu); \
+	@BIN=$(SIM_BUILD_DIR)/bin/pgs_$(SIM_FIRST_APP); \
 	if [ ! -x "$$BIN" ]; then echo "sim-run: $$BIN not built"; exit 1; fi; \
 	echo "sim-run: $$BIN (PGS_SHARE_DIR=$(SHARE_DIR))"; \
-	PGS_SHARE_DIR=$(SHARE_DIR) PGS_FONT_PATH=$(SHARE_DIR)/menu/resources/OPPOSans-M.ttf exec $$BIN
+	mkdir -p "$(CURDIR)/.sim-run"; \
+	PGS_SHARE_DIR="$(SHARE_DIR)" PGS_DATA_DIR="$(PGS_DATA_DIR)" PGS_SIM_BIN_DIR="$(abspath $(SIM_BUILD_DIR))/bin" exec "$$BIN"
 
 # Browser-accessible simulator (Xvfb + x11vnc + noVNC/websockify).
 # First-time setup needs root once:  sudo $(CURDIR)/sim/install-sim-deps.sh
@@ -208,6 +216,15 @@ install: build
 
 install/strip: build
 	@DESTDIR="$(DESTDIR)" $(MAKE) -C $(BUILD_DIR) install/strip $(JOBS_ARG)
+
+# Build in the image's normal core group, but stage only the named component.
+# A fresh directory keeps removed resources out of each update.
+bundle-%: configure
+	@$(MAKE) -C "$(BUILD_DIR)" $(JOBS_ARG) pgs_$*
+	@set -e; stage="$(DESTDIR)"; \
+	if [ -z "$$stage" ]; then stage=$$(mktemp -d "$(abspath $(BUILD_DIR))/bundle-$*.XXXXXXXX"); fi; \
+	DESTDIR="$$stage" $(CMAKE) -DCMAKE_INSTALL_COMPONENT=pgs_$* -P "$(BUILD_DIR)/cmake_install.cmake"; \
+	echo "Staged pgs_$*: $$stage"
 
 # clean           - remove the whole build directory
 # clean-<app>     - remove one app's artifacts, leaving the rest of the tree
@@ -236,9 +253,8 @@ $(foreach app,$(APPS),$(eval $(call PGS_APP_CLEAN,$(app))))
 rebuild: clean all
 
 # ---- single-app convenience targets, e.g. `make nes` ------------------------
-# Configures a tree containing only that app, so only its core library and
-# sources get compiled. Note: `make install` afterwards installs only that
-# app - use the default full build for a complete install.
+# Configures a tree containing only that app. To install the same subset,
+# pass PGS_APPS explicitly; bundle-<app> uses the image's normal core group.
 # The recipes run sequentially (.NOTPARALLEL) so combinations like
 # `make nes rebuild` do not race on nested builds.
 .NOTPARALLEL:

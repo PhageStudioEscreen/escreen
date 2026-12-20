@@ -25,14 +25,14 @@ typedef struct
     settings_model_t model;
     bool dirty, replace_text;
     lv_obj_t *home, *body, *title, *status, *text_input;
-    lv_obj_t *nav_keys, *enter_keys, *erase_keys;
+    lv_obj_t *nav_keys, *enter_keys, *erase_keys, *adjust_keys;
     lv_obj_t *hint_nav, *hint_enter, *hint_back;
 } settings_ui_t;
 
 extern settings_ui_t setting_ui;
 
-/* Only pages that need more than the tile renderer supply a view.
- * create/reset are optional for views with no long-lived controls. */
+/* Custom views only require show. Supply other hooks for persistent controls,
+ * text editing or incremental refreshes as needed. */
 typedef struct
 {
     void (*create)(lv_obj_t * root);
@@ -45,6 +45,7 @@ typedef struct
 
 extern const settings_view_t * const setting_views[PAGE_COUNT];
 void ui_footer(bool typing, bool busy);
+void ui_adjust_footer(bool multiple_rows);
 void ui_clickable(lv_obj_t * obj, lv_event_cb_t cb, int data);
 lv_obj_t * ui_box(lv_obj_t * parent, int x, int y, int width, int height, int radius, uint32_t color);
 lv_obj_t * ui_text_at(lv_obj_t * parent, const char * text, const lv_font_t * font, uint32_t color, lv_align_t align,
@@ -55,6 +56,7 @@ lv_obj_t * ui_key_face(lv_obj_t * parent, const char * label, const lv_font_t * 
 void ui_chrome(lv_obj_t * root);
 lv_obj_t * ui_icon(lv_obj_t * parent, int index, int cx, int cy, int pixels);
 void ui_detail_icon(lv_obj_t * parent, const char * asset, int cx, int cy, int pixels);
+void ui_file_icon(lv_obj_t * parent, const char * path, int cx, int cy, int pixels);
 void ui_create_home(lv_obj_t * root);
 void ui_show_home(void);
 void ui_press_home(bool pressed);

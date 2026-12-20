@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "settings_model.h"
+#include "menus/display/display.h"
 
 static settings_model_t m;
 static int writes;
@@ -13,6 +14,7 @@ static void load(settings_data_t * data)
 {
     data->values[KEY_DISPLAY_BRIGHTNESS].number = 30;
     data->values[KEY_USB_ENABLED].number        = 1;
+    data->values[KEY_USB_TETHERING].number      = 1;
     data->values[KEY_USB_STATUS].text           = "未连接";
 }
 
@@ -25,7 +27,8 @@ static bool poll_values(settings_data_t * data, uint32_t elapsed_ms)
 
 static bool write_value(settings_data_t * data, setting_id_t key, uint8_t value)
 {
-    assert(key == KEY_DISPLAY_BRIGHTNESS || key == KEY_USB_ADB || key == KEY_USB_ENABLED);
+    assert(key == KEY_DISPLAY_BRIGHTNESS || key == KEY_USB_ADB || key == KEY_USB_ENABLED || key == KEY_SOUND_VOLUME ||
+           key == KEY_SOUND_MUTE);
     writes++;
     if(reject) return false;
     data->values[key].number = value;
@@ -89,26 +92,21 @@ int main(void)
     assert(settings_tick(&m, 7));
     assert(!strcmp(settings_text(&m, KEY_BATTERY_LEVEL), "32%"));
     open_page(PAGE_DISPLAY);
-    key(NAV_ENTER);
-    key(NAV_RIGHT);
-    assert(settings_number(&m, KEY_DISPLAY_BRIGHTNESS) == 35);
-    assert(m.data.values[KEY_DISPLAY_BRIGHTNESS].number == 30 && writes == 0);
-    key(NAV_BACK);
-    assert(settings_number(&m, KEY_DISPLAY_BRIGHTNESS) == 30 && writes == 0);
-    key(NAV_ENTER);
-    key(NAV_RIGHT);
     reject = true;
-    key(NAV_ENTER);
-    assert(m.editing && m.write_failed && writes == 1 && m.data.values[KEY_DISPLAY_BRIGHTNESS].number == 30);
+    key(NAV_RIGHT);
+    assert(!m.editing && m.write_failed && writes == 1 && settings_number(&m, KEY_DISPLAY_BRIGHTNESS) == 30);
     reject = false;
-    key(NAV_ENTER);
+    key(NAV_RIGHT);
     assert(!m.editing && !m.write_failed && writes == 2 && m.data.values[KEY_DISPLAY_BRIGHTNESS].number == 35);
+    key(NAV_DOWN);
+    assert(m.tile == DISPLAY_OFF_TIME && writes == 2);
     key(NAV_BACK);
 
     open_page(PAGE_USB);
     char scratch[SETTINGS_SUMMARY_SIZE];
     assert(!strcmp(settings_summary(&m, scratch), "未连接"));
-    assert(!settings_select(&m, USB_CONFIG)); /* optional network provider not installed */
+    assert(usb_network_enabled(&m) && !usb_can_configure(&m)); /* optional network provider not installed */
+    assert(!settings_select(&m, USB_CONFIG));
     key(NAV_UP);
     assert(m.usb.focus == USB_SHARE); /* skip unavailable configuration */
     assert(settings_select(&m, USB_DEBUG));
@@ -131,6 +129,27 @@ int main(void)
     reject = false;
     key(NAV_ENTER);
     assert(!m.write_failed && writes == 8 && usb_enabled(&m) && settings_number(&m, KEY_USB_ADB));
+    key(NAV_BACK);
+
+    open_page(PAGE_SOUND);
+    assert(!m.bt.backend && sound_current_output(&m) == SOUND_LOCAL);
+    reject = true;
+    key(NAV_RIGHT);
+    assert(m.write_failed && writes == 9 && !settings_number(&m, KEY_SOUND_VOLUME));
+    assert(settings_select(&m, SOUND_MUTE));
+    key(NAV_ENTER);
+    assert(m.write_failed && writes == 10 && !settings_number(&m, KEY_SOUND_MUTE));
+    reject = false;
+    key(NAV_ENTER);
+    assert(!m.write_failed && writes == 11 && settings_number(&m, KEY_SOUND_MUTE));
+    assert(settings_select(&m, SOUND_OUTPUT));
+    key(NAV_ENTER);
+    assert(m.sound.picking && m.sound.count == 1 && m.sound.focus == SOUND_LOCAL);
+    assert(!settings_select(&m, 0) && !settings_select(&m, SOUND_LOCAL + 1));
+    key(NAV_SCAN);
+    key(NAV_DOWN);
+    key(NAV_ENTER);
+    assert(!m.sound.picking && !m.write_failed && m.tile == SOUND_OUTPUT);
     key(NAV_BACK);
 
     open_page(PAGE_WLAN);

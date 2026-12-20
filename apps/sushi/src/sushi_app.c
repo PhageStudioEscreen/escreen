@@ -93,10 +93,10 @@ static uint32_t sushi_timer_log_tick;
 static FILE * sushi_log_file;
 static int sushi_log_fd = -1;
 static int sushi_log_draw_count;
-static char sushi_sound_move[256];
-static char sushi_sound_select[256];
-static char sushi_bgm[256];
-static char sushi_bgm_gameover[256];
+static char sushi_sound_move[PGS_PATH_MAX];
+static char sushi_sound_select[PGS_PATH_MAX];
+static char sushi_bgm[PGS_PATH_MAX];
+static char sushi_bgm_gameover[PGS_PATH_MAX];
 static pid_t sushi_bgm_pid = -1;
 static pid_t sushi_sfx_pid = -1;
 static pid_t sushi_bgm_pgid = -1;
@@ -104,7 +104,7 @@ static pid_t sushi_bgm_pgid = -1;
 static void sushi_log(const char *fmt, ...)
 {
     if (sushi_log_file == NULL) {
-        sushi_log_file = fopen("/root/sushi.log", "a");
+        sushi_log_file = pgs_open_log("sushi.log");
         if (sushi_log_file == NULL) {
             return;
         }
@@ -122,27 +122,11 @@ static void sushi_log(const char *fmt, ...)
 
 static void sushi_audio_init(void)
 {
-    const char * base = pgs_get_path();
-    if (base == NULL || base[0] == '\0') {
-        base = "/usr/share/pgs/apps/sushi";
-    }
-    snprintf(sushi_sound_move, sizeof(sushi_sound_move), "%s/resources/gx_magicsushi_move.wav", base);
-    snprintf(sushi_sound_select, sizeof(sushi_sound_select), "%s/resources/gx_magicsushi_select.wav", base);
-    snprintf(sushi_bgm, sizeof(sushi_bgm), "%s/resources/gx_magicsushi_bgm.wav", base);
-    snprintf(sushi_bgm_gameover, sizeof(sushi_bgm_gameover), "%s/resources/gx_magicsushi_timeout.wav", base);
-
-    if (sushi_access(sushi_sound_move, R_OK) != 0) {
-        snprintf(sushi_sound_move, sizeof(sushi_sound_move), "/usr/share/pgs/apps/sushi/resources/gx_magicsushi_move.wav");
-    }
-    if (sushi_access(sushi_sound_select, R_OK) != 0) {
-        snprintf(sushi_sound_select, sizeof(sushi_sound_select), "/usr/share/pgs/apps/sushi/resources/gx_magicsushi_select.wav");
-    }
-    if (sushi_access(sushi_bgm, R_OK) != 0) {
-        snprintf(sushi_bgm, sizeof(sushi_bgm), "/usr/share/pgs/apps/sushi/resources/gx_magicsushi_bgm.wav");
-    }
-    if (sushi_access(sushi_bgm_gameover, R_OK) != 0) {
-        snprintf(sushi_bgm_gameover, sizeof(sushi_bgm_gameover), "/usr/share/pgs/apps/sushi/resources/gx_magicsushi_timeout.wav");
-    }
+    const char * base = pgs_paths()->dir;
+    pgs_path_join(sushi_sound_move, base, "resources/gx_magicsushi_move.wav");
+    pgs_path_join(sushi_sound_select, base, "resources/gx_magicsushi_select.wav");
+    pgs_path_join(sushi_bgm, base, "resources/gx_magicsushi_bgm.wav");
+    pgs_path_join(sushi_bgm_gameover, base, "resources/gx_magicsushi_timeout.wav");
 
     sushi_log("audio paths: move=%s", sushi_sound_move);
     sushi_log("audio paths: select=%s", sushi_sound_select);
@@ -202,9 +186,7 @@ static void sushi_play_loop(const char *path)
     sushi_bgm_pid = fork();
     if (sushi_bgm_pid == 0) {
         setpgid(0, 0);
-        char cmd[512];
-        snprintf(cmd, sizeof(cmd), "while true; do aplay -q '%s'; done", path);
-        execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+        execl("/bin/sh", "sh", "-c", "while true; do aplay -q \"$1\"; done", "sh", path, (char *)NULL);
         sushi_log("audio loop exec failed: %s", strerror(errno));
         _exit(0);
     }
@@ -213,12 +195,6 @@ static void sushi_play_loop(const char *path)
 
 static void sushi_signal_handler(int sig)
 {
-    if (sushi_log_fd < 0) {
-        sushi_log_file = fopen("/root/sushi.log", "a");
-        if (sushi_log_file) {
-            sushi_log_fd = fileno(sushi_log_file);
-        }
-    }
     if (sushi_log_fd >= 0) {
         char msg[64];
         int len = snprintf(msg, sizeof(msg), "signal %d\n", sig);
@@ -289,7 +265,7 @@ static void sushi_log_draw(const char *fmt, ...)
     sushi_log_draw_count++;
 
     if (sushi_log_file == NULL) {
-        sushi_log_file = fopen("/root/sushi.log", "a");
+        sushi_log_file = pgs_open_log("sushi.log");
         if (sushi_log_file == NULL) {
             return;
         }
@@ -442,34 +418,13 @@ static void sushi_timer_dispatch(lv_timer_t *timer)
 
 static void sushi_assets_load(void)
 {
-    const char * base = pgs_get_path();
-    char full[256];
+    char base[PGS_PATH_MAX], full[PGS_PATH_MAX];
+    if (!pgs_path_join(base, pgs_paths()->dir, "resources")) return;
     size_t count = sizeof(sushi_assets) / sizeof(sushi_assets[0]);
 
-    if (base == NULL || base[0] == '\0') {
-        base = "/usr/share/pgs/apps/sushi";
-    }
-
-    snprintf(full, sizeof(full), "%s/resources", base);
-    if (sushi_access(full, R_OK) != 0) {
-        base = "/usr/share/pgs/apps/sushi";
-    }
-
-    sushi_log("assets base=%s", base);
-
     for (size_t i = 0; i < count; i++) {
-        snprintf(full, sizeof(full), "%s/resources/%s", base, sushi_assets[i].file);
+        if (!pgs_path_join(full, base, sushi_assets[i].file)) continue;
         sushi_textures[sushi_assets[i].id] = pgs_libpng_decode(full);
-        if (sushi_textures[sushi_assets[i].id] == NULL) {
-            sushi_log("missing %s", full);
-            snprintf(full, sizeof(full), "%s/resources/%s", "/root/pgs/apps/sushi", sushi_assets[i].file);
-            sushi_textures[sushi_assets[i].id] = pgs_libpng_decode(full);
-        }
-        if (sushi_textures[sushi_assets[i].id] == NULL) {
-            sushi_log("missing %s", full);
-            snprintf(full, sizeof(full), "%s/resources/%s", "/usr/share/pgs/apps/sushi", sushi_assets[i].file);
-            sushi_textures[sushi_assets[i].id] = pgs_libpng_decode(full);
-        }
         if (sushi_textures[sushi_assets[i].id] == NULL) {
             sushi_log("failed %s", sushi_assets[i].file);
         } else {

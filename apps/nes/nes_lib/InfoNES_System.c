@@ -6,6 +6,8 @@
  * 	Start Date: 2003.04.19
  */
 
+#include <errno.h>
+#include "pgs_paths.h"
 #include "InfoNES_System.h"
 #if LV_USE_100ASK_NES != 0
 
@@ -145,7 +147,7 @@ static void *nes_audio_thread_fn(void *arg)
 
 #define DEBUG_PRINT(fmt, args...) \
     do { \
-        FILE *fp = fopen("/root/nes_debug.log", "a"); \
+        FILE *fp = pgs_open_log("nes_debug.log"); \
         if (fp) { \
             fprintf(fp, "[NES] " fmt, ##args); \
             fclose(fp); \
@@ -156,8 +158,11 @@ static void *nes_audio_thread_fn(void *arg)
 /*  ROM image file information                                       */
 /*-------------------------------------------------------------------*/
 
-char szRomName[ 256 ];
-char szSaveName[ 256 ];
+char szRomName[PGS_PATH_MAX];
+static char szSaveName[PGS_PATH_MAX];
+/* The least frequent escape byte occurs at most SRAM_SIZE / 256 times.
+ * Worst case: one tag byte plus two extra bytes for each escaped literal. */
+enum { SAVE_CAPACITY = 1 + SRAM_SIZE + 2 * (SRAM_SIZE / 256) };
 int nSRAM_SaveFlag;
 
 /*-------------------------------------------------------------------*/
@@ -245,7 +250,8 @@ WORD NesPalette[ 64 ]=
 int start_application(char *filename)
 {
   /* Set a ROM image name */
-  strcpy( szRomName, filename );
+  if (!filename || strlen(filename) >= sizeof(szRomName)) return 0;
+  strcpy(szRomName, filename);
 
   /* Load cassette */
   if(InfoNES_Load(szRomName)==0) {
@@ -275,75 +281,64 @@ int LoadSRAM()
  *    -1 : SRAM data couldn't be read
  */
 
-  //FILE *fp;
-  lv_fs_file_t rom;
-  unsigned char pSrcBuf[ SRAM_SIZE ];
-  unsigned char chData;
-  unsigned char chTag;
-  int nRunLen;
-  int nDecoded;
-  int nDecLen;
-  int nIdx;
-
-  // It doesn't need to save it
   nSRAM_SaveFlag = 0;
+  if (!ROM_SRAM) return 0;
 
-  // It is finished if the ROM doesn't have SRAM
-  if ( !ROM_SRAM )
+  /* Keep bundled and imported saves separate. Never open a package for writing. */
+  const char *name = strrchr(szRomName, '/');
+  name = name ? name + 1 : szRomName;
+  const char *ext = strrchr(name, '.');
+  if (!ext || ext == name) return -1;
+  const pgs_app_paths_t *paths = pgs_paths();
+  const char *source = "external";
+  size_t dir_len = strlen(paths->dir), data_len = strlen(paths->data);
+  if (!strncmp(szRomName, paths->dir, dir_len) && szRomName[dir_len] == '/') source = "bundle";
+  if (!strncmp(szRomName, paths->data, data_len) && szRomName[data_len] == '/') source = "user";
+  int len = snprintf(szSaveName, sizeof(szSaveName), "saves/%s/%.*s.srm", source, (int)(ext-name), name);
+  char path[PGS_PATH_MAX];
+  if (len < 0 || (size_t)len >= sizeof(szSaveName) || !pgs_data_file(path, szSaveName)) return -1;
+
+  FILE *file = fopen(path, "rb");
+  if (!file) {
+    if (errno != ENOENT) return -1;
+    nSRAM_SaveFlag = 1;
     return 0;
+  }
 
-  // There is necessity to save it
+  /* A truncated legacy file must neither partially replace SRAM nor be
+   * overwritten with a blank/new save when this cartridge is closed. */
+  unsigned char *encoded = malloc(SAVE_CAPACITY + 1 + SRAM_SIZE);
+  if (!encoded) {
+    fclose(file);
+    return -1;
+  }
+  unsigned char *decoded = encoded + SAVE_CAPACITY + 1;
+  size_t size = fread(encoded, 1, SAVE_CAPACITY + 1, file);
+  int failed = ferror(file);
+  fclose(file);
+  if (failed || !size || size > SAVE_CAPACITY) goto invalid_save;
+  size_t in = 1, out = 0;
+  while (in < size) {
+    unsigned char value = encoded[in++];
+    size_t count = 1;
+    if (value == encoded[0]) {
+      if (size - in < 2) goto invalid_save;
+      value = encoded[in++];
+      count = encoded[in++] + 1;
+    }
+    if (count > SRAM_SIZE - out) goto invalid_save;
+    memset(decoded + out, value, count);
+    out += count;
+  }
+  if (out != SRAM_SIZE) goto invalid_save;
+  memcpy(SRAM, decoded, SRAM_SIZE);
+  free(encoded);
   nSRAM_SaveFlag = 1;
-
-  // The preparation of the SRAM file name
-  strcpy( szSaveName, szRomName );
-  strcpy( strrchr( szSaveName, '.' ) + 1, "srm" );
-
-  /*-------------------------------------------------------------------*/
-  /*  Read a SRAM data                                                 */
-  /*-------------------------------------------------------------------*/
-  lv_fs_res_t res = lv_fs_open(&rom, szSaveName, LV_FS_MODE_RD);
-  /* Error Detection */
-  if (res != LV_FS_RES_OK) {
-      //fprintf(stderr, "Error: couldn't open file.\n");
-      printf("[Open Error]: couldn't open file!\n");
-      return -1;
-  }
-
-  lv_fs_read(&rom, &pSrcBuf, SRAM_SIZE, NULL);
-
-  lv_fs_close(&rom);
-
-  /*-------------------------------------------------------------------*/
-  /*  Extract a SRAM data                                              */
-  /*-------------------------------------------------------------------*/
-
-  nDecoded = 0;
-  nDecLen = 0;
-
-  chTag = pSrcBuf[ nDecoded++ ];
-
-  while ( nDecLen < 8192 )
-  {
-    chData = pSrcBuf[ nDecoded++ ];
-
-    if ( chData == chTag )
-    {
-      chData = pSrcBuf[ nDecoded++ ];
-      nRunLen = pSrcBuf[ nDecoded++ ];
-      for ( nIdx = 0; nIdx < nRunLen + 1; ++nIdx )
-      {
-        SRAM[ nDecLen++ ] = chData;
-      }
-    }
-    else
-    {
-      SRAM[ nDecLen++ ] = chData;
-    }
-  }
-
-  // Successful
   return 0;
+
+invalid_save:
+  free(encoded);
+  return -1;
 }
 
 /*===================================================================*/
@@ -361,9 +356,6 @@ int SaveSRAM()
  *    -1 : SRAM data couldn't be written
  */
 
-  //FILE *fp;
-    lv_fs_file_t rom;
-
   int nUsedTable[ 256 ];
   unsigned char chData;
   unsigned char chPrevData;
@@ -372,10 +364,12 @@ int SaveSRAM()
   int nEncoded;
   int nEncLen;
   int nRunLen;
-  unsigned char pDstBuf[ SRAM_SIZE ];
 
   if ( !nSRAM_SaveFlag )
     return 0;  // It doesn't need to save it
+
+  unsigned char *pDstBuf = malloc(SAVE_CAPACITY);
+  if (!pDstBuf) return -1;
 
   /*-------------------------------------------------------------------*/
   /*  Compress a SRAM data                                             */
@@ -385,7 +379,7 @@ int SaveSRAM()
 
   for ( nIdx = 0; nIdx < SRAM_SIZE; ++nIdx )
   {
-    ++nUsedTable[ SRAM[ nIdx++ ] ];
+    ++nUsedTable[ SRAM[ nIdx ] ];
   }
   for ( nIdx = 1, chTag = 0; nIdx < 256; ++nIdx )
   {
@@ -401,7 +395,7 @@ int SaveSRAM()
 
   chPrevData = SRAM[ nEncoded++ ];
 
-  while ( nEncoded < SRAM_SIZE && nEncLen < SRAM_SIZE - 133 )
+  while ( nEncoded < SRAM_SIZE )
   {
     chData = SRAM[ nEncoded++ ];
 
@@ -438,27 +432,9 @@ int SaveSRAM()
       pDstBuf[ nEncLen++ ] = chPrevData;
   }
 
-  /*-------------------------------------------------------------------*/
-  /*  Write a SRAM data                                                */
-  /*-------------------------------------------------------------------*/
-  // Open SRAM file
-  lv_fs_res_t res = lv_fs_open(&rom, szSaveName, LV_FS_MODE_WR);
-
-  /* Error Detection */
-  if (res != LV_FS_RES_OK) {
-      //fprintf(stderr, "Save Error: couldn't open file.\n");
-      printf("[Save Error]: couldn't open file!\n");
-      return -1;
-  }
-
-  // Write SRAM data
-  lv_fs_write(&rom, pDstBuf, nEncLen, NULL);
-
-  // Close SRAM file
-  lv_fs_close(&rom);
-
-  // Successful
-  return 0;
+  int saved = pgs_write_data(szSaveName, pDstBuf, nEncLen);
+  free(pDstBuf);
+  return saved ? 0 : -1;
 }
 
 /*===================================================================*/
@@ -488,7 +464,7 @@ int InfoNES_ReadRom( const char *pszFileName ) {
   //FILE *fp;
   lv_fs_file_t rom;
   uint32_t rn;
-  long file_size;
+  uint32_t file_size;
 
   /* Open ROM file */
   lv_fs_res_t res = lv_fs_open(&rom, pszFileName, LV_FS_MODE_RD);
@@ -511,8 +487,7 @@ int InfoNES_ReadRom( const char *pszFileName ) {
         return 8;
 	}
 
-  lv_fs_close(&rom);
-  lv_fs_open(&rom, pszFileName, LV_FS_MODE_RD | LV_FS_MODE_WR);
+  lv_fs_seek(&rom, 0, LV_FS_SEEK_SET);
 
 
   lv_fs_read(&rom, &NesHeader, sizeof(NesHeader), &rn);

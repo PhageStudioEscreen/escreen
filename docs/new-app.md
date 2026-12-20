@@ -20,7 +20,6 @@ apps/myapp/
 │   ├── pgs_app_myapp.c # UI 构建代码(pgs_app_myapp_init)
 │   └── pgs_app_myapp.h
 ├── base/
-│   ├── com.pgsapp.myapp.service   # D-Bus 服务描述
 │   ├── icon.png                    # 桌面列表图标
 │   └── info.json                   # 应用元数据
 ├── assets/             # LVGL 图片资源(*.c 由 LVGL 图片转换工具生成)
@@ -32,8 +31,8 @@ apps/myapp/
 编辑 `apps/myapp/CMakeLists.txt`——所有规则显式声明:
 
 ```cmake
-cmake_minimum_required(VERSION 3.13)
-if(NOT DEFINED PGS_CORE_LIB_FOR_APP)
+cmake_minimum_required(VERSION 3.19)
+if(NOT DEFINED PGS_CONFIG_INCLUDED)
     project(pgs_myapp C)
     list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/../../cmake")
     include(pgs-config)
@@ -55,26 +54,23 @@ pgs_app_src(src/pgs_app_myapp.c)
 
 ## 3. 注册元数据
 
-`base/` 下三个文件把改名后的标识替换掉:
-
-```ini
-# base/com.pgsapp.myapp.service
-[D-BUS Service]
-Name=com.pgsapp.myapp
-Exec=/usr/bin/pgs_myapp
-```
+修改 `base/info.json` 和 `base/icon.png`。D-Bus 服务文件由[公共模板](../cmake/pgs-app.service.in)按应用名和安装前缀生成，不再手写绝对路径。
 
 ```json
-// base/info.json
 {
+  "id": "myapp",
   "name": { "en": "myapp", "zh-cn": "我的应用" },
+  "description": { "en": "Example application", "zh-cn": "示例应用" },
   "index": 10,
   "author": "you",
   "version": "0.1.0",
   "package": "com.pgsapp.myapp.service",
-  "paths": ["/usr/bin/pgs_myapp", "/usr/share/pgs/apps/myapp"]
+  "dependencies": { "pgs_core": { "version": "1.0.0" } },
+  "paths": { "executable": "pgs_myapp", "config": "config.json", "defaults": "resources/defaults.json" }
 }
 ```
+
+程序及其资源统一安装在 `/usr/lib/pgs/apps/myapp/`，上面的配置文件对应 `/userdata/pgs/apps/myapp/config.json`。在 `resources/defaults.json` 中提供只读出厂模板（无偏好时可用 `{}`）。只把可重置的偏好写入用户配置，存档和日志另存。首次启动或用户清除配置后，下次启动自动初始化。调用 `pgs_lvgl_init("myapp")` 后，用 [pgs_paths()](../utils/pgs_paths.h) 获取目录，`pgs_read_config` / `pgs_write_config` 读写私有配置。包内资源只读，其他私有文件使用 `pgs_write_data`。详见[路径约定](architecture.md#应用元数据)。
 
 同时把 `src/pgs_app_myapp.c` 里的初始化函数改名为 `pgs_app_myapp_init()`
 并在 `main.c` 中调用(模板已按此命名组织,复制后全局替换 `template` → `myapp`
@@ -99,8 +95,11 @@ cd apps/myapp && cmake -B build . && cmake --build build
 ```
 
 要让 `make`(默认)或 Buildroot 镜像包含它,把应用名加进顶层
-`CMakeLists.txt` 的 `PGS_APPS` 默认值,并在 Buildroot 包的安装列表里补充
-(见 `sdk/buildroot/package/pgs-escreen/pgs-escreen.mk`)。
+`CMakeLists.txt` 的 `PGS_APPS` 默认值。需要 `make myapp` 快捷目标时也在顶层 `Makefile` 的 `APPS` 中登记。Buildroot 自动同步所选应用，无需另列安装文件。
+
+## 5. 发布应用
+
+`id` 必须与目录名一致，使用字母或下划线开头，后续可含数字。升级应增加数字三段 `version`。请从已安装的 ARM 树打包，不要直接打包此源码目录。见[签名发布和软件源指南](packages.md)。
 
 ## LVGL 配置说明
 
@@ -108,6 +107,6 @@ cd apps/myapp && cmake -B build . && cmake --build build
 - `src/lv_conf_self.h` 是应用级覆盖层,经 `apps/lv_conf.h` 末尾的
   `#include "lv_conf_self.h"` 生效;
 - 若你的应用与其它应用 `lv_conf_self.h` 内容不同,构建设统会自动为它单独分组
-  一个 core 库(SHARED 或单应用 STATIC),无需干预;
+  一个共享 core 库，无需干预；
 - 尽量**不要**改动 `lv_conf_self.h`——与其他应用保持一致可共用同一个
-  `libpgs_core_*.so`(见 [architecture.md](architecture.md))。
+  `libpgs_core_<配置标识>.so.<版本>`。清单中的精确依赖版本应与选用的源码或归档库匹配，详见[库分组机制](architecture.md#core-库分组机制)。

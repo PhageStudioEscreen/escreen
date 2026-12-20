@@ -1,11 +1,25 @@
 {
+  "id": "sushi",
   "name": {
     "en": "sushi",
     "zh-cn": "魔法寿司"
+  },
+  "description": {
+    "en": "Sushi matching puzzle.",
+    "zh-cn": "寿司主题的消除游戏。"
   },
   "index": 5,
   "author": "jq",
   "version": "0.1.0",
   "package": "com.pgsapp.sushi.service",
-  "paths": ["/usr/bin/pgs_sushi", "/usr/share/pgs/apps/sushi"]
+  "dependencies": {
+    "pgs_core": {
+      "version": "1.0.0"
+    }
+  },
+  "paths": {
+    "executable": "pgs_sushi",
+    "config": "config.json",
+    "defaults": "resources/defaults.json"
+  }
 }

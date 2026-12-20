@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """menu v2 运行素材生成器:极光视频背景 + 选中光环 + 渐隐分割线。
 
-产物写入 $PGS_SHARE_DIR/menu/resources/(默认指向 Buildroot target):
+产物写入 $PGS_SHARE_DIR/apps/menu/resources/(默认指向 Buildroot target):
   aurora_536x240.mp4    191 屏视频背景(无缝循环,H.264 baseline yuv420p)
   aurora_800x480.mp4    229 屏视频背景
   ring.png              选中卡光环(渐变描边+外发光,168x168 RGBA)
@@ -27,7 +27,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_SHARE = os.path.abspath(os.path.join(
-    HERE, "../../sdk/buildroot/output/rockchip_rk3506_pgs/target/usr/share/pgs"))
+    HERE, "../../sdk/buildroot/output/rockchip_rk3506_pgs/target/usr/lib/pgs"))
 
 # (x0, y0, x1, y1) 相对屏幕宽高;颜色为 v14 的 blob 色
 BLOBS = [
@@ -172,7 +172,7 @@ def make_divider(W, out_path, height=5, peak=170):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default=os.path.join(DEFAULT_SHARE, "menu/resources"))
+    ap.add_argument("--out", default=os.path.join(os.getenv("PGS_SHARE_DIR", DEFAULT_SHARE), "apps/menu/resources"))
     ap.add_argument("--fps", type=int, default=10)
     ap.add_argument("--seconds", type=int, default=24)
     args = ap.parse_args()

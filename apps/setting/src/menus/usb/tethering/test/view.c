@@ -4,12 +4,11 @@ void usb_network_status_show(void)
 {
     const settings_model_t * m = &setting_ui.model;
     const settings_usb_t * u   = &m->usb;
-    bool enabled               = usb_network_enabled(m);
     if(u->flow.step < u->flow.count) {
         if(u->flow.steps[u->flow.step] == USB_CHECK)
             ui_network_result(NET_PING_RUNNING);
         else
-            ui_network_status(enabled ? "正在配置" : "USB 网络已关闭", MUTED);
+            ui_network_status("正在配置", MUTED);
         return;
     }
     if(usb_configuring(u) && !u->flow.count) {
@@ -18,22 +17,19 @@ void usb_network_status_show(void)
             return;
         }
         if(usb_config_dirty(m)) {
-            const char * hint = !enabled                                    ? "未保存 · USB 网络已关闭"
-                                : u->draft.mode != m->data.usb_network.mode ? "未保存 · 保存后 USB 将短暂断开"
-                                : m->backend->ping_usb                      ? "未保存 · 保存后自动测试"
-                                                                            : "有未保存的更改";
+            const char * hint = u->draft.mode != m->data.usb_network.mode ? "未保存 · 保存后 USB 将短暂断开"
+                                : m->backend->ping_usb                    ? "未保存 · 保存后自动测试"
+                                                                          : "有未保存的更改";
             ui_network_status(hint, CONNECTED);
             return;
         }
     }
-    if(!enabled)
-        ui_network_status("USB 网络已关闭", MUTED);
-    else if(!m->backend->ping_usb)
+    if(!m->backend->ping_usb)
         ui_network_status("暂不支持网络测试", MUTED);
     else if(u->timed_out || m->data.usb_ping.state != NET_PING_IDLE)
         ui_network_result(u->timed_out ? NET_PING_NO_REPLY : m->data.usb_ping.state);
     else
-        ui_network_status("USB 网络已开启 · 尚未测试", MUTED);
+        ui_network_status("尚未测试", MUTED);
 }
 
 bool usb_progress_update(void)
@@ -51,9 +47,7 @@ bool usb_progress_update(void)
     const char * note = NULL;
     if(done) {
         message = f->test_only ? "测试完成" : "配置完成";
-        if(!usb_network_enabled(m))
-            note = "开启「使用电脑网络」后生效";
-        else if(m->usb.timed_out || m->data.usb_ping.state == NET_PING_NO_REPLY)
+        if(m->usb.timed_out || m->data.usb_ping.state == NET_PING_NO_REPLY)
             note = "请检查网络设置后重试";
         else if(m->data.usb_ping.state == NET_PING_UNAVAILABLE)
             note = "暂时无法测试，请稍后重试";
@@ -63,8 +57,6 @@ bool usb_progress_update(void)
         message = messages[f->steps[f->step]];
         if(checking)
             note = ui_network_check_note;
-        else if(!usb_network_enabled(m))
-            message = "正在保存网络配置";
         else if(f->steps[f->step] == USB_APPLY)
             note = m->usb.draft.value[IP_ADDRESS];
     }

@@ -1,0 +1,108 @@
+#!/usr/bin/python3 -I
+"""EScreen package manager for Buildroot or an explicitly staged root."""
+import argparse
+import http.client
+import os
+import signal
+import struct
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+here = Path(__file__).resolve().parent
+sys.path.insert(0, str(here if here.name == "tools" else here.parent / "lib/pgs/tools"))
+from pgs_pkg.client import Client
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=Path("/"), help="test rootfs (default: live EScreen)")
+    commands = parser.add_subparsers(dest="command", required=True)
+    sources = commands.add_parser("source", help="manage trusted publishers").add_subparsers(dest="action", required=True)
+    sources.add_parser("list")
+    add = sources.add_parser("add")
+    add.add_argument("id")
+    add.add_argument("url", help="https://.../index.json or local index.json path")
+    add.add_argument("--key", type=Path, required=True, help="independently verified Ed25519 public PEM")
+    add.add_argument("--priority", type=int, default=100, help="larger wins")
+    add.add_argument("--app", action="append", help="limit this source to an app ID; repeatable")
+    add.add_argument("--github", action="store_true", help="URL is a GitHub project rather than an index")
+    probe = sources.add_parser("inspect-github", help="preview a GitHub publisher without trusting it")
+    probe.add_argument("project")
+    probe.add_argument("--ui", action="store_true", help=argparse.SUPPRESS)
+    github = sources.add_parser("add-github", help="verify and add a GitHub repository")
+    github.add_argument("project")
+    github.add_argument("--priority", type=int)
+    github.add_argument("--name", help="display name; does not change the signed source ID")
+    github.add_argument("--id", help="expected signed source ID")
+    github.add_argument("--app", action="append")
+    trust = github.add_mutually_exclusive_group(required=True)
+    trust.add_argument("--key", type=Path, help="independently obtained public PEM")
+    trust.add_argument("--fingerprint", help="verified SHA-256 of the public key in DER format")
+    for sub in (probe, github):
+        sub.add_argument("--replace", help="replace this custom source after re-verifying the repository")
+    rename = sources.add_parser("rename")
+    rename.add_argument("id")
+    rename.add_argument("name")
+    priority = sources.add_parser("priority")
+    priority.add_argument("id")
+    priority.add_argument("value", type=int)
+    for action in ("enable", "disable", "remove"):
+        sources.add_parser(action).add_argument("id")
+    commands.add_parser("refresh", help="fetch and verify all enabled catalogs")
+    commands.add_parser("scan-local", help="list offline packages in /userdata/pgs/inbox")
+    local = commands.add_parser("install-local", help="install a signed .pgsapp without network access")
+    local.add_argument("id", metavar="FILE")
+    local.add_argument("--key", type=Path, help="explicit trusted publisher public key for this install only")
+    local.add_argument("--expect", help="pin the selected file digest")
+    local.add_argument("--inbox", action="store_true", help=argparse.SUPPRESS)
+    commands.add_parser("cache", help="measure reclaimable downloads by category")
+    clean = commands.add_parser("clean", help="clear only downloaded package files")
+    from pgs_pkg.cache import CATEGORIES
+    clean.add_argument("--category", choices=CATEGORIES, default="all")
+    commands.add_parser("rollback", help="swap with the previous installed version").add_argument("id")
+    mutations = [local]
+    for command in ("list", "download", "install", "upgrade"):
+        sub = commands.add_parser(command)
+        sub.add_argument("--source", help="select one enabled source")
+        sub.add_argument("--version", help="choose an exact numeric x.y.z release")
+        if command == "list":
+            sub.add_argument("--all-versions", action="store_true")
+            sub.add_argument("--updates", action="store_true")
+        else:
+            sub.add_argument("id")
+            if command != "download":
+                mutations.append(sub)
+            if command == "install":
+                sub.add_argument("--key", type=Path, help="explicit public key for a local file")
+            sub.add_argument("--offline", action="store_true", help="never download missing files")
+            sub.add_argument("--expect", help="only accept this exact package SHA-256")
+    for sub in mutations:
+        sub.add_argument("--allow-unofficial", action="store_true", help="accept native code from a non-official source")
+        sub.add_argument("--allow-downgrade", action="store_true", help="accept the risk of incompatible user data")
+    args = parser.parse_args()
+    if args.command == "install":
+        if args.id.endswith(".pgsapp"):
+            if args.source:
+                parser.error("--source is not used for offline files")
+            args.command, args.inbox = "install-local", False
+        elif args.key:
+            parser.error("--key is only valid with a local .pgsapp file")
+    if args.root.resolve() == Path("/"):
+        os.environ["PATH"] = "/usr/bin:/bin"
+    if args.command in ("refresh", "download", "scan-local") or getattr(args,"action",None) == "inspect-github":
+        # Let the context managers discard partial downloads before exiting.
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(130))
+    client = Client(args.root)
+    with client.locked():
+        client.run(args)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, TypeError, KeyError, struct.error, RuntimeError, subprocess.SubprocessError,
+            zipfile.BadZipFile, http.client.HTTPException) as exc:
+        sys.exit(f"pgs-pkg: {exc}")

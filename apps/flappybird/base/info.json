@@ -1,11 +1,25 @@
 {
+  "id": "flappybird",
   "name": {
     "en": "flappybird",
     "zh-cn": "飞扬的小鸟"
+  },
+  "description": {
+    "en": "Fly past obstacles and beat your high score.",
+    "zh-cn": "控制小鸟飞过障碍，挑战最高分。"
   },
   "index": 4,
   "author": "jq",
   "version": "0.1.0",
   "package": "com.pgsapp.flappybird.service",
-  "paths": ["/usr/bin/pgs_flappybird", "/usr/share/pgs/apps/flappybird"]
+  "dependencies": {
+    "pgs_core": {
+      "version": "1.0.0"
+    }
+  },
+  "paths": {
+    "executable": "pgs_flappybird",
+    "config": "config.json",
+    "defaults": "resources/defaults.json"
+  }
 }

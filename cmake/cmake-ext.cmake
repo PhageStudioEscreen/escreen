@@ -11,7 +11,7 @@
 #  1) Shared "core" code (lvgl + modules + utils).  Core libraries do not
 #     exist yet when module CMakeLists run, so these functions just RECORD
 #     into global registries; cmake/pgs-config.cmake later instantiates one
-#     `pgs_core_<group>` static library per unique LVGL configuration from
+#     versioned shared core per unique LVGL configuration from
 #     the registries.
 #
 #       pgs_core_src(a.c b.c)                      add source file(s)
@@ -58,7 +58,7 @@ function(pgs_resolve_paths out)
 endfunction()
 
 # -----------------------------------------------------------------------------
-# Core library registry (recorded now, consumed by pgs_core_create())
+# Core library registry (recorded now, consumed by pgs_link_core())
 # -----------------------------------------------------------------------------
 
 # Add source files to the shared core

@@ -556,7 +556,7 @@ struct keyboard_params * keyboard_params_parse(const char * json_path)
     }
 
     struct keyboard_params * params = lv_malloc(sizeof(struct keyboard_params));
-    if(!cjson_root) {
+    if(!params) {
         LV_LOG_WARN("malloc failed\n");
         goto err_parse;
     }
@@ -575,14 +575,14 @@ struct keyboard_params * keyboard_params_parse(const char * json_path)
             size_t dirPathLength = lastSlash - json_path;
             char * dirPath       = strdup(json_path);
             if(!dirPath) {
-                params->base = "/usr/share/pgs/themes/default";
+                goto err_malloc;
             } else {
                 dirPath[dirPathLength] = '\0';
                 params->base           = dirPath;
                 params->base_dynamic   = 1;
             }
         } else {
-            params->base = "/usr/share/pgs/themes/default";
+            params->base = ".";
         }
     }
 

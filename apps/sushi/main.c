@@ -27,7 +27,7 @@ extern void mmi_gx_magicsushi_key_5_release(void);
 
 static void sushi_main_log(const char *msg)
 {
-    FILE *f = fopen("/root/sushi.log", "a");
+    FILE *f = pgs_open_log("sushi.log");
     if (!f) {
         return;
     }
@@ -44,7 +44,7 @@ static void back_key_cb(uint32_t keycode);
 
 static void main_key_cb(uint32_t keycode)
 {
-    FILE *f = fopen("/root/sushi.log", "a");
+    FILE *f = pgs_open_log("sushi.log");
     if (f) {
         fprintf(f, "main key %u\n", (unsigned)keycode);
         fflush(f);
@@ -53,7 +53,6 @@ static void main_key_cb(uint32_t keycode)
     switch (keycode) {
         case LV_KEY_ESC:
             sushi_app_request_stop();
-            GFX_STOP_BACKGROUND_SOUND(0);
             lv_indev_set_group(pgs_get_keyboard(), gback);
             pgs_backlist_hidden(false, false);
             backlist_active = true;
@@ -71,7 +70,7 @@ static void evdev_init(void)
 {
     evdev_fd = open(evdev_path, O_RDONLY | O_NONBLOCK);
     if (evdev_fd < 0) {
-        FILE *f = fopen("/root/sushi.log", "a");
+        FILE *f = pgs_open_log("sushi.log");
         if (f) {
             fprintf(f, "evdev open failed %s errno=%d\n", evdev_path, errno);
             fflush(f);
@@ -82,7 +81,7 @@ static void evdev_init(void)
 
 static void evdev_handle_key(uint16_t code, int32_t value)
 {
-    FILE *f = fopen("/root/sushi.log", "a");
+    FILE *f = pgs_open_log("sushi.log");
     if (f) {
         fprintf(f, "ev key code=%u\n", (unsigned)code);
         fflush(f);
@@ -137,7 +136,6 @@ static void back_key_cb(uint32_t keycode)
 
 int main(void)
 {
-    sushi_main_log("main start");
     pgs_lvgl_init("sushi");
     sushi_main_log("after pgs_lvgl_init");
 

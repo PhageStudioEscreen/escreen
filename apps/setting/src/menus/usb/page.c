@@ -19,13 +19,13 @@ bool usb_network_enabled(const settings_model_t * m)
 
 bool usb_can_configure(const settings_model_t * m)
 {
-    return usb_enabled(m) && m->backend->save_usb_network != NULL;
+    return usb_network_enabled(m) && m->backend->save_usb_network != NULL;
 }
 
 static const char * summary(const settings_model_t * m, char scratch[SETTINGS_SUMMARY_SIZE])
 {
     if(!usb_enabled(m)) return "已关闭";
-    if(!usb_network_enabled(m) || !usb_can_configure(m)) return usb_status(m);
+    if(!usb_can_configure(m)) return usb_status(m);
     snprintf(scratch, SETTINGS_SUMMARY_SIZE, "%s · %s", usb_status(m), usb_platform(m->data.usb_network.mode));
     return scratch;
 }
@@ -43,7 +43,7 @@ static bool select_item(settings_model_t * m, int index)
     if(u->confirm) return ip_confirm_select(&u->confirm, index);
     if(index < 0 || index > USB_TEST || (index >= USB_WINDOWS) != usb_configuring(u)) return false;
     if(!usb_enabled(m) && index != USB_POWER) return false;
-    if(index == USB_CONFIG && !usb_can_configure(m)) return false;
+    if(index >= USB_CONFIG && !usb_can_configure(m)) return false;
     if(index == USB_TEST && !usb_test_enabled(m)) return false;
     if(index == USB_POWER && u->focus != USB_POWER) u->return_focus = u->focus;
     u->focus = index;
@@ -67,14 +67,18 @@ static bool input(settings_model_t * m, settings_key_t key)
     } else if(!usb_enabled(m) && (u->focus != USB_POWER || key != NAV_ENTER)) {
         return true;
     } else if(u->focus == USB_POWER && key == NAV_RIGHT) {
-        select_item(m, u->return_focus);
+        if(!select_item(m, u->return_focus)) u->focus = USB_SHARE;
     } else if(key == NAV_UP || key == NAV_DOWN) {
         int last = usb_can_configure(m) ? USB_CONFIG : USB_SHARE;
         if(key == NAV_UP)
             u->focus = u->focus <= USB_DEBUG ? last : u->focus - 1;
         else
-            u->focus = u->focus == last ? USB_DEBUG : u->focus + 1;
+            u->focus = u->focus >= last ? USB_DEBUG : u->focus + 1;
     } else if(u->focus == USB_CONFIG && (key == NAV_ENTER || key == NAV_RIGHT)) {
+        if(!usb_can_configure(m)) {
+            u->focus = USB_SHARE;
+            return true;
+        }
         u->draft = m->data.usb_network;
         u->focus = u->draft.mode == USB_ECM ? USB_MAC_LINUX : USB_WINDOWS;
     } else if(key == NAV_ENTER) {

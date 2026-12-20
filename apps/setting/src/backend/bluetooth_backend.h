@@ -37,6 +37,7 @@ typedef struct
     bt_pairing_t pairing;
     int rssi, battery; /* battery < 0: not reported */
     bool visible, paired, connected;
+    bool has_microphone; /* Capture service confirmed, not inferred from playback. */
 } bt_device_t;
 
 typedef enum { BT_IDLE, BT_SCANNING, BT_PAIR, BT_CONNECT, BT_DISCONNECT, BT_FORGET, BT_DISABLE } bt_operation_t;
@@ -75,6 +76,11 @@ static inline bool bt_is_audio(const bt_device_t * d)
 static inline bool bt_can_play(const bt_snapshot_t * s, int id)
 {
     return s->enabled && bt_valid_id(s, id) && s->devices[id].connected && bt_is_audio(&s->devices[id]);
+}
+
+static inline bool bt_can_capture(const bt_snapshot_t * s, int id)
+{
+    return s->enabled && bt_valid_id(s, id) && s->devices[id].connected && s->devices[id].has_microphone;
 }
 
 typedef struct

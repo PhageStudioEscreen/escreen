@@ -1,11 +1,26 @@
 {
+  "id": "setting",
   "name": {
     "en": "setting",
     "zh-cn": "设置"
+  },
+  "description": {
+    "en": "Manage connectivity, devices, sound, display and apps.",
+    "zh-cn": "管理网络、设备、声音、显示和应用。"
   },
   "index": 3,
   "author": "egahp",
   "version": "0.1.0",
   "package": "com.pgsapp.setting.service",
-  "paths": ["/usr/bin/pgs_setting", "/usr/share/pgs/apps/setting"]
+  "dependencies": {
+    "pgs_core": {
+      "version": "1.0.0"
+    }
+  },
+  "paths": {
+    "executable": "pgs_setting",
+    "config": "config.json",
+    "hardware": "resources/config.json",
+    "defaults": "resources/defaults.json"
+  }
 }

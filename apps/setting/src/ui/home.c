@@ -7,7 +7,7 @@ static lv_obj_t * cards[HOME_COUNT];
 static const lv_image_dsc_t * icons[HOME_COUNT];
 static int shown_home;
 static const lv_image_dsc_t * detail_image;
-static const char * detail_asset;
+static char detail_path[PGS_PATH_MAX];
 
 /* Decode the Figma exports once. Scale the transparent icon and its dark
  * plate together, around the center, like the menu launcher. */
@@ -40,25 +40,31 @@ static void release_detail_icon(void)
         lv_image_cache_drop(detail_image);
         pgs_libpng_free(detail_image);
     }
-    detail_image = NULL;
-    detail_asset = NULL;
+    detail_image   = NULL;
+    detail_path[0] = 0;
 }
 
 /* The previous body is gone before the next detail is built. Cache one
- * decoded 96x96 image (36 KiB), not a full set of peripheral textures. */
-void ui_detail_icon(lv_obj_t * parent, const char * asset, int cx, int cy, int pixels)
+ * decoded 96x96 image (36 KiB) for both peripheral and application icons. */
+void ui_file_icon(lv_obj_t * parent, const char * path, int cx, int cy, int pixels)
 {
-    if(asset && (!detail_asset || strcmp(asset, detail_asset))) {
+    if(path && *path && strcmp(path, detail_path)) {
         release_detail_icon();
-        char path[512];
-        int len = snprintf(path, sizeof(path), "%s/apps/setting/resources/icons/%s", pgs_share_dir(), asset);
-        if(len > 0 && (size_t)len < sizeof(path)) detail_image = pgs_libpng_decode(path);
+        int len = snprintf(detail_path, sizeof(detail_path), "%s", path);
+        if(len > 0 && (size_t)len < sizeof(detail_path)) detail_image = pgs_libpng_decode(path);
         if(detail_image && (detail_image->header.w != ICON_SIZE || detail_image->header.h != ICON_SIZE))
             release_detail_icon();
-        detail_asset = asset;
     }
     int index = setting_ui.model.home;
-    icon_plate(parent, index, cx, cy, pixels, asset && detail_image ? detail_image : icons[index]);
+    icon_plate(parent, index, cx, cy, pixels, path && *path && detail_image ? detail_image : icons[index]);
+}
+
+void ui_detail_icon(lv_obj_t * parent, const char * asset, int cx, int cy, int pixels)
+{
+    char name[256], path[PGS_PATH_MAX];
+    int len = asset ? snprintf(name, sizeof(name), "resources/icons/%s", asset) : 0;
+    bool ok = len > 0 && (size_t)len < sizeof(name) && pgs_path_join(path, pgs_paths()->dir, name);
+    ui_file_icon(parent, ok ? path : NULL, cx, cy, pixels);
 }
 
 static void home_scale(void * obj, int32_t scale)
@@ -82,12 +88,15 @@ static void animate_card(lv_obj_t * card, int scale, unsigned duration)
 
 void ui_create_home(lv_obj_t * root)
 {
-    char path[512];
+    char name[256], path[PGS_PATH_MAX];
     setting_ui.home = ui_box(root, 0, BODY_Y, 536, BODY_H, 0, NO_FILL);
     for(int i = 0; i < HOME_COUNT; i++) {
-        snprintf(path, sizeof(path), "%s/apps/setting/resources/icons/settings-%s.png", pgs_share_dir(),
-                 settings_pages[settings_home[i]]->icon);
-        icons[i] = pgs_libpng_decode(path);
+        const char * icon = settings_pages[settings_home[i]]->icon;
+        /* A menu can reuse a bundled icon from a subdirectory. */
+        int len  = snprintf(name, sizeof(name),
+                           strchr(icon, '/') ? "resources/icons/%s" : "resources/icons/settings-%s.png", icon);
+        bool ok  = len > 0 && (size_t)len < sizeof(name) && pgs_path_join(path, pgs_paths()->dir, name);
+        icons[i] = ok ? pgs_libpng_decode(path) : NULL;
         int x    = 60 + 104 * (i % HOME_COLUMNS);
         int y    = 41 + 88 * (i / HOME_COLUMNS);
         cards[i] = ui_icon(setting_ui.home, i, x, y, 64);

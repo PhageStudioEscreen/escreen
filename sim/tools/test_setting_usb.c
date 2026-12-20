@@ -17,6 +17,7 @@ static uint32_t probe_ms;
 /* Count commits and drive the existing async contract without starting ping. */
 static bool save_network(settings_data_t * data, const usb_network_t * config)
 {
+    assert(data->values[KEY_USB_ENABLED].number && data->values[KEY_USB_TETHERING].number);
     saves++;
     return !reject_save && settings_default_backend.save_usb_network(data, config);
 }
@@ -154,6 +155,7 @@ static void switches(void)
     enter();
     check_initial_network();
     assert(!strcmp(settings_item(&m, USB_DEBUG).label, "USB 调试"));
+    assert(!strcmp(settings_item(&m, USB_SHARE).label, "USB共享网络"));
     assert(!strcmp(settings_summary(&m, scratch), "已连接 · Windows"));
     assert(!settings_select(&m, USB_MASK) && !settings_select(&m, USB_SAVE + 1));
     key(NAV_ENTER);
@@ -162,10 +164,26 @@ static void switches(void)
     assert(!settings_number(&m, KEY_USB_ADB) && settings_number(&m, KEY_USB_MTP));
     assert(settings_number(&m, KEY_USB_TETHERING));
     click(USB_SHARE);
-    assert(!settings_number(&m, KEY_USB_TETHERING));
+    assert(!usb_network_enabled(&m) && !usb_can_configure(&m));
     assert(!strcmp(settings_summary(&m, scratch), "已连接"));
     assert(!settings_number(&m, KEY_USB_ADB) && settings_number(&m, KEY_USB_MTP));
+    assert(!settings_select(&m, USB_CONFIG) && !settings_select(&m, USB_SAVE));
+    key(NAV_RIGHT);
+    key(NAV_SCAN);
+    assert(u->focus == USB_SHARE && !flow->count && !saves && !probes);
     key(NAV_DOWN);
+    assert(u->focus == USB_DEBUG); /* skip the disabled row in both directions */
+    key(NAV_UP);
+    assert(u->focus == USB_SHARE);
+    key(NAV_LEFT);
+    key(NAV_ENTER);
+    key(NAV_ENTER);
+    key(NAV_RIGHT);
+    assert(u->focus == USB_SHARE && !usb_can_configure(&m));
+    key(NAV_ENTER);
+    assert(usb_can_configure(&m) && !flow->count && !probes && !saves);
+    key(NAV_DOWN);
+    assert(u->focus == USB_CONFIG);
     key(NAV_RIGHT);
     assert(u->focus == USB_WINDOWS && !settings_select(&m, USB_DEBUG));
     key(NAV_RIGHT);
@@ -208,14 +226,17 @@ static void switches(void)
     key(NAV_DOWN);
     assert(u->focus == USB_SAVE);
     key(NAV_ENTER);
-    assert(flow->count == 1 && flow->steps[0] == USB_APPLY);
+    assert(flow->count == 5 && flow->steps[0] == USB_STOP);
     finish_save();
-    assert(!probes && saves == 1);
+    assert(probes == 1 && saves == 1);
     assert(u->focus == USB_CONFIG && net->mode == USB_ECM);
     assert(!strcmp(net->value[IP_ADDRESS], "192.168.8.1") && !strcmp(net->value[IP_MASK], "255.255.255.252"));
     assert(!strcmp(net->value[IP_ROUTER], "192.168.8.2") && !strcmp(net->value[IP_DNS], "1.1.1.1"));
-    assert(!settings_number(&m, KEY_USB_TETHERING)); /* can preconfigure without enabling */
     click(USB_SHARE);
+    assert(!settings_select(&m, USB_CONFIG) && m.data.usb_ping.state == NET_PING_IDLE);
+    assert(net->mode == USB_ECM && !strcmp(net->value[IP_ADDRESS], "192.168.8.1"));
+    click(USB_SHARE);
+    assert(usb_can_configure(&m) && probes == 1 && saves == 1);
     assert(!strcmp(settings_summary(&m, scratch), "已连接 · macOS / Linux"));
     key(NAV_BACK);
     enter();

@@ -14,10 +14,7 @@
 #       declare their OWN sources via pgs_core_*() (global registry)
 #    4. provides the entry-point functions used by the rest of the tree:
 #
-#       pgs_core_create(<group-representative-app> [DEMOS])
-#           instantiate the static core library for one LVGL configuration
-#           group: registry sources + LVGL tree (+ demos if DEMOS) compiled
-#           with apps/<app>/src on the include path.
+#       pgs_link_core(<target> <app> <version>) selects a pinned PGS runtime.
 #
 #       pgs_app(<name>)
 #           call as the FIRST line of an apps/<name>/CMakeLists.txt; creates
@@ -39,6 +36,12 @@ include(cmake-ext)
 
 # ---- tree root ------------------------------------------------------------------
 set(PGS_ROOT "${CMAKE_CURRENT_LIST_DIR}/..")
+set(PGS_INSTALL_ROOT "lib/pgs")
+
+# These fonts are used by every application, including standalone builds.
+# Keep them out of the launcher's private bundle and storage total.
+file(GLOB _fonts CONFIGURE_DEPENDS "${PGS_ROOT}/apps/menu/resources/OPPOSans-*.ttf")
+install(FILES ${_fonts} DESTINATION "${PGS_INSTALL_ROOT}/fonts")
 
 # ---- C standard and output layout -----------------------------------------------
 set(CMAKE_C_STANDARD 99)
@@ -202,90 +205,10 @@ get_property(PGS_REG_INCS GLOBAL PROPERTY PGS_REG_INCS)
 get_property(PGS_REG_DEFS GLOBAL PROPERTY PGS_REG_DEFS)
 get_property(PGS_REG_OPTS GLOBAL PROPERTY PGS_REG_OPTS)
 
-# =============================================================================
-#  pgs_core_create(<app> [DEMOS] [STATIC])
-#
-#  Creates the core library `pgs_core_<app>` for the LVGL configuration
-#  represented by apps/<app> (its src/lv_conf_self.h on the include path).
-#  Apps sharing a byte-identical lv_conf_self.h share one core library; the
-#  top level calls this once per unique configuration.
-#
-#  Default is SHARED: LVGL lives in one libpgs_core_<app>.so per configuration
-#  instead of being copied into every executable - less disk, and on target
-#  the code pages are shared by all processes using that configuration.
-#
-#  With STATIC the core is linked directly into the executables instead -
-#  use this for groups with only ONE app (no sharing benefit, and a
-#  self-contained single binary).
-# =============================================================================
-function(pgs_core_create app)
-    cmake_parse_arguments(ARG "DEMOS;STATIC" "" "" ${ARGN})
-    if(TARGET pgs_core_${app})
-        return()
-    endif()
+include(pgs-runtime)
 
-    set(_srcs ${PGS_REG_SRCS})
-    if(ARG_DEMOS)
-        # apps calling lv_demo_widgets() need the LVGL demo suite
-        file(GLOB_RECURSE _demos "${PGS_ROOT}/lvgl/demos/*.c")
-        list(APPEND _srcs ${_demos})
-    endif()
-
-    if(ARG_STATIC)
-        add_library(pgs_core_${app} STATIC ${_srcs})
-    else()
-        add_library(pgs_core_${app} SHARED ${_srcs})
-    endif()
-    target_include_directories(pgs_core_${app} PRIVATE
-        ${PGS_REG_INCS}
-        ${PGS_BASE_INCLUDES}
-        "${PGS_ROOT}/apps/${app}/src")
-    if(PGS_REG_DEFS)
-        target_compile_definitions(pgs_core_${app} PRIVATE ${PGS_REG_DEFS})
-    endif()
-    if(PGS_REG_OPTS)
-        target_compile_options(pgs_core_${app} PRIVATE ${PGS_REG_OPTS})
-    endif()
-    target_compile_options(pgs_core_${app} PRIVATE ${PGS_C_FLAGS})
-
-    # The library carries its own external-library dependencies (LVGL's ffmpeg
-    # backend, png bridge, dbus modules ... live inside it), so the libraries
-    # must be linked HERE, not only in the executables - otherwise their
-    # symbols would be unresolved at runtime.
-    target_link_directories(pgs_core_${app} PRIVATE ${PGS_STAGING_LINK_DIR})
-    target_link_options(pgs_core_${app} PRIVATE ${PGS_LINK_OPTIONS})
-    target_link_libraries(pgs_core_${app} ${PGS_EXTERNAL_LIBS})
-
-    if(ARG_STATIC)
-        # nothing to install: the core is linked into the executables
-    else()
-        # Install next to the executables: libpgs_core_<group>.so -> /usr/lib
-        install(TARGETS pgs_core_${app} LIBRARY DESTINATION lib)
-    endif()
-endfunction()
-
-# =============================================================================
-#  pgs_app(<name>)
-#
-#  First line of every apps/<name>/CMakeLists.txt.  Creates the EMPTY
-#  executable `pgs_<name>`: the app file must add its own main.c and include
-#  paths explicitly, e.g.
-#      pgs_app_src(main.c)
-#      pgs_app_inc(src)
-#  followed by any further pgs_app_*() decoration of the target.
-#
-#  Feature switches: an app file may `set(PGS_DEMOS_NEEDED 1)` right before
-#  calling pgs_app() to request the LVGL demo suite inside its core library.
-#
-#  Unified build:   the parent sets PGS_CORE_LIB_FOR_APP to the name of the
-#                   core library for this app's configuration group, plus
-#                   PGS_CORE_STATIC_FOR_APP when that group has a single app
-#                   (core linked directly, no .so).  Core libraries are
-#                   created after all app directories have been processed,
-#                   and linking by name is resolved at generate time.
-#                   Demos requests are collected globally.
-#  Standalone:      this function creates the core library immediately.
-# =============================================================================
+# pgs_app creates the executable. The app's own CMakeLists then supplies its
+# private sources, includes and compile options via pgs_app_*().
 function(pgs_app app)
     set(app_dir "${PGS_ROOT}/apps/${app}")
 
@@ -301,60 +224,61 @@ function(pgs_app app)
     target_link_options(${PGS_APP_TARGET} PRIVATE ${PGS_LINK_OPTIONS})
     target_link_directories(${PGS_APP_TARGET} PRIVATE ${PGS_STAGING_LINK_DIR})
 
-    if(DEFINED PGS_DEMOS_NEEDED AND PGS_DEMOS_NEEDED)
-        # record so the unified-build core creation can include lvgl/demos/
-        set_property(GLOBAL APPEND PROPERTY PGS_DEMOS_APPS "${app}")
+    set(_manifest "${app_dir}/base/info.json")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_manifest}")
+    file(READ "${_manifest}" _info)
+    string(JSON _id GET "${_info}" id)
+    string(JSON _entry GET "${_info}" paths executable)
+    string(JSON _service GET "${_info}" package)
+    string(JSON _config GET "${_info}" paths config)
+    if(NOT _id STREQUAL app OR NOT _entry STREQUAL PGS_APP_TARGET OR NOT _service STREQUAL "com.pgsapp.${app}.service")
+        message(FATAL_ERROR "${app}: manifest package or executable does not match the app ID")
     endif()
-
-    if(DEFINED PGS_CORE_LIB_FOR_APP)
-        # unified build: link by name (core target created right after this).
-        # Static groups need the target resolved explicitly ($<TARGET_NAME:...>)
-        # - a bare "pgs_core_x" string would otherwise become a -lpgs_core_x
-        # linker flag and fail, because no such shared/static file is named
-        # libpgs_core_x at link time.
-        if(DEFINED PGS_CORE_STATIC_FOR_APP AND PGS_CORE_STATIC_FOR_APP)
-            target_link_libraries(${PGS_APP_TARGET}
-                "$<TARGET_NAME:${PGS_CORE_LIB_FOR_APP}>" ${PGS_EXTERNAL_LIBS})
-        else()
-            target_link_libraries(${PGS_APP_TARGET}
-                ${PGS_CORE_LIB_FOR_APP} ${PGS_EXTERNAL_LIBS})
-        endif()
-    else()
-        # standalone build: create this app's core now (only this app compiles)
-        if(DEFINED PGS_DEMOS_NEEDED AND PGS_DEMOS_NEEDED)
-            pgs_core_create("${app}" DEMOS)
-        else()
-            pgs_core_create("${app}")
-        endif()
-        target_link_libraries(${PGS_APP_TARGET}
-            "pgs_core_${app}" ${PGS_EXTERNAL_LIBS})
+    if(_config STREQUAL "" OR _config MATCHES "(^/|//|/$|(^|/)[.][.]?(/|$))")
+        message(FATAL_ERROR "${app}: invalid private configuration path: ${_config}")
     endif()
+    string(JSON _version GET "${_info}" dependencies pgs_core version)
+    pgs_link_core("${PGS_APP_TARGET}" "${app}" "${_version}")
+    get_target_property(_soname "${PGS_APP_TARGET}" PGS_CORE_SONAME)
+    string(JSON _info SET "${_info}" dependencies pgs_core soname "\"${_soname}\"")
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/info.json" "${_info}\n")
 
-    # ---- install rules ---------------------------------------------------------
-    install(TARGETS ${PGS_APP_TARGET} RUNTIME DESTINATION bin)
-
-    if(EXISTS "${app_dir}/base/com.pgsapp.${app}.service")
-        install(FILES "${app_dir}/base/com.pgsapp.${app}.service"
-                DESTINATION share/dbus-1/services)
-    endif()
-
+    # All private payload belongs to one replaceable directory, even for menu.
+    # No install rule writes to the persistent user partition.
+    set(_bundle "${PGS_INSTALL_ROOT}/apps/${app}")
+    configure_file("${PGS_ROOT}/cmake/pgs-app.service.in" "${_service}" @ONLY)
+    install(TARGETS ${PGS_APP_TARGET} RUNTIME DESTINATION "${_bundle}" COMPONENT "${PGS_APP_TARGET}")
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/info.json" "${app_dir}/base/icon.png"
+            "${CMAKE_CURRENT_BINARY_DIR}/${_service}" DESTINATION "${_bundle}" COMPONENT "${PGS_APP_TARGET}")
+    set(_filters)
     if(app STREQUAL "menu")
-        set(_app_share "share/pgs/menu")
-    else()
-        set(_app_share "share/pgs/apps/${app}")
+        list(APPEND _filters PATTERN "OPPOSans-*.ttf" EXCLUDE)
     endif()
+    set(_configs defaults)
+    string(JSON _type ERROR_VARIABLE _missing TYPE "${_info}" paths hardware)
+    if(NOT _missing)
+        list(APPEND _configs hardware)
+    endif()
+    foreach(_kind IN LISTS _configs)
+        string(JSON _file GET "${_info}" paths "${_kind}")
+        if(NOT _file MATCHES "^resources/" OR _file MATCHES "(//|(^|/)[.][.]?(/|$))" OR
+           NOT EXISTS "${app_dir}/${_file}" OR IS_DIRECTORY "${app_dir}/${_file}" OR
+           IS_SYMLINK "${app_dir}/${_file}")
+            message(FATAL_ERROR "${app}: invalid paths.${_kind}: ${_file}")
+        endif()
+        list(APPEND _filters PATTERN "${_file}" PERMISSIONS OWNER_READ GROUP_READ WORLD_READ)
+    endforeach()
+    install(DIRECTORY "${app_dir}/resources" DESTINATION "${_bundle}" COMPONENT "${PGS_APP_TARGET}"
+            ${_filters})
 
-    set(_install_files)
-    if(EXISTS "${app_dir}/base/icon.png")
-        list(APPEND _install_files "${app_dir}/base/icon.png")
+    # CMake installs the link itself. Both the link and Exec= are independent
+    # of DESTDIR; the host staging path must never leak into a target image.
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/services")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E create_symlink
+        "../../../${_bundle}/${_service}" "${CMAKE_CURRENT_BINARY_DIR}/services/${_service}"
+        RESULT_VARIABLE _link_error)
+    if(_link_error)
+        message(FATAL_ERROR "Cannot create D-Bus registration for ${app}")
     endif()
-    if(EXISTS "${app_dir}/base/info.json")
-        list(APPEND _install_files "${app_dir}/base/info.json")
-    endif()
-    if(_install_files)
-        install(FILES ${_install_files} DESTINATION "${_app_share}")
-    endif()
-    if(IS_DIRECTORY "${app_dir}/resources")
-        install(DIRECTORY "${app_dir}/resources" DESTINATION "${_app_share}")
-    endif()
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/services/${_service}" DESTINATION share/dbus-1/services COMPONENT "${PGS_APP_TARGET}")
 endfunction()

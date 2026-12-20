@@ -97,8 +97,11 @@ int main(void)
         audio_player_start_list(mp3_list);
     } else {
         const char *mp3_path = getenv("PGS_MP3_PATH");
-        if (!mp3_path || !*mp3_path)
-            mp3_path = "/usr/share/pgs/apps/helloworld/resources/music.mp3";
+        static char bundled[PGS_PATH_MAX];
+        if (!mp3_path || !*mp3_path) {
+            pgs_path_join(bundled, pgs_paths()->dir, "resources/music.mp3");
+            mp3_path = bundled;
+        }
         audio_player_start(mp3_path);
     }
 

@@ -12,6 +12,10 @@ demo
 /build-sim/
 /build-asan/
 /.sim-run/
+/dist/
+*.pgsapp
+*.pgslib
+*.key
 /bin/
 
 # Linker output

@@ -49,8 +49,8 @@ bash sim/sim-web.sh stop >/dev/null 2>&1
 pkill -f pgs_menu 2>/dev/null
 sleep 1
 # 需要注入伪造状态时加前缀,如 PGS_FAKE_WIFI=MyWiFi / down
-PGS_SHARE_DIR=../sdk/buildroot/output/rockchip_rk3506_pgs/target/usr/share/pgs \
-PGS_FONT_PATH=../sdk/buildroot/output/rockchip_rk3506_pgs/target/usr/share/pgs/menu/resources/OPPOSans-M.ttf \
+PGS_SHARE_DIR=../sdk/buildroot/output/rockchip_rk3506_pgs/target/usr/lib/pgs \
+PGS_FONT_PATH=../sdk/buildroot/output/rockchip_rk3506_pgs/target/usr/lib/pgs/fonts/OPPOSans-M.ttf \
 bash sim/sim-web.sh start >/tmp/simweb.log 2>&1 &
 sleep 12
 readlink /proc/$(pgrep -f 'build-sim/bin/pgs_menu' | head -1)/exe   # 应无 "(deleted)"
@@ -64,11 +64,10 @@ LAN IP**:`http://<主机LAN IP>:6080/vnc.html?autoconnect=true`。
 - PC_SIM 下 `PGS_SIM_FFMPEG` cmake 默认已 ON;若关着则菜单背景视频编译为空、
   回退纯黑。历史上"背景消失"根因即此。
 - aurora mp4 源文件已归档进 `apps/menu/resources/`,`CMake install(DIRECTORY)`
-  自动装到 `/usr/share/pgs/menu/resources/`;清理 buildroot output 不会丢,
+  自动装到 `/usr/lib/pgs/apps/menu/resources/`;清理 buildroot output 不会丢,
   但**设备侧要用新素材必须重新 `make install` 到 target**(或重装 share)。
 - 屏幕上下缘的粉紫渐隐条是静态 PNG `divider_<W>.png`(`tools/make_menu_assets.py`
-  生成,**只落 buildroot target share、不进 git**)。设备侧同样需重新安装。
-  该素材不在仓库内,清理 buildroot output 会丢,需重新生成。
+  生成)，已和光环图一同纳入桌面资源。更新素材时用 `--out apps/menu/resources` 输出到源码包，再重新安装，避免下次同步丢失。
 
 ## 2. LVGL 9.2(本分支)API 陷阱
 

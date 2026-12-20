@@ -11,95 +11,6 @@
 #include "pgs_modules.h"
 #include "pgs_utils.h"
 
-#define PGS_MENU_CONFIG_PATH_PREFIX "/menu/resources/config.json"
-
-/* Share dir holding menu/ and apps/. The target installs everything under
- * /usr/share/pgs; on a PC the simulator can point PGS_SHARE_DIR at a rootfs
- * copy (e.g. the Buildroot output target) to preview real app lists. */
-const char * pgs_share_dir(void)
-{
-    static const char * cached = NULL;
-
-    if(cached == NULL) {
-        const char * env = getenv("PGS_SHARE_DIR");
-        cached           = (env && env[0]) ? env : "/usr/share/pgs";
-    }
-    return cached;
-}
-
-/* Full path of the menu config: share dir + suffix. A helper function
- * instead of a macro because C cannot concatenate a function call with a
- * string literal. */
-static char pgs_menu_config_path_buf[512];
-
-static const char * pgs_menu_config_path(void)
-{
-    snprintf(pgs_menu_config_path_buf, sizeof(pgs_menu_config_path_buf),
-             "%s" PGS_MENU_CONFIG_PATH_PREFIX, pgs_share_dir());
-    return pgs_menu_config_path_buf;
-}
-
-char * read_text_file(const char * path)
-{
-    FILE * file = fopen(path, "rb");
-    long size;
-    char * buffer;
-
-    if(file == NULL) {
-        return NULL;
-    }
-
-    if(fseek(file, 0, SEEK_END) != 0) {
-        fclose(file);
-        return NULL;
-    }
-
-    size = ftell(file);
-    if(size < 0) {
-        fclose(file);
-        return NULL;
-    }
-
-    if(fseek(file, 0, SEEK_SET) != 0) {
-        fclose(file);
-        return NULL;
-    }
-
-    buffer = malloc((size_t)size + 1);
-    if(buffer == NULL) {
-        fclose(file);
-        return NULL;
-    }
-
-    if(size > 0 && fread(buffer, 1, (size_t)size, file) != (size_t)size) {
-        free(buffer);
-        fclose(file);
-        return NULL;
-    }
-
-    buffer[size] = '\0';
-    fclose(file);
-
-    return buffer;
-}
-
-bool write_text_file(const char * path, const char * content)
-{
-    FILE * file = fopen(path, "wb");
-
-    if(file == NULL) {
-        return false;
-    }
-
-    if(fputs(content, file) == EOF) {
-        fclose(file);
-        return false;
-    }
-
-    fclose(file);
-    return true;
-}
-
 static const char * getenv_default(const char * name, const char * dflt)
 {
     return getenv(name) ?: dflt;
@@ -107,19 +18,24 @@ static const char * getenv_default(const char * name, const char * dflt)
 
 static void pgs_menu_clear_current(void)
 {
-    char * content = NULL;
-    cJSON * root = NULL;
-
-    content = read_text_file(pgs_menu_config_path());
-    if(content != NULL) {
-        root = cJSON_Parse(content);
+    /* A child returning to the launcher clears the launcher's selection,
+     * never the child's own configuration. */
+    pgs_app_paths_t * menu = malloc(sizeof(*menu));
+    if(!menu) return;
+    cJSON * info = pgs_load_manifest(menu, pgs_share_dir(), PGS_DBUS_MENU);
+    if(!info) {
+        free(menu);
+        return;
     }
-
-    if(root == NULL) {
-        root = cJSON_CreateObject();
-    }
-    if(root == NULL) {
-        free(content);
+    cJSON_Delete(info);
+    /* Settings may just have removed this configuration. Only the launcher
+     * itself may seed it on its next start. Never overwrite an invalid file. */
+    char * content = pgs_read_config(menu);
+    cJSON * root = content ? cJSON_ParseWithOpts(content, NULL, true) : NULL;
+    free(content);
+    if(!cJSON_IsObject(root)) {
+        cJSON_Delete(root);
+        free(menu);
         return;
     }
 
@@ -128,12 +44,12 @@ static void pgs_menu_clear_current(void)
 
     char * output = cJSON_Print(root);
     if(output != NULL) {
-        write_text_file(pgs_menu_config_path(), output);
+        pgs_write_config(menu, output);
         cJSON_free(output);
     }
 
     cJSON_Delete(root);
-    free(content);
+    free(menu);
 }
 
 static lv_display_t * display;
@@ -279,17 +195,19 @@ lv_font_t * base_font_18;
 lv_font_t * base_font_20;
 lv_font_t * base_font_24;
 
-/* Font file location. On target this is the installed shared dir; the
- * simulator build points PGS_FONT_PATH at a writable checkout so UI tweaks
- * can be previewed without installing. */
 static const char * pgs_font_path(void)
 {
-    static const char * cached = NULL;
-
-    if(cached == NULL) {
-        cached = getenv_default("PGS_FONT_PATH", "/usr/share/pgs/menu/resources/OPPOSans-M.ttf");
+    const char * override = getenv("PGS_FONT_PATH");
+    if(override && *override) return override;
+    static char font[PGS_PATH_MAX];
+#if defined(PC_SIM) && PC_SIM
+    if(pgs_paths()->source) {
+        pgs_path_join(font, pgs_share_dir(), "apps/menu/resources/OPPOSans-M.ttf");
+        return font;
     }
-    return cached;
+#endif
+    pgs_path_join(font, pgs_share_dir(), "fonts/OPPOSans-M.ttf");
+    return font;
 }
 
 static void lv_font_init(void)
@@ -440,13 +358,17 @@ static void redirection_signal(void)
 
 void pgs_lvgl_init(const char * name)
 {
+    if(!pgs_paths_init(name)) {
+        fprintf(stderr, "Cannot resolve PGS bundle %s in %s\n", name, pgs_share_dir());
+        exit(EXIT_FAILURE);
+    }
     // redirection_ttyFIQ0();
 
 #if defined(PC_SIM) && PC_SIM
     printf("PC simulator: %s\n", name);
 #else
     /* if not menu, register exit callback */
-    if(strncmp(name, PGS_DBUS_MENU, sizeof(PGS_DBUS_MENU - 1))) {
+    if(strcmp(name, PGS_DBUS_MENU)) {
         printf("Initialization Application %s\n", name);
         redirection_signal();
     } else {
@@ -466,7 +388,7 @@ void pgs_lvgl_init(const char * name)
     pgs_dbus_handler_init(pgs_name, pgs_path);
 
     /* if not menu, make menu suspend */
-    if(strncmp(name, PGS_DBUS_MENU, sizeof(PGS_DBUS_MENU - 1))) {
+    if(strcmp(name, PGS_DBUS_MENU)) {
         pgs_dbus_method_call(PGS_DBUS_MENU_NAME, PGS_DBUS_MENU_PATH, 0, 0);
         pgs_wait_become_foreground();
     }

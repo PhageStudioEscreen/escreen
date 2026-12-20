@@ -27,7 +27,15 @@ enum {
 };
 
 typedef enum { NAV_LEFT, NAV_RIGHT, NAV_UP, NAV_DOWN, NAV_ENTER, NAV_BACK, NAV_SCAN } settings_key_t;
-typedef enum { ITEM_INFO, ITEM_LINK, ITEM_TOGGLE, ITEM_CHOICE, ITEM_LEVEL } item_kind_t;
+typedef enum { ITEM_INFO, ITEM_LINK, ITEM_TOGGLE, ITEM_CHOICE, ITEM_LEVEL, ITEM_DURATION } item_kind_t;
+
+/* Keep a timer's label and effective delay in the same preset. The longer
+ * lists live out of line, so ordinary menu items stay small. */
+typedef struct
+{
+    uint16_t seconds; /* 0 = never */
+    const char * label;
+} settings_duration_t;
 
 typedef struct
 {
@@ -35,7 +43,11 @@ typedef struct
     item_kind_t kind;
     setting_id_t key;
     settings_page_t target;
-    const char * options[CHOICE_LIMIT];
+    union
+    {
+        const char * options[CHOICE_LIMIT];
+        const settings_duration_t * durations; /* ITEM_DURATION, indexed from 0 to maximum */
+    };
     uint8_t minimum, maximum, step;
 } settings_item_t;
 
@@ -64,6 +76,14 @@ typedef struct
 
 extern const settings_page_def_t * const settings_pages[PAGE_COUNT];
 extern const settings_page_t settings_home[HOME_COUNT];
+
+/* A page can narrow a level's range without rewriting the stored preference. */
+static inline unsigned settings_clamp_level(const settings_item_t * item, unsigned value)
+{
+    if(value < item->minimum) return item->minimum;
+    if(value > item->maximum) return item->maximum;
+    return value;
+}
 
 static inline int settings_cycle(int index, int count, int step)
 {

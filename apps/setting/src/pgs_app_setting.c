@@ -1,6 +1,10 @@
 #include "pgs_app_setting.h"
 #include "ui/view.h"
 
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
 settings_ui_t setting_ui;
 static void (*show_backlist)(uint32_t);
 static uint32_t last_tick;
@@ -9,7 +13,7 @@ static const settings_view_t * rendered;
 static void input(settings_key_t key)
 {
     const settings_view_t * view = setting_views[setting_ui.model.page];
-    if(view && view->input(key)) return;
+    if(view && view->input && view->input(key)) return;
     if(!settings_input(&setting_ui.model, key)) {
         if(show_backlist) show_backlist(LV_KEY_ESC);
         return;
@@ -45,7 +49,7 @@ static void key_event(lv_event_t * event)
     } else if(code == LV_EVENT_KEY) {
         uint32_t key                 = lv_event_get_key(event);
         const settings_view_t * view = setting_views[setting_ui.model.page];
-        if(view && view->text_key(key)) return;
+        if(view && view->text_key && view->text_key(key)) return;
         switch(key) {
             case LV_KEY_LEFT: input(NAV_LEFT); break;
             case LV_KEY_RIGHT: input(NAV_RIGHT); break;
@@ -59,9 +63,39 @@ static void key_event(lv_event_t * event)
     }
 }
 
+static void load_microphone_policy(void)
+{
+#if defined(PC_SIM) && PC_SIM
+    const char * model = getenv("PGS_ESCREEN_MODEL");
+    if(!model || !*model || !strcmp(model, "191"))
+        model = MIC_MODEL_191;
+    else if(!strcmp(model, "229"))
+        model = "PhageStudio EScreen 2.29";
+#else
+    /* The kernel exposes the board name as a NUL-terminated DT property. */
+    char model[128] = {0};
+    FILE * dt       = fopen("/proc/device-tree/model", "rb");
+    if(dt) {
+        size_t n = fread(model, 1, sizeof(model), dt);
+        if(ferror(dt) || !n || n == sizeof(model))
+            model[0] = 0;
+        else
+            model[strcspn(model, "\r\n")] = 0;
+        fclose(dt);
+    }
+#endif
+    /* Board exclusions are part of the package, not mutable user settings. */
+    const char * path = pgs_paths()->hardware;
+    char * json       = read_text_file(path);
+    if(!mic_filter_parse(&setting_ui.model.mic_filter, json, model))
+        LV_LOG_WARN("Missing or invalid microphone exclusions in %s; local capture disabled", path);
+    free(json);
+}
+
 lv_obj_t * pgs_app_setting_init(lv_obj_t * parent, lv_group_t * group, void (*key_cb)(uint32_t))
 {
     settings_init(&setting_ui.model);
+    load_microphone_policy();
     last_tick       = lv_tick_get();
     show_backlist   = key_cb;
     lv_obj_t * root = ui_box(parent, 0, 0, 536, 240, 0, NO_FILL);
@@ -92,7 +126,7 @@ void pgs_app_setting_update(void)
     if(!setting_ui.dirty && !changed) return;
     /* Only a backend update can reuse the existing view. Input may have
      * switched pages, in which case reset the old view before deleting it. */
-    if(!setting_ui.dirty && rendered && rendered->refresh()) return;
+    if(!setting_ui.dirty && rendered && rendered->refresh && rendered->refresh()) return;
     setting_ui.dirty = false;
     bool at_home     = setting_ui.model.page == PAGE_HOME;
     lv_obj_update_flag(setting_ui.home, LV_OBJ_FLAG_HIDDEN, !at_home);

@@ -1,9 +1,11 @@
 #pragma once
 
+#include "backend/display_config.h"
 #include "backend/ipv4_config.h"
 #include "backend/network_ping.h"
 #include "backend/wifi_backend.h"
 #include "backend/bluetooth_backend.h"
+#include "backend/apps_backend.h"
 
 /* Stable logical keys, independent of the position of a card in the UI. */
 typedef enum {
@@ -17,15 +19,13 @@ typedef enum {
     KEY_KEYBOARD_LONG_PRESS,
     KEY_KEYBOARD_THEME,
     KEY_DISPLAY_BRIGHTNESS,
-    KEY_DISPLAY_DIM,
+    KEY_DISPLAY_DIM, /* Idle delay preset, including "never". */
     KEY_DISPLAY_TIMEOUT,
-    KEY_DISPLAY_WAKE,
+    KEY_DISPLAY_DIM_LEVEL, /* Effective percentage of full brightness, updated with normal brightness. */
     KEY_SOUND_VOLUME,
     KEY_SOUND_MUTE,
     KEY_SOUND_KEYS,
     KEY_SOUND_SYSTEM,
-    KEY_APPS_STARTUP,
-    KEY_APPS_ORDER,
     KEY_DEVICE_LABEL,
     KEY_BATTERY_LEVEL,
     KEY_BATTERY_CHARGING,
@@ -41,14 +41,6 @@ typedef enum {
     KEY_KEYS_CAPS_LOCK,
     KEY_KEYS_NUM_LOCK,
     KEY_KEYS_MACRO,
-    KEY_VISIBILITY_HELLOWORLD,
-    KEY_VISIBILITY_KEYBOARD,
-    KEY_VISIBILITY_SETTINGS,
-    KEY_VISIBILITY_MENU,
-    KEY_APP_INFO_NAME,
-    KEY_APP_INFO_VERSION,
-    KEY_APP_INFO_SOURCE,
-    KEY_APP_INFO_AUTHOR,
     KEY_ABOUT_MODEL,
     KEY_ABOUT_PROCESSOR,
     KEY_ABOUT_MEMORY,
@@ -66,6 +58,13 @@ typedef enum {
     KEY_SYSTEM_DIAGNOSTICS,
     KEY_SYSTEM_RESTART,
     KEY_USB_ENABLED, /* Master gate; child settings are retained while off. */
+    KEY_MIC_INPUT,
+    KEY_MIC_MUTE,
+    /* Per-input controls are written through write_mic, not global write. */
+    KEY_MIC_GAIN,
+    KEY_MIC_AUTO_GAIN,
+    KEY_MIC_ECHO_CANCELLATION,
+    KEY_MIC_NOISE_REDUCTION,
     KEY_COUNT
 } setting_id_t;
 
@@ -82,9 +81,34 @@ typedef struct
     ipv4_values_t value; /* Screen address; the computer is the gateway. */
 } usb_network_t;
 
+/* Capture slots are stable, independent of playback and ALSA card order.
+ * Bluetooth uses its existing slots; a NULL card means a local slot is absent. */
+enum {
+    MIC_LOCAL_BASE     = BT_CAPACITY,
+    MIC_LOCAL_CAPACITY = 8,
+    MIC_SOURCE_COUNT   = MIC_LOCAL_BASE + MIC_LOCAL_CAPACITY,
+    MIC_NONE           = UINT8_MAX
+};
+typedef struct
+{
+    const char * card;
+    uint8_t device;
+    const char * name;
+    bool built_in; /* External capture cards are not board microphones. */
+} mic_capture_t;
+
+typedef struct
+{
+    bool aec, ans, agc;
+} mic_processing_t;
+
 typedef struct
 {
     setting_value_t values[KEY_COUNT];
+    mic_capture_t capture[MIC_LOCAL_CAPACITY];
+    uint8_t mic_gain[MIC_SOURCE_COUNT];
+    mic_processing_t mic_processing[MIC_LOCAL_CAPACITY];
+    display_dim_ratio_t dim_ratio;
     usb_network_t usb_network;
     network_ping_t usb_ping;
 } settings_data_t;
@@ -105,6 +129,9 @@ typedef struct
      * the old one. The config pointer is borrowed only for this call; poll
      * publishes completion even after the USB page has been closed. */
     void (*ping_usb)(settings_data_t * data, const usb_network_t * config);
+    /* The target is the device being configured, not necessarily the active input. */
+    bool (*write_mic)(settings_data_t * data, int id, setting_id_t control, uint8_t value);
+    const apps_backend_t * apps;
 } settings_backend_t;
 
 extern const settings_backend_t settings_default_backend;

@@ -4,12 +4,7 @@ static bool input(settings_key_t key)
 {
     settings_bt_t * b = &setting_ui.model.bt;
     if(key == NAV_BACK) return false;
-    const bt_flow_t * f = &b->state.flow;
-    if(f->count && !f->failed) {
-        /* Confirm the passkey without rebuilding the animated panel. */
-        if(f->waiting && key == NAV_ENTER) settings_input(&setting_ui.model, key);
-        return true;
-    }
+    if(bt_progress_key(key)) return true;
     if(b->page != BT_EDIT_NAME) return false;
     if(key == NAV_ENTER && setting_ui.text_input) {
         if(bt_save_name(b, lv_textarea_get_text(setting_ui.text_input)))

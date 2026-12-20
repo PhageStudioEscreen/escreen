@@ -1,0 +1,199 @@
+"""Unpack verified PGS payloads beside their destination; never unpack into a live tree."""
+import ctypes
+import json
+import os
+import shutil
+import stat
+import tempfile
+import zipfile
+from pathlib import Path
+
+from .formats import BLOCK, FILE_LIMIT, check_bundle, check_library, core_key, identifier, load, relative, require, stream_hash
+
+
+def directory(path, mode=0o755):
+    if not path.exists():
+        directory(path.parent, mode)
+        path.mkdir(mode=mode, exist_ok=True)
+    require(not path.is_symlink() and path.is_dir(), f"not a directory: {path}")
+    return path
+
+
+def sync_dir(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def exchange(left, right):
+    # Linux renameat2: the launcher sees the old or the new directory, never a gap.
+    libc = ctypes.CDLL(None, use_errno=True)
+    swap = libc.renameat2
+    swap.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    swap.restype = ctypes.c_int
+    if swap(-100, os.fsencode(left), -100, os.fsencode(right), 2):
+        raise OSError(ctypes.get_errno(), "atomic package switch failed")
+
+
+def unpack(archive, asset, dest, *, info=None, soname=None):
+    require(shutil.disk_usage(dest).free >= asset["unpacked_bytes"] + (1 << 20), "insufficient install space")
+    # Hold the same descriptor between verification and decompression.
+    with os.fdopen(os.open(archive, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as fp:
+        st = os.fstat(fp.fileno())
+        require(stat.S_ISREG(st.st_mode) and st.st_size == asset["bytes"] and stream_hash(fp) == asset["sha256"],
+                "package changed after download")
+        extract(fp, asset, dest, info, soname)
+
+
+def extract(fp, asset, dest, info, soname):
+    with zipfile.ZipFile(fp) as package:
+        entries = package.infolist()
+        require(0 < len(entries) <= FILE_LIMIT, "invalid ZIP entry count")
+        require(sum(e.file_size for e in entries) == asset["unpacked_bytes"], "unpacked size mismatch")
+        names = set()
+        for entry in entries:
+            name = relative(entry.filename)
+            require(name == entry.orig_filename and name not in names, "duplicate or ambiguous archive path")
+            names.add(name)
+            require(stat.S_ISREG(entry.external_attr >> 16) and not entry.flag_bits & 1
+                    and entry.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED), "invalid archive member")
+            mode = 0o644
+            if info:
+                paths = info["paths"]
+                require(name in ("icon.png", "info.json", info["package"], paths["executable"])
+                        or name.startswith("resources/"), f"unexpected entry: {name}")
+                if name == paths["executable"]:
+                    mode = 0o755
+                elif name in (paths["defaults"], paths.get("hardware")):
+                    mode = 0o444
+            else:
+                require(name == soname, "unexpected library file")
+            file = dest / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            with package.open(entry) as src, file.open("xb") as dst:
+                shutil.copyfileobj(src, dst, BLOCK)
+                require(dst.tell() == entry.file_size, "truncated archive member")
+                os.fchmod(dst.fileno(), mode)
+                dst.flush()
+                os.fsync(dst.fileno())
+    for folder, _, _ in os.walk(dest, topdown=False):
+        os.chmod(folder, 0o755)
+        sync_dir(folder)
+
+
+class Packages:
+    def __init__(self, root):
+        self.share = root / "usr/lib/pgs"
+        self.apps = self.share / "apps"
+        self.services = root / "usr/share/dbus-1/services"
+
+    def installed(self, app):
+        live = self.apps / identifier(app)
+        require(not live.is_symlink(), "unexpected application link")
+        if not live.exists():
+            return None
+        info = load(live / "info.json", 65536)
+        require(info.get("id", app) == app and info["package"] == f"com.pgsapp.{app}.service", "wrong installed ID")
+        return info
+
+    def runtime(self, core):
+        name = core_key(core)
+        return self.share / "libs/pgs_core" / core["version"] / name
+
+    def has_runtime(self, core):
+        path = self.runtime(core)
+        if not path.exists():
+            return False
+        check_library(path, core)
+        return True
+
+    def install_runtime(self, lib, archive):
+        if self.has_runtime(lib):
+            return
+        path = self.runtime(lib)
+        directory(path.parent)
+        with tempfile.TemporaryDirectory(dir=path.parent, prefix=".new-") as tmp:
+            unpack(archive, lib["asset"], Path(tmp), soname=path.name)
+            candidate = Path(tmp) / path.name
+            check_library(candidate, lib)
+            os.link(candidate, path)  # never replace an existing slot
+            sync_dir(path.parent)
+
+    def register(self, app):
+        directory(self.services)
+        link = self.services / f"com.pgsapp.{app}.service"
+        target = f"../../../lib/pgs/apps/{app}/{link.name}"
+        if link.is_symlink():
+            require(os.readlink(link) == target, f"foreign D-Bus registration: {link.name}")
+            return None
+        link.symlink_to(target)
+        return link
+
+    def origin(self, app):
+        path = self.apps / identifier(app) / ".pgs-origin.json"
+        if not path.exists():
+            return {}
+        return load(path, 4096)
+
+    def install(self, entry, archive, lib, runtime_archive, origin):
+        info = entry["manifest"]
+        app = identifier(info["id"])
+        live = self.apps / app
+        previous = self.apps / (".previous-" + app)
+        directory(self.apps)
+        require(not previous.is_symlink() and (not previous.exists() or previous.is_dir()), "bad rollback slot")
+        with tempfile.TemporaryDirectory(dir=self.apps, prefix=".incoming-") as tmp:
+            new = Path(tmp) / "bundle"
+            new.mkdir()
+            unpack(archive, entry["asset"], new, info=info)
+            check_bundle(new, info)
+            # Device-owned metadata travels with the directory on rollback.
+            # Never accept a claim of first-party provenance from the ZIP.
+            with (new / ".pgs-origin.json").open("x") as fp:
+                json.dump({**origin, "sha256": entry["asset"]["sha256"], "version": info["version"]}, fp)
+                fp.flush()
+                os.fsync(fp.fileno())
+            sync_dir(new)
+            self.install_runtime(lib, runtime_archive)
+            link = self.register(app)
+            try:
+                if live.exists():
+                    require(not live.is_symlink() and live.is_dir(), "bad installation directory")
+                    # Put the candidate in the rollback slot before exchanging it.
+                    # After the switch that same slot holds the last running version.
+                    old = Path(tmp) / "discard"
+                    if previous.exists():
+                        previous.rename(old)
+                    try:
+                        new.rename(previous)
+                        exchange(previous, live)
+                    except OSError:
+                        if previous.exists():
+                            previous.rename(new)
+                        if old.exists():
+                            old.rename(previous)
+                        raise
+                else:
+                    new.rename(live)
+            except Exception:
+                if link is not None:
+                    link.unlink()
+                raise
+            sync_dir(self.apps)
+            sync_dir(self.services)
+
+    def rollback(self, app):
+        require(self.installed(app), "not installed")
+        previous = self.apps / (".previous-" + app)
+        require(previous.is_dir() and not previous.is_symlink(), "no previous version")
+        info = load(previous / "info.json", 65536)
+        info.setdefault("id", app)  # First-generation bundles used the directory name.
+        require(info["id"] == app, "wrong rollback package")
+        check_bundle(previous, info, legacy_id=app)
+        require(self.has_runtime(info["dependencies"]["pgs_core"]), "missing rollback dependency")
+        self.register(app)
+        exchange(previous, self.apps / app)
+        sync_dir(self.apps)
+        return info["version"]

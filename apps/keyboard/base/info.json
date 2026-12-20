@@ -1,11 +1,25 @@
 {
+  "id": "keyboard",
   "name": {
     "en": "keyboard",
     "zh-cn": "键盘主题"
+  },
+  "description": {
+    "en": "Keyboard status, themes and keystroke display.",
+    "zh-cn": "显示键盘状态、切换主题和查看按键记录。"
   },
   "index": 1,
   "author": "egahp",
   "version": "0.1.0",
   "package": "com.pgsapp.keyboard.service",
-  "paths": ["/usr/bin/pgs_keyboard", "/usr/share/pgs/apps/keyboard"]
+  "dependencies": {
+    "pgs_core": {
+      "version": "1.0.0"
+    }
+  },
+  "paths": {
+    "executable": "pgs_keyboard",
+    "config": "current",
+    "defaults": "resources/default.current"
+  }
 }

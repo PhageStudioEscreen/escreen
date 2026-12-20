@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <string.h>
 #include "settings_model.h"
+#include "menus/display/display.h"
 
 static settings_model_t m;
 
@@ -25,10 +26,9 @@ static void check_grid(void)
     key(NAV_LEFT);
     assert(m.home == HOME_COUNT - 1);
     key(NAV_UP);
-    assert(m.home == 3);
-    key(NAV_RIGHT);
+    assert(m.home == HOME_COLUMNS - 1);
     key(NAV_DOWN);
-    assert(m.home == HOME_COUNT - 1); /* skip empty tenth cell */
+    assert(m.home == HOME_COUNT - 1 && HOME_COUNT == 2 * HOME_COLUMNS);
     key(NAV_RIGHT);
     bool visited[PAGE_COUNT] = {true};
     for(int i = 0; i < HOME_COUNT; i++) {
@@ -69,14 +69,7 @@ static void check_summaries(void)
     char scratch[SETTINGS_SUMMARY_SIZE];
     settings_init(&m);
     select_category(PAGE_APPS);
-    assert(!strcmp(settings_summary(&m, scratch), "桌面"));
-    key(NAV_ENTER);
-    key(NAV_ENTER);
-    key(NAV_RIGHT);
-    assert(!strcmp(settings_summary(&m, scratch), "键盘主题"));
-    key(NAV_BACK);
-    assert(!strcmp(settings_summary(&m, scratch), "桌面"));
-    key(NAV_BACK);
+    assert(!strcmp(settings_summary(&m, scratch), "暂无应用")); /* no resource catalog in this fixture */
     select_category(PAGE_BATTERY);
     assert(!strcmp(settings_summary(&m, scratch), "78% · 充电中"));
     select_category(PAGE_BT);
@@ -86,19 +79,14 @@ static void check_summaries(void)
 static void check_edit(void)
 {
     settings_init(&m);
-    select_category(PAGE_DISPLAY);
+    select_category(PAGE_KEYBOARD);
     key(NAV_ENTER);
-    key(NAV_ENTER);
-    for(int i = 0; i < 25; i++) key(NAV_LEFT);
-    assert(m.editing && settings_number(&m, KEY_DISPLAY_BRIGHTNESS) == 5);
-    key(NAV_BACK);
-    assert(!m.editing && settings_number(&m, KEY_DISPLAY_BRIGHTNESS) == 65);
-    key(NAV_DOWN);
+    assert(settings_select(&m, 3));
     key(NAV_ENTER);
     key(NAV_RIGHT);
-    key(NAV_ENTER);
-    char scratch[16];
-    assert(!strcmp(settings_value(&m, m.tile, scratch), "5 分钟"));
+    assert(m.editing && settings_number(&m, KEY_KEYBOARD_THEME) == 1);
+    key(NAV_BACK);
+    assert(settings_number(&m, KEY_KEYBOARD_THEME) == 0);
     key(NAV_BACK);
     select_category(PAGE_USB);
     key(NAV_ENTER);
@@ -107,6 +95,197 @@ static void check_edit(void)
     assert(!settings_number(&m, KEY_USB_ADB));
     settings_init(&m);
     assert(settings_number(&m, KEY_USB_ADB)); /* no persistence */
+}
+
+static void check_sound(void)
+{
+    char text[SETTINGS_SUMMARY_SIZE];
+    settings_init(&m);
+    select_category(PAGE_SOUND);
+    key(NAV_ENTER);
+    assert(m.tile == SOUND_VOLUME && !m.sound.mute_focus && !m.sound.picking);
+    assert(!strcmp(settings_value(&m, SOUND_OUTPUT, text), "系统声卡"));
+    assert(!strcmp(settings_summary(&m, text), "45%"));
+    assert(!settings_select(&m, SOUND_MUTE + 1));
+    key(NAV_RIGHT);
+    assert(!m.editing && settings_number(&m, KEY_SOUND_VOLUME) == 50);
+    key(NAV_UP);
+    assert(m.sound.mute_focus);
+    key(NAV_ENTER);
+    assert(!strcmp(settings_summary(&m, text), "静音") && settings_number(&m, KEY_SOUND_VOLUME) == 50);
+    key(NAV_RIGHT);
+    assert(!m.sound.mute_focus && m.tile == SOUND_VOLUME);
+    key(NAV_LEFT);
+    assert(settings_number(&m, KEY_SOUND_VOLUME) == 45 && settings_number(&m, KEY_SOUND_MUTE));
+    assert(sound_set_volume(&m, 101) && settings_number(&m, KEY_SOUND_VOLUME) == 100);
+    key(NAV_RIGHT);
+    assert(settings_number(&m, KEY_SOUND_VOLUME) == 100);
+    assert(sound_set_volume(&m, 0));
+    key(NAV_LEFT);
+    assert(!settings_number(&m, KEY_SOUND_VOLUME) && settings_number(&m, KEY_SOUND_MUTE));
+    assert(sound_set_volume(&m, 44) && settings_number(&m, KEY_SOUND_VOLUME) == 45);
+    key(NAV_DOWN);
+    key(NAV_DOWN);
+    assert(m.tile == SOUND_KEYS);
+    key(NAV_ENTER);
+    key(NAV_DOWN);
+    assert(m.tile == SOUND_SYSTEM);
+    key(NAV_ENTER);
+    assert(settings_number(&m, KEY_SOUND_KEYS) && !settings_number(&m, KEY_SOUND_SYSTEM));
+    key(NAV_LEFT);
+    assert(m.sound.mute_focus);
+    key(NAV_ENTER);
+    key(NAV_RIGHT);
+    assert(!m.sound.mute_focus && m.tile == SOUND_SYSTEM && !settings_number(&m, KEY_SOUND_MUTE));
+    assert(!strcmp(settings_summary(&m, text), "45%"));
+    assert(settings_select(&m, SOUND_MUTE));
+    key(NAV_ENTER);
+    key(NAV_BACK);
+    assert(m.page == PAGE_HOME && !strcmp(settings_summary(&m, text), "静音"));
+    key(NAV_ENTER);
+    assert(settings_number(&m, KEY_SOUND_KEYS) && !settings_number(&m, KEY_SOUND_SYSTEM));
+    assert(m.tile == SOUND_VOLUME && !m.sound.mute_focus);
+}
+
+static void check_display_levels(void)
+{
+    char text[SETTINGS_SUMMARY_SIZE];
+    settings_init(&m);
+    select_category(PAGE_DISPLAY);
+    key(NAV_ENTER);
+    assert(m.tile == DISPLAY_BRIGHTNESS && !strcmp(settings_summary(&m, text), "65%"));
+    assert(display_level(&m, DISPLAY_DIM_LEVEL) == 20);
+    assert(!settings_select(&m, -1) && !settings_select(&m, TILE_COUNT));
+    assert(display_set_level(&m, DISPLAY_BRIGHTNESS, 50));
+    assert(display_level(&m, DISPLAY_DIM_LEVEL) == 15); /* 50 * 20/65, rounded once */
+    assert(display_set_level(&m, DISPLAY_BRIGHTNESS, 65));
+    assert(display_level(&m, DISPLAY_DIM_LEVEL) == 20);
+    const char * labels[] = {"屏幕亮度", "息屏时间", "变暗亮度", "变暗时间"};
+    for(int i = 0; i < TILE_COUNT; i++) {
+        assert(m.tile == i && !strcmp(settings_item(&m, i).label, labels[i]));
+        key(NAV_DOWN);
+    }
+    assert(m.tile == DISPLAY_BRIGHTNESS);
+    key(NAV_RIGHT);
+    assert(!m.editing && m.data.values[KEY_DISPLAY_BRIGHTNESS].number == 70);
+    assert(display_level(&m, DISPLAY_DIM_LEVEL) == 22);
+    key(NAV_DOWN);
+    assert(m.tile == DISPLAY_OFF_TIME && display_level(&m, DISPLAY_BRIGHTNESS) == 70);
+    key(NAV_DOWN);
+    key(NAV_LEFT);
+    assert(m.tile == DISPLAY_DIM_LEVEL && display_level(&m, DISPLAY_DIM_LEVEL) == 21);
+    key(NAV_UP);
+    key(NAV_UP);
+    key(NAV_LEFT);
+    assert(m.tile == DISPLAY_BRIGHTNESS && !m.editing && display_level(&m, DISPLAY_BRIGHTNESS) == 65);
+    assert(!display_set_level(&m, DISPLAY_OFF_TIME, 10));
+    assert(display_set_level(&m, DISPLAY_DIM_LEVEL, 100));
+    assert(display_level(&m, DISPLAY_DIM_LEVEL) == 39 && !strcmp(settings_value(&m, m.tile, text), "39%"));
+    key(NAV_RIGHT);
+    assert(display_level(&m, DISPLAY_DIM_LEVEL) == 39);
+    assert(display_set_level(&m, DISPLAY_BRIGHTNESS, 0));
+    assert(display_level(&m, DISPLAY_BRIGHTNESS) == 5 && display_level(&m, DISPLAY_DIM_LEVEL) == 3);
+    assert(display_row_enabled(&m, DISPLAY_DIM_LEVEL));
+    key(NAV_LEFT);
+    assert(display_level(&m, DISPLAY_BRIGHTNESS) == 5);
+    assert(display_set_level(&m, DISPLAY_BRIGHTNESS, 105));
+    assert(display_level(&m, DISPLAY_BRIGHTNESS) == 100 && display_level(&m, DISPLAY_DIM_LEVEL) == 60);
+    key(NAV_BACK);
+    assert(m.page == PAGE_HOME && !strcmp(settings_summary(&m, text), "100%"));
+    key(NAV_ENTER);
+
+    /* Every attainable level must survive a trip through minimum brightness
+     * without cumulative rounding, including a 1% dim at 5% normal. */
+    for(unsigned screen = 5; screen <= 100; screen += 5) {
+        unsigned limit = screen * 60 / 100;
+        assert(display_set_level(&m, DISPLAY_BRIGHTNESS, screen));
+        assert(settings_item(&m, DISPLAY_DIM_LEVEL).maximum == limit);
+        for(unsigned dim = 1; dim <= limit; dim++) {
+            assert(display_set_level(&m, DISPLAY_DIM_LEVEL, dim));
+            assert(display_level(&m, DISPLAY_DIM_LEVEL) == dim);
+            assert(display_set_level(&m, DISPLAY_BRIGHTNESS, 5));
+            unsigned low = settings_number(&m, KEY_DISPLAY_DIM_LEVEL);
+            assert(low >= 1 && low <= 3);
+            assert(display_set_level(&m, DISPLAY_BRIGHTNESS, screen));
+            assert(settings_number(&m, KEY_DISPLAY_DIM_LEVEL) == dim && dim < screen);
+        }
+    }
+}
+
+static void check_display_times(void)
+{
+    const char * off[] = {"3 分钟", "5 分钟", "10 分钟", "15 分钟", "30 分钟", "永不"};
+    const char * dim[] = {"15 秒", "20 秒", "25 秒", "30 秒", "45 秒", "1 分钟", "2 分钟", "3 分钟", "永不"};
+    char text[16];
+    settings_init(&m);
+    select_category(PAGE_DISPLAY);
+    key(NAV_ENTER);
+    assert(!strcmp(settings_value(&m, DISPLAY_OFF_TIME, text), "5 分钟"));
+    assert(!strcmp(settings_value(&m, DISPLAY_DIM_TIME, text), "30 秒"));
+    assert(!display_time_allowed(&m, DISPLAY_OFF_TIME, DISPLAY_OFF_NEVER + 1));
+    assert(!display_time_allowed(&m, DISPLAY_DIM_TIME, DISPLAY_DIM_NEVER + 1));
+
+    key(NAV_DOWN);
+    key(NAV_LEFT);
+    key(NAV_LEFT);
+    for(unsigned i = 0; i <= DISPLAY_OFF_NEVER; i++) {
+        assert(!strcmp(settings_value(&m, DISPLAY_OFF_TIME, text), off[i]));
+        key(NAV_RIGHT);
+    }
+    assert(settings_number(&m, KEY_DISPLAY_TIMEOUT) == DISPLAY_OFF_NEVER);
+    assert(settings_select(&m, DISPLAY_DIM_TIME));
+    for(int i = 0; i < 5; i++) key(NAV_LEFT);
+    for(unsigned i = 0; i <= DISPLAY_DIM_NEVER; i++) {
+        assert(!strcmp(settings_value(&m, DISPLAY_DIM_TIME, text), dim[i]));
+        key(NAV_RIGHT);
+    }
+    assert(settings_number(&m, KEY_DISPLAY_DIM) == DISPLAY_DIM_NEVER);
+    assert(!settings_select(&m, DISPLAY_DIM_LEVEL) && !display_set_level(&m, DISPLAY_DIM_LEVEL, 25));
+    key(NAV_UP);
+    assert(m.tile == DISPLAY_OFF_TIME);
+    key(NAV_DOWN);
+    assert(m.tile == DISPLAY_DIM_TIME);
+    key(NAV_LEFT); /* dim after 3 minutes, never turn off */
+    assert(settings_number(&m, KEY_DISPLAY_DIM) == 7 && display_row_enabled(&m, DISPLAY_DIM_LEVEL));
+    assert(display_level(&m, DISPLAY_DIM_LEVEL) == 20);
+    assert(settings_select(&m, DISPLAY_OFF_TIME));
+    for(int i = 0; i < 6; i++) key(NAV_LEFT);
+    assert(settings_number(&m, KEY_DISPLAY_TIMEOUT) == 1); /* 5 min, not simultaneous */
+    assert(settings_select(&m, DISPLAY_DIM_TIME));
+    key(NAV_LEFT); /* 2 min */
+    assert(settings_select(&m, DISPLAY_OFF_TIME));
+    key(NAV_LEFT); /* now 3 min is allowed */
+    assert(settings_number(&m, KEY_DISPLAY_TIMEOUT) == 0);
+    assert(settings_select(&m, DISPLAY_DIM_TIME));
+    key(NAV_RIGHT); /* skip 3 min and go to never */
+    assert(settings_number(&m, KEY_DISPLAY_DIM) == DISPLAY_DIM_NEVER);
+    key(NAV_LEFT);
+    assert(settings_number(&m, KEY_DISPLAY_DIM) == 6 && settings_number(&m, KEY_DISPLAY_TIMEOUT) == 0);
+    key(NAV_BACK);
+    assert(m.page == PAGE_HOME && !m.editing);
+
+    /* The only forbidden pair is the simultaneous three-minute deadline.
+     * Check both directions for every possible setting of the other timer. */
+    for(unsigned i = 0; i <= DISPLAY_OFF_NEVER; i++) {
+        for(unsigned j = 0; j <= DISPLAY_DIM_NEVER; j++) {
+            m.data.values[KEY_DISPLAY_TIMEOUT].number = i;
+            m.data.values[KEY_DISPLAY_DIM].number     = j;
+            bool valid                                = i != 0 || j != 7;
+            assert(display_time_allowed(&m, DISPLAY_OFF_TIME, i) == valid);
+            assert(display_time_allowed(&m, DISPLAY_DIM_TIME, j) == valid);
+            for(int direction = -1; direction <= 1; direction += 2) {
+                int next_off = display_next_time(&m, DISPLAY_OFF_TIME, direction);
+                int next_dim = display_next_time(&m, DISPLAY_DIM_TIME, direction);
+                /* A synthetic invalid pair is not reachable from the UI.
+                 * Left at the minimum is disabled, not an automatic write. */
+                if(!valid && direction == -1)
+                    assert(next_off == 0);
+                else
+                    assert(display_time_allowed(&m, DISPLAY_OFF_TIME, next_off));
+                assert(display_time_allowed(&m, DISPLAY_DIM_TIME, next_dim));
+            }
+        }
+    }
 }
 
 static void advance_stage(settings_wifi_t * w)
@@ -560,6 +739,9 @@ int main(void)
     check_grid();
     check_summaries();
     check_edit();
+    check_sound();
+    check_display_levels();
+    check_display_times();
     check_networks();
     check_wifi_focus();
     check_wifi_password_and_switch();

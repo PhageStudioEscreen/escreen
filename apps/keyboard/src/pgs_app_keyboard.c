@@ -17,7 +17,6 @@ static lv_obj_t * ui_container;
 static lv_group_t * ui_group;
 static void (*ui_key_cb)(uint32_t keycode);
 char keyboard_path_buffer[PATH_MAX];
-static const char * input_file = RESOURCES_PATH_PREFIX "themes/current";
 
 struct pgs_app_keyboard keyboard_inst;
 
@@ -39,16 +38,7 @@ static void theme_event_cb(lv_event_t * event)
     lv_event_code_t code = lv_event_get_code(event);
 
     if(code == LV_EVENT_CLICKED && target && lv_obj_get_user_data(target)) {
-        FILE * file = fopen(input_file, "w");
-        if(file == NULL) {
-            return;
-        }
-        if(fprintf(file, "%s\n", (const char *)lv_obj_get_user_data(target)) < 0) {
-            fclose(file);
-            return;
-        }
-
-        fclose(file);
+        if(!pgs_save_selection(lv_obj_get_user_data(target))) return;
 
         lv_obj_t * button = lv_button_create(lv_screen_active());
         lv_obj_remove_style_all(button);
@@ -133,32 +123,12 @@ lv_obj_t * pgs_app_keyboard_init(lv_obj_t * obj, lv_group_t * group, void (*key_
     lv_obj_add_event_cb(ui_container, key_event_cb, LV_EVENT_KEY, NULL);
     lv_obj_clear_flag(ui_container, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 
-    theme_find(RESOURCES_PATH_PREFIX "themes");
-    theme_find("/userdata/themes");
+    char path[PGS_PATH_MAX];
+    if(pgs_path_join(path, pgs_paths()->dir, "resources/themes")) theme_find(path);
+    if(pgs_path_join(path, pgs_paths()->data, "themes")) theme_find(path);
+    theme_find("/userdata/themes"); /* Existing external imports, never written or cleared. */
 
-    const char * config_json = NULL;
-    do {
-        FILE * file = fopen(input_file, "r");
-        if(file == NULL) {
-            break;
-        }
-
-        if(fgets(full_path, sizeof(full_path), file) != NULL) {
-            full_path[strcspn(full_path, "\n")] = '\0';
-
-            struct stat statbuf;
-            if(stat(full_path, &statbuf) == 0) {
-                config_json = full_path;
-            }
-        }
-
-        fclose(file);
-    } while(0);
-
-    if(!config_json) {
-        config_json = RESOURCES_PATH_PREFIX "themes/default/config.json";
-    }
-
+    const char * config_json = pgs_load_selection(full_path);
     struct keyboard_params * params = keyboard_params_parse(config_json);
     if(!params) {
         lv_obj_t * label = lv_label_create(ui_container);

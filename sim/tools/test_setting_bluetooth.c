@@ -351,6 +351,149 @@ static bool publish(bt_snapshot_t * snapshot, uint32_t elapsed_ms)
     return true;
 }
 
+static void open_category(settings_page_t page)
+{
+    assert(m.page == PAGE_HOME);
+    int i = 0;
+    while(i < HOME_COUNT && settings_home[i] != page) i++;
+    click(i);
+    assert(m.page == page);
+}
+
+static unsigned route_changes;
+
+static void record_output(bt_snapshot_t * snapshot, int id)
+{
+    assert(snapshot->flow.op == BT_IDLE);
+    assert(id == BT_SYSTEM_AUDIO || bt_can_play(snapshot, id));
+    route_changes++;
+    settings_default_backend.bluetooth->set_audio_output(snapshot, id);
+}
+
+static void check_sound_picker(void)
+{
+    enum { KEYBOARD = 0, HEADPHONES = 3, SPEAKER = 7, MIC = 18, HEADSET = 20 };
+    settings_init(&m);
+    open_category(PAGE_SOUND);
+    click(SOUND_MUTE);
+    click(SOUND_OUTPUT);
+    assert(m.sound.picking && m.sound.count == 1 && m.sound.focus == SOUND_LOCAL);
+    assert(!settings_select(&m, HEADPHONES) && !settings_select(&m, SPEAKER));
+    assert(!settings_select(&m, SOUND_LOCAL + 1) && !sound_set_volume(&m, 90));
+    key(NAV_UP);
+    key(NAV_SCAN);
+    assert(m.sound.focus == SOUND_LOCAL && s->flow.op == BT_IDLE && !s->scan_generation);
+    key(NAV_BACK);
+    key(NAV_BACK);
+
+    /* Pairing and connection live on the Bluetooth page only. */
+    open_category(PAGE_BT);
+    click(HEADPHONES);
+    key(NAV_ENTER);
+    finish();
+    click(SPEAKER);
+    key(NAV_ENTER);
+    finish();
+    assert(s->audio_output == HEADPHONES && s->devices[SPEAKER].connected);
+    key(NAV_BACK);
+
+    /* A route-only provider is sufficient. Connected devices need not
+     * advertise, and nearby/saved devices are not playback targets. */
+    const bt_backend_t * original  = b->backend;
+    bt_backend_t provider          = {.set_audio_output = record_output, .poll = publish};
+    b->backend                     = &provider;
+    route_changes                  = 0;
+    s->devices[HEADPHONES].visible = false;
+    s->devices[HEADSET].paired     = true;
+    s->devices[MIC].connected      = true;
+    open_category(PAGE_SOUND);
+    click(SOUND_OUTPUT);
+    assert(m.sound.count == 3 && m.sound.focus == HEADPHONES);
+    assert(m.sound.ids[0] == SOUND_LOCAL && m.sound.ids[1] == HEADPHONES && m.sound.ids[2] == SPEAKER);
+    assert(!settings_select(&m, HEADSET) && !settings_select(&m, KEYBOARD) && !settings_select(&m, MIC));
+    key(NAV_SCAN);
+    key(NAV_DOWN);
+    assert(m.sound.focus == SPEAKER && !route_changes);
+    key(NAV_ENTER);
+    assert(!m.sound.picking && m.tile == SOUND_OUTPUT && s->audio_output == SPEAKER && route_changes == 1);
+    assert(s->flow.op == BT_IDLE && s->devices[HEADPHONES].connected && s->devices[SPEAKER].connected);
+    assert(settings_number(&m, KEY_SOUND_MUTE) && settings_number(&m, KEY_SOUND_VOLUME) == 45);
+    click(SOUND_OUTPUT);
+    click(SPEAKER);
+    assert(!m.sound.picking && route_changes == 1); /* no redundant switch */
+    click(SOUND_OUTPUT);
+    click(SOUND_LOCAL);
+    assert(s->audio_output == BT_SYSTEM_AUDIO && route_changes == 2 && s->devices[SPEAKER].connected);
+    click(SOUND_OUTPUT);
+    key(NAV_UP);
+    assert(m.sound.focus == SPEAKER);
+    key(NAV_BACK);
+    assert(!m.sound.picking && s->audio_output == BT_SYSTEM_AUDIO && route_changes == 2);
+    click(SOUND_OUTPUT);
+    click(HEADPHONES);
+    assert(s->audio_output == HEADPHONES && route_changes == 3 && s->flow.op == BT_IDLE);
+
+    /* Losing a link between focus and confirmation must not start a
+     * connection or accidentally switch to the next row. */
+    click(SOUND_OUTPUT);
+    key(NAV_DOWN);
+    s->devices[SPEAKER].connected = false;
+    key(NAV_ENTER);
+    assert(m.sound.picking && m.write_failed && m.sound.focus == HEADPHONES && m.sound.count == 2);
+    assert(route_changes == 3 && s->audio_output == HEADPHONES && s->flow.op == BT_IDLE);
+    key(NAV_BACK);
+    key(NAV_BACK);
+    b->backend = original;
+    open_category(PAGE_BT);
+    click(BT_POWER);
+    finish();
+    key(NAV_BACK);
+    open_category(PAGE_SOUND);
+    click(SOUND_OUTPUT);
+    assert(m.sound.count == 1 && m.sound.focus == SOUND_LOCAL && !settings_select(&m, HEADPHONES));
+    key(NAV_SCAN);
+    key(NAV_DOWN);
+    key(NAV_ENTER);
+    assert(!s->enabled && s->flow.op == BT_IDLE && !m.sound.picking && s->audio_output == BT_SYSTEM_AUDIO);
+}
+
+static void ignore_output(bt_snapshot_t * snapshot, int id)
+{
+    (void)snapshot;
+    (void)id;
+}
+
+static void check_sound_changes(void)
+{
+    settings_init(&m);
+    bt_backend_t provider     = *b->backend;
+    provider.poll             = publish;
+    provider.set_audio_output = ignore_output;
+    b->backend                = &provider;
+    s->count                  = BT_CAPACITY;
+    for(int i = 0; i < BT_CAPACITY; i++)
+        s->devices[i] = (bt_device_t){.type = BT_HEADSET, .connected = true, .paired = true};
+    open_category(PAGE_SOUND);
+    click(SOUND_OUTPUT);
+    assert(m.sound.count == BT_CAPACITY + 1);
+    for(int i = 0; i < BT_CAPACITY; i++) {
+        key(NAV_DOWN);
+        assert(m.sound.focus == i && i >= m.sound.top && i < m.sound.top + SOUND_DEVICE_ROWS);
+    }
+    key(NAV_ENTER);
+    assert(m.write_failed && m.sound.picking && s->audio_output == BT_SYSTEM_AUDIO);
+    s->audio_output = 2;
+    s->count        = 4; /* focused slot disappeared */
+    assert(settings_tick(&m, 10));
+    assert(m.sound.focus == 2 && m.sound.top == 0 && !settings_select(&m, 31));
+    s->devices[2].connected = false;
+    assert(settings_tick(&m, 10));
+    assert(sound_current_output(&m) == SOUND_LOCAL && m.sound.focus == SOUND_LOCAL);
+    s->enabled = false;
+    assert(settings_tick(&m, 10) && m.sound.count == 1 && m.sound.focus == SOUND_LOCAL);
+    settings_init(&m);
+}
+
 static void check_async_changes(void)
 {
     enter();
@@ -469,6 +612,8 @@ int main(void)
     check_listing();
     check_pairing();
     check_audio_output();
+    check_sound_picker();
+    check_sound_changes();
     check_local_and_uncommon();
     return 0;
 }
