@@ -1,97 +1,160 @@
 # PhageStudio EScreen
 
-[![CI Build](https://github.com/PhageStudioEscreen/escreen/actions/workflows/cibuild.yml/badge.svg?branch=master)](https://github.com/PhageStudioEscreen/escreen/actions/workflows/cibuild.yml) · [CI and releases (Chinese)](docs/ci.md)
+[![CI Build](https://github.com/PhageStudioEscreen/escreen/actions/workflows/cibuild.yml/badge.svg?branch=master)](https://github.com/PhageStudioEscreen/escreen/actions/workflows/cibuild.yml)
+[简体中文](README.md) · [Bundled apps](docs/apps.md) · [Create an app](docs/new-app.md) · [Packages and updates](docs/packages.md) · [CI and releases](docs/ci.md)
 
-[中文](README.md)
+EScreen is a multi-process desktop for the **Rockchip RK3506**, built on Buildroot Linux and [LVGL](https://github.com/lvgl/lvgl) v9. The `pgs_menu` launcher reads each app's `info.json` to display icons and localized names. It uses the session D-Bus to launch apps and switch between them. Each app runs in its own process and can be built, installed and rolled back independently.
 
-A multi-process embedded UI system based on [LVGL](https://github.com/lvgl/lvgl) v9,
-targeting the Rockchip RK3506 platform (Buildroot rootfs, DRM/KMS display).
+| Goal | Start here |
+| --- | --- |
+| Develop for the device or build firmware | [RK3506 development](#rk3506-development): place the full matching SDK alongside this repository |
+| Preview the UI and test interactions | [PC simulator](#pc-simulator): run an SDL2 window on Linux without an SDK or board |
+| Install apps on an existing device | [Installation and releases](#installation-and-releases): use a signed catalog or offline packages, no compiler required |
 
-A single `pgs_menu` desktop process owns the app list and launching; every app runs
-as an independent process. Processes coordinate foreground/background switching over
-the session D-Bus. Shared code (LVGL + common modules) is grouped automatically by
-LVGL configuration and built into shared libraries reused across apps.
+## Get the source
 
-Each application, including the launcher, installs under `/usr/lib/pgs/apps/<id>/`.
-Settings and saves live separately under `/userdata/pgs/apps/<id>/`. See the
-[build and migration guide](docs/build.md) before upgrading an existing image.
+Run these commands from your workspace on the Linux development host. If you use macOS over SSH, run the commands in the **remote Linux terminal**.
 
-The [release guide](docs/packages.md) covers signed multi-source catalogs, `.pgsapp` and `.pgslib` packages, offline installation and rollback.
-
-## Features
-
-- **Multi-process architecture**: a crashing app never takes the desktop down; each
-  app can be built, installed and replaced independently
-- **D-Bus coordination**: an app's name is its D-Bus service name `com.pgsapp.<id>`;
-  foreground/background switching and key-focus handover are handled via D-Bus calls
-- **Shared core library**: apps pin a release and LVGL profile; shared libraries coexist
-  in `/usr/lib/pgs/libs/pgs_core/<version>/`
-- **Key / touch / mouse input**: DRM input devices (libinput + xkbcommon keyboard
-  mapping)
-- **App metadata**: `info.json` carries localized names and icons, scanned by the
-  desktop to build the app list
-- **Quick start**: copy `apps/template` to start a new app (see
-  [docs/new-app.md](docs/new-app.md))
-
-## Layout
-
-```
-escreen/
-├── apps/               # applications (each subdirectory is one executable)
-│   ├── template/       #   template for new apps
-│   ├── menu/           #   desktop launcher (scans info.json for the app list)
-│   ├── keyboard/  setting/  helloworld/
-│   ├── flappybird/  sushi/               # games
-│   ├── nes/            #   NES emulator
-│   └── benchmark/      #   LVGL performance test
-├── modules/            # common modules (D-Bus, backlist panel, PNG bridge, ring buffer)
-├── utils/              # LVGL bootstrap, transitions, shared fonts, cursor icon
-├── cmake/              # build framework (cmake-ext.cmake helpers + pgs-config.cmake)
-├── lvgl/               # LVGL v9 (git submodule)
-├── xkb/                # X11 keyboard layout data (installed to /usr/share/X11)
-├── CMakeLists.txt      # top level: app selection, config grouping, core assembly
-├── Makefile            # thin wrapper: make → cmake
-└── env.sh              # cross-build environment (source it for `pgs`)
+```bash
+git clone --recurse-submodules https://github.com/PhageStudioEscreen/escreen.git escreen
+cd escreen
 ```
 
-## Build
+After switching branches or updating an existing checkout, run `git submodule update --init --recursive`. The repository pins revisions of both submodules listed in [.gitmodules](.gitmodules): the [EScreen LVGL fork](https://github.com/PhageStudioEscreen/lvgl) and [CherryRB](https://github.com/cherry-embedded/CherryRB). A stock LVGL release lacks the project's DRM and video playback changes.
 
-Cross-build environment (recommended): `source` the `env.sh` at the repo root.
-It expects **this repo and the Rockchip SDK as sibling directories**
-(`<root>/escreen/` + `<root>/sdk/`) and locates the Buildroot toolchain inside
-the SDK automatically:
+## RK3506 development
 
-```sh
-source env.sh     # sets ESCREEN_* variables and provides the `pgs` wrapper
+### 1. Place the full SDK alongside the repository
 
-pgs                                          # full cross build (default apps)
-pgs nes                                      # single app only
-pgs rebuild                                  # clean + rebuild
-pgs install DESTDIR=$ESCREEN_BR_OUTPUT/target  # install into the target
+Use the **full Rockchip Linux SDK for your EScreen board**. It includes the EScreen board presets, `rockchip_rk3506_pgs_defconfig` and the `pgs-escreen` package. The SDK is distributed separately; cloning this repository does not fetch it. Choose a parent directory without spaces.
+
+```text
+workspace/
+├── escreen/                     # This repository
+│   ├── env.sh
+│   └── apps/
+└── sdk/                         # A sibling, not a child of escreen/
+    ├── build.sh
+    └── buildroot/
+        ├── configs/rockchip_rk3506_pgs_defconfig
+        ├── package/pgs-escreen/
+        └── output/rockchip_rk3506_pgs/   # Generated by the first SDK build
+            ├── host/            # Cross-compiler and build tools
+            ├── staging/         # Target headers and libraries (sysroot)
+            └── target/          # Files staged for the system image
 ```
 
-env.sh can also be skipped by passing the toolchain variables manually
-(giving `STAGING_DIR` pointing at the Buildroot staging switches to cross
-mode automatically):
+The tested host is Ubuntu 22.04 x86_64. Use Bash, Git, GNU Make 4+ and CMake 3.19+. Before the first full build, install the host dependencies listed in the SDK's `docs/en/Socs/Quick-start/Rockchip_RK3506_Quick_Start_Linux_EN.pdf`. Build as the SDK owner on a native Linux filesystem that preserves symlinks and executable permissions.
 
-```sh
-make CC=<cross-gcc> STAGING_DIR=<sysroot> PREFIX=/usr
-make install DESTDIR=<rootfs>
+### 2. Build the SDK once
+
+Check out escreen and its submodules first: Buildroot reads the app sources from the sibling repository. Start in `escreen/` in a fresh shell without a cross-compilation environment loaded:
+
+```bash
+cd ../sdk
+./build.sh lunch    # Select your hardware from the table below
+./build.sh          # Build the toolchain, root filesystem and firmware
+cd ../escreen
 ```
 
-Full build instructions (Buildroot package integration, standalone per-app
-builds, app subsets) live in [docs/build.md](docs/build.md).
+| Model | Boot medium | SDK board preset |
+| --- | --- | --- |
+| EScreen 1.91 | eMMC | `pgs_escreen_191_buildroot_emmc_defconfig` |
+| EScreen 2.29 | SD card | `pgs_escreen_229_buildroot_sdmmc_defconfig` |
 
-## Documentation
+Both boards use the `rockchip_rk3506_pgs` Buildroot configuration, but their firmware images are not interchangeable. If the menu lacks these entries, check your SDK version. Do not copy another machine's `output/` tree as-is: tool paths and symlinks may still point to the old workspace.
 
-| Document | Contents |
-|---|---|
-| [docs/architecture.md](docs/architecture.md) | Multi-process architecture, D-Bus protocol, core-library grouping |
-| [docs/build.md](docs/build.md) | Build system in detail, common commands |
-| [docs/new-app.md](docs/new-app.md) | Creating a new app from the template |
-| [docs/apps.md](docs/apps.md) | Overview of the bundled apps |
+### 3. Cross-compile apps
+
+After the SDK build, most app changes do not require rebuilding the firmware. Source [env.sh](env.sh) once per Bash session from the repository root:
+
+```bash
+source ./env.sh
+"$ESCREEN_CC" -dumpmachine    # Expect arm-buildroot-linux-gnueabihf
+pgs                          # Build the default apps and their shared libraries
+file build/bin/pgs_menu      # Expect ELF 32-bit, ARM
+```
+
+`source` defines the `pgs` function and sets `ESCREEN_*` variables in the current shell. Running `bash env.sh` does not preserve them. The script prefers `sdk/buildroot/output/latest`. If that directory is unavailable, it searches for an output containing the cross-compiler.
+
+If a header or library is missing, check that `ESCREEN_BR_OUTPUT` points to `rockchip_rk3506_pgs`. Then compare `realpath "$ESCREEN_STAGING"` with `"$ESCREEN_CC" -print-sysroot`; they should resolve to the same directory. Installing x86 libraries on the host will not satisfy ARM dependencies.
+
+| Command | Purpose |
+| --- | --- |
+| `pgs setting` | Build just the settings app and its dependencies |
+| `pgs PGS_APPS="menu setting" build` | Configure and build a subset together |
+| `pgs PGS_JOBS=2` | Limit parallel compilation |
+| `pgs bundle-setting` / `pgs bundle-libs` | Stage the settings app or shared libraries separately and print the directory, without signing packages |
+| `pgs rebuild` | Clean the local ARM build tree and rebuild, e.g. after a toolchain change |
+
+To check the installation layout without modifying the SDK's `target/` or a device, use a fresh temporary directory:
+
+```bash
+stage="$(mktemp -d)" &&
+pgs install/strip DESTDIR="$stage" &&
+python3 sim/tools/test_pgs_install.py "$stage"
+```
+
+The script uses `readelf` (binutils) to verify runtime dependencies. It also checks app entry points and D-Bus services. Building an app does not update a firmware image. See [Buildroot integration](docs/build.md#buildroot-集成) to include changes in an image.
+
+## PC simulator
+
+Start a fresh Linux terminal in the repository root. **No need to source `env.sh`.** The simulator uses the host GCC, SDL2 and a separate `build-sim/` directory. It does not produce ARM packages. On Ubuntu 22.04, install:
+
+```bash
+sudo apt update
+sudo apt install -y build-essential cmake pkg-config libsdl2-dev libdbus-1-dev \
+    libfreetype6-dev libpng-dev libjpeg-dev zlib1g-dev libasound2-dev \
+    libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev
+```
+
+**With a desktop:** run `make sim-run PGS_APPS=setting PGS_SHARE_DIR="$PWD"` to preview settings using resources from the checkout. Omit `PGS_APPS` for the launcher. Use `make sim` to build without launching.
+
+**On a headless host:** install the web viewer, then start the simulator in the background. The setup script installs Xvfb, x11vnc, noVNC and websockify, not the build dependencies listed above.
+
+```bash
+sudo bash sim/install-sim-deps.sh
+make sim-web-detach PGS_APPS=setting
+make sim-status
+```
+
+Open the printed noVNC URL (default: `http://<host>:6080/vnc.html`) in your local browser. Navigate with the arrow keys, Enter and Esc. Repeat the start command after edits and run `make sim-stop` to stop. Settings use a mock backend by default; verify hardware behavior on the board.
+
+> **Security:** VNC has no password by default and the web connection is unencrypted. Use only on a trusted network and never enter real passwords. See the [simulator guide](sim/README.md) for ports, resource paths, keyboard focus and the package manager sandbox.
+
+## Apps and runtime
+
+The top-level [CMake configuration](CMakeLists.txt) uses `PGS_APPS` to select the default apps: `menu`, `helloworld`, `keyboard`, `setting`, `flappybird`, `sushi` and `nes`. The `benchmark` and [template](apps/template/) targets are opt-in, so default CI and releases exclude them. See [creating an app](docs/new-app.md) to get started.
+
+- **On the device:** DRM/KMS drives the display. libinput and xkbcommon handle input and keyboard mapping. Buildroot supplies the ARM dependencies, including D-Bus, FreeType, PNG, JPEG, cJSON, ALSA and FFmpeg. When adding a system library, update both the development files in `staging/` and the runtime libraries in the firmware.
+- **Shared core:** each app pins `dependencies.pgs_core.version` in its [manifest](apps/setting/base/info.json). The default apps currently share `pgs_core 0.1.0`. Apps reuse a library only when the version and LVGL profile match. Multiple versions can coexist. App and core versions are independent.
+- **Layout:** apps live in `/usr/lib/pgs/apps/<id>/`, libraries in `/usr/lib/pgs/libs/pgs_core/<version>/` and user settings and saves in `/userdata/pgs/apps/<id>/`. Read the [migration guide](docs/build.md#单应用升级与旧数据迁移) before upgrading older devices.
+
+## Installation and releases
+
+On devices with `pgs-pkg` installed, use **Settings → Apps** to refresh the official catalog or add a custom GitHub source. For offline installation, copy the app package (`.pgsapp`) and any missing runtime package (`.pgslib`) into `/userdata/pgs/inbox/` and scan from Settings. The signed `index.json` lists versions, dependencies, download URLs and hashes. See [sources, offline installation and rollback](docs/packages.md).
+
+Local packaging requires Python 3.10+ and OpenSSL 3. Use your own test key and pass the verified ARM staging directory above to [pgs_pack.py](tools/pgs_pack.py) as `--root`. Do not zip the source directory. See the [signing examples](docs/packages.md#2-使用发布密钥打包).
+
+| Trigger in the official repository | Result |
+| --- | --- |
+| Branch push, PR or manual [CI Build](.github/workflows/cibuild.yml) | A self-hosted runner mounts the Buildroot toolchain read-only, builds each default library and app in a fresh checkout, verifies the install tree and runs package manager tests |
+| Manual [Release](https://github.com/PhageStudioEscreen/escreen/actions/workflows/release.yml) | Rebuilds and verifies packages with a disposable key. Does not create a tag or publish |
+| Administrator pushes a release tag | A self-hosted runner rebuilds the ARM binaries. A GitHub-hosted job signs packages with the official key and prepares the catalog, checksums and recent commits. It downloads and verifies the draft assets before [publishing](https://github.com/PhageStudioEscreen/escreen/releases) |
+
+Developers do not need the official private key. **Do not push test tags**; use the manual Release rehearsal instead. Forks do not inherit the official runners. Check app and core versions and redistribution rights before publishing. See the [CI and release guide](docs/ci.md).
+
+## Source and documentation
+
+The detailed guides linked below are in Chinese.
+
+| Location | Contents |
+| --- | --- |
+| [apps/](apps/) · [Bundled apps](docs/apps.md) | Entry points, manifests, icons and resources; [settings architecture](docs/setting-architecture.md) |
+| [modules/](modules/) · [utils/](utils/) | D-Bus, back panel, image decoding, paths and transitions; [process and runtime architecture](docs/architecture.md) |
+| [cmake/](cmake/) · [Makefile](Makefile) | Build declarations, runtime profiles and install rules; [build guide](docs/build.md) |
+| [sim/](sim/) · [tools/](tools/) | Simulator, tests, packaging and release tools; [development notes](docs/dev-handoff.md) |
 
 ## License
 
-Project code: see [LICENSE](LICENSE). The `lvgl/` submodule is MIT-licensed under
-its own terms.
+Project code is [MIT-licensed](LICENSE). LVGL (MIT), CherryRB (Apache-2.0) and other third-party code and assets retain their respective licenses.
