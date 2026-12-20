@@ -10,7 +10,7 @@
 模拟器构建必须走封装入口:
 
 ```sh
-cd /home/egahp/rk3506/escreen
+cd "$(git rev-parse --show-toplevel)"  # 在 escreen 仓库内执行
 source env.sh >/dev/null
 pgs sim          # 构建 + 运行
 ```
@@ -44,7 +44,7 @@ CMake 缓存换编译器不可靠;且 configure stamp 只比对 `CMAKE_ARGS+Make
 ### 1.4 标准重启/验证流程(可直接复制)
 
 ```sh
-cd /home/egahp/rk3506/escreen
+cd "$(git rev-parse --show-toplevel)"  # 在 escreen 仓库内执行
 bash sim/sim-web.sh stop >/dev/null 2>&1
 pkill -f pgs_menu 2>/dev/null
 sleep 1

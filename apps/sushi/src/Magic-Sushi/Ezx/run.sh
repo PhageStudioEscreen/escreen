@@ -1,7 +1,9 @@
 #!/bin/sh
 CURRENT_PATH=${0%/*}
 
-. /home/native/.profile
+if [ -n "$HOME" ] && [ -r "$HOME/.profile" ]; then
+    . "$HOME/.profile"
+fi
 
 LIBDIR1=/ezxlocal/download/mystuff/games/lib
 LIBDIR2=/mmc/mmca1/games/lib

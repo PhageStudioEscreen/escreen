@@ -4,7 +4,11 @@
 Pure-python: tiny SVG path parser (M L H V C Q A Z, rel/abs), non-zero
 scanline fill, 4x4 supersampled coverage -> alpha. No external deps.
 """
-import re, sys, math
+import math
+from pathlib import Path
+import re
+import sys
+import tempfile
 
 def tokenize(d):
     return re.findall(
@@ -232,16 +236,17 @@ def emit_c(name, arr, per_line=4):
     return "static const uint32_t %s[%d] = {\n%s\n};\n" % (name, len(arr), body)
 
 if __name__ == "__main__":
-    base = "/tmp/fluent_icons/package/icons/"
+    # An optional path to the unpacked @fluentui/svg-icons icons directory.
+    base = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(tempfile.gettempdir()) / "fluent_icons/package/icons"
     ink = (0xc4, 0xc8, 0xd2)     # neutral grey, matches net text colour
     out_px = 18                  # rasterised at 18px (~ text line box height);
                              # net_icons.h keeps 18px arrays, menu labels the
                              # image objects at line height with zoom scaling
-    eth = centre_h(rasterise(open(base+"virtual_network_24_regular.svg").read(),
+    eth = centre_h(rasterise((base / "virtual_network_24_regular.svg").read_text(),
                              out_px, ink, ss=8), out_px)
-    wifi = centre_h(rasterise(open(base+"wifi_1_24_regular.svg").read(),
+    wifi = centre_h(rasterise((base / "wifi_1_24_regular.svg").read_text(),
                               out_px, ink, ss=8), out_px)
-    off = centre_h(rasterise(open(base+"wifi_off_24_regular.svg").read(),
+    off = centre_h(rasterise((base / "wifi_off_24_regular.svg").read_text(),
                              out_px, ink, ss=8), out_px)
     out = ["/* Generated from Microsoft Fluent System Icons (MIT License).",
            " * Source: @fluentui/svg-icons npm package (registry.npmjs.org),",
@@ -262,6 +267,6 @@ if __name__ == "__main__":
            emit_c("g_fluent_wifi_off_argb", off),
            "#endif /* __NET_ICONS_H__ */",
            ""]
-    open("/home/egahp/rk3506/escreen/apps/menu/src/net_icons.h", "w").write(
-        "\n".join(out))
+    target = Path(__file__).resolve().parents[1] / "apps/menu/src/net_icons.h"
+    target.write_text("\n".join(out), encoding="utf-8")
     print("written: net_icons.h", len(eth), len(wifi))

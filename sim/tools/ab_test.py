@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Strict A/B test: grab a frame, inject keys over the SAME connection,
 grab again, and report whether the SDL window region changed."""
-import socket, struct, time, sys, hashlib
-sys.path.insert(0, "/home/egahp/rk3506/escreen/sim/tools")
+import hashlib
+import struct
+import time
+
 import vncio
 
 # SDL window region on the 1024x600 virtual screen (measured earlier)

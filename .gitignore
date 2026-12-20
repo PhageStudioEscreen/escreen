@@ -63,7 +63,22 @@ Mkfile.old
 dkms.conf
 /Debug/
 
+# Python environments and caches
 __pycache__/
+*.py[cod]
+.venv/
+venv/
+/apps/flappybird/src/FlapPyBird/env/
+
+# Local credentials (the firmware trust anchor *.pub is intentionally tracked)
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.pfx
+id_rsa
+id_ed25519
 
 # 会话工作区(图标素材库、临时截图等), 不入库
 /temp/
