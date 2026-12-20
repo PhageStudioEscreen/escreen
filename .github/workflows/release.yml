@@ -1,0 +1,99 @@
+name: Release
+
+on:
+  push:
+    tags: ['**']
+  workflow_dispatch: # Always a rehearsal; no release or official signature.
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event_name }}
+  queue: max
+
+jobs:
+  arm:
+    if: github.repository == 'PhageStudioEscreen/escreen' && !github.event.deleted
+    runs-on: [self-hosted, linux, x64, escreen, rk3506]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Build and test default ARM targets
+        run: python3 -u tools/ci/build.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arm-bundles
+          path: |
+            ${{ runner.temp }}/escreen/stage/usr/lib/pgs/apps
+            ${{ runner.temp }}/escreen/stage/usr/lib/pgs/libs
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 1
+          overwrite: true
+
+  rehearsal:
+    if: github.event_name == 'workflow_dispatch'
+    needs: arm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: arm-bundles
+          path: ${{ runner.temp }}/root/usr/lib/pgs
+      - name: Sign with a disposable test key and verify every package
+        run: |
+          python3 tools/ci/release.py "$RUNNER_TEMP/root" "$RUNNER_TEMP/release" --tag "preview-$GITHUB_RUN_ID"
+          cd "$RUNNER_TEMP/release"
+          sha256sum -c SHA256SUMS
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: arm
+    environment: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: arm-bundles
+          path: ${{ runner.temp }}/root/usr/lib/pgs
+      - name: Fetch the previous signed catalog, except on first release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          count=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq length)
+          if [[ "$count" != 0 ]]; then
+            previous=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+            [[ "$previous" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ && "$previous" != "$GITHUB_REF_NAME" ]]
+            gh release download "$previous" --pattern index.json --dir "$RUNNER_TEMP"
+            echo "PREVIOUS_TAG=$previous" >> "$GITHUB_ENV"
+          fi
+      - name: Sign full release and verify catalog, packages and hashes
+        env:
+          PGS_OFFICIAL_PRIVATE_KEY: ${{ secrets.PGS_OFFICIAL_PRIVATE_KEY }}
+        run: |
+          args=()
+          if [[ -n "$PREVIOUS_TAG" ]]; then
+            args+=(--previous "$RUNNER_TEMP/index.json" --previous-tag "$PREVIOUS_TAG")
+          fi
+          python3 tools/ci/release.py "$RUNNER_TEMP/root" "$RUNNER_TEMP/release" \
+            --official --tag "$GITHUB_REF_NAME" "${args[@]}"
+      - name: Upload draft, verify downloads and publish as Latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/ci/publish.sh

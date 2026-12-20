@@ -44,6 +44,8 @@ python3 tools/pgs_pack.py --root "$ESCREEN_BR_OUTPUT/target" --app setting \
 
 ## 3. GitHub Releases
 
+官方仓库推送标签时由 [GitHub Actions](ci.md) 自动全量发布，不用再手工创建同一 Release。下列命令用于了解底层流程或维护独立软件源。
+
 建议每个软件源使用独立发布仓库，或确保仓库中每一个标为 Latest 的正式 Release 都附有完整的 `index.json`。设备只需记住[固定的最新清单地址](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases)，包地址固定到具体标签，不能全用 latest。以下命令**会上传并发布**，应由发布者核对仓库、现有标签、发布授权和包内容后执行。尤其要检查包含的游戏、音乐、字体和 ROM 是否允许再分发。
 
 ```bash

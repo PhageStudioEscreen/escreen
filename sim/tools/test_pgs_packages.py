@@ -146,6 +146,20 @@ def check(root, tmp):
     pack(tmp / "downgrade", "0.1.1", 13, *gh, "v13", "--previous", github / "index.json", good=False)
     print("PASS: signed GitHub release URLs, incremental catalog, immutable runtime reuse, downgrade rejection")
 
+    full = tmp / "full"
+    flags = (*gh, "v13", "--previous", tmp / "incremental/index.json", "--full")
+    pack(full, "0.1.3", 13, *flags)
+    snapshot = json.loads((full / "index.json").read_text())
+    verify(snapshot, (github / "stable.pub").read_text())
+    assert snapshot["history"] == result["history"]
+    for kind in ("apps", "libraries"):
+        asset = snapshot[kind][0]["asset"]
+        assert "/releases/download/v13/" in asset["url"]
+        assert sha256(full / asset["file"]) == result[kind][0]["asset"]["sha256"]
+    (stage / "resources/extra.txt").write_text("unversioned change")
+    pack(tmp / "unversioned", "0.1.3", 13, *flags, good=False)
+    print("PASS: full release reuses bytes, refreshes URLs, preserves history and rejects changed versions")
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

@@ -1,0 +1,36 @@
+# EScreen CI 与发布
+
+| 入口 | 行为 |
+| --- | --- |
+| [CI Build](../.github/workflows/cibuild.yml) | 分支 push、PR 和手动运行：全新检出（包括固定版本的子模块），ARM 交叉编译、安装和测试。外部贡献者的 PR 需要维护者批准运行。 |
+| [Release](../.github/workflows/release.yml) → Run workflow | 只演练。构建后在 GitHub 托管环境中使用临时密钥打包、验签及检查 SHA-256，不使用官方私钥，不创建标签或发布。 |
+| 推送新标签 | 自动重建、签名、上传草稿，回读并校验所有下载文件后发布为 Latest。标签不是普通分支 push，不重复执行 CI Build。 |
+
+## 构建范围
+
+仅修改顶层 [CMakeLists.txt](../CMakeLists.txt) 中的默认 `PGS_APPS` 即可改变两条工作流的范围。不要在工作流里维护第二份名单。
+[构建脚本](../tools/ci/build.py) 读取干净配置的 CMake File API，先逐个构建共享库，再逐个构建应用。某个目标失败会继续检查其他目标，最终返回失败。
+每次都使用新的暂存根目录，核对默认清单、ELF 动态链接和 D-Bus 文件；不打包开发机的 Buildroot target。包管理回归用 setting 作样本，仅在选中它时执行。
+检查每个目标的结果、耗时和大小请打开 Actions 的运行摘要。交叉编译和安装检查不能替代实板测试。
+
+## 维护工具链与 Runner
+
+两个仓库级 Linux x64 Runner 的自定义标签为 `escreen`、`rk3506`。它们在同一台开发机上，与其他组织的 Runner 分开注册。
+主机端用户服务每次申请单任务 JIT 注册，在独立的 bubblewrap 文件系统、PID 和网络命名空间里运行，任务结束后重建。仅提供 GitHub 相关 HTTPS 代理和只读工具链，不映射开发者主目录。容器仍与主机共享内核，批准外部 PR 前要检查工作流、构建输入及脚本。
+主机的注册程序依赖维护者已授权的 GitHub CLI；不要将它的配置或注册信息放入代码仓库。Runner 版本升级在主机端进行。
+
+- 服务状态：`systemctl --user status gh-escreen-ci-@{01,02}.service`。处理任务后需要十几秒重新注册，ID 会变化。
+- 日志：`journalctl --user -u gh-escreen-ci-@01.service -n 50`。
+- 主机配置：`~/github-runner/escreen/host.conf` 中的 `ESCREEN_BR_OUTPUT` 指向固定的 Buildroot 输出目录，而不是易变的 latest。服务映射 host 及其 staging 到任务内的 `/opt/buildroot`。工作流不会在主机安装软件或修改 SDK。
+- 新增依赖：在对应 Buildroot 配置中启用包并更新 SDK 的 staging，必要时同步项目链接选项和 Buildroot 包依赖。不要在构建期间替换 sysroot。原路径下更新的头文件和库会对下一次构建生效；切换路径时在两个实例空闲时更新主机配置并重启它们。摘要中的配置摘要值不代表所有库的二进制指纹。
+- 需要可复现的旧工具链时，保留独立版本的 Buildroot 输出，切换主机配置即可，无需把 SDK 上传至 GitHub。
+
+## 发布检查
+
+1. 先推送子模块和主仓库提交，确认 CI 通过，核对可分发资源。对照[包规范](packages.md)分别更新发生变化的应用和 core 版本；标签不会替它们改版本。
+2. 管理员检查标签目标提交，尤其是发布脚本。仓库规则限制发布标签的创建、修改和删除；环境 `release` 只允许标签，环境 Secret `PGS_OFFICIAL_PRIVATE_KEY` 使用与固件公钥匹配的原 Ed25519 PEM。不要创建同名仓库级 Secret。只有 GitHub 托管的 publish 作业使用官方签名和写入权限。
+3. 需要演练时在 [Release](https://github.com/PhageStudioEscreen/escreen/actions/workflows/release.yml) 上选择 Run workflow。正式发布才推送新标签，例如 `v1.0.0` 或 `apps-20261220`，必须以字母或数字开头且仅含字母、数字、点、下划线和连字符。**所有符合要求的标签都发布为正式版**，不要推送测试标签。
+4. 检查 [Latest 清单](https://github.com/PhageStudioEscreen/escreen/releases/latest/download/index.json)。发布说明列出安装包、依赖库和上次正式版以来最近 50 条提交（首次 20 条），附完整差异链接。
+
+`--full --previous` 在验证旧清单后重新附上所有当前默认包，保留仍在发布的应用的历史版本和依赖，不把已移出默认列表的应用带回。相同版本的内容发生变化会失败。请保留历史 Release。
+如果草稿上传或回读失败，先检查同标签的未发布草稿，处理残留草稿后再重跑；不要直接改动已公开的同名资产。无效签名、缺失旧清单和降版都不应以“首次发布”绕过。

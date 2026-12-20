@@ -1,5 +1,7 @@
 # PhageStudio EScreen
 
+[![CI Build](https://github.com/PhageStudioEscreen/escreen/actions/workflows/cibuild.yml/badge.svg?branch=master)](https://github.com/PhageStudioEscreen/escreen/actions/workflows/cibuild.yml) · [CI and releases (Chinese)](docs/ci.md)
+
 [中文](README.md)
 
 A multi-process embedded UI system based on [LVGL](https://github.com/lvgl/lvgl) v9,
