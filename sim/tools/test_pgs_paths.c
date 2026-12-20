@@ -48,7 +48,7 @@ static void check_recovery(void)
     const char * manifest = "packages/apps/demo/base/info.json";
     const char * factory  = "packages/apps/demo/resources/defaults.json";
     put(manifest, "{\"package\":\"com.pgsapp.demo.service\","
-                  "\"dependencies\":{\"pgs_core\":{\"version\":\"1.0.0\"}},"
+                  "\"dependencies\":{\"pgs_core\":{\"version\":\"0.1.0\"}},"
                   "\"paths\":{\"executable\":\"pgs_demo\",\"config\":\"prefs/settings.json\","
                   "\"defaults\":\"resources/defaults.json\"}}");
     put(factory, "{\"volume\":10}");

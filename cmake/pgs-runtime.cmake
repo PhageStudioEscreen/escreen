@@ -1,6 +1,6 @@
 # Release of the core sources in this tree, independent of the app releases.
 # Never compile these sources under a different name to satisfy an old pin.
-set(PGS_CORE_VERSION "1.0.0")
+set(PGS_CORE_VERSION "0.1.0")
 set(PGS_CORE_ARCHIVE "" CACHE PATH "Previous releases: <root>/pgs_core/<version>/<soname>")
 add_custom_target(pgs_libs)
 

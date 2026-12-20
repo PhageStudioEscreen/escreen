@@ -57,7 +57,7 @@
   "author": "egahp",
   "version": "0.1.0",
   "package": "com.pgsapp.keyboard.service",
-  "dependencies": { "pgs_core": { "version": "1.0.0" } },
+  "dependencies": { "pgs_core": { "version": "0.1.0" } },
   "paths": {
     "executable": "pgs_keyboard",
     "config": "current",

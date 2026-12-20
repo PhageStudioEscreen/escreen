@@ -65,7 +65,7 @@ pgs_app_src(src/pgs_app_myapp.c)
   "author": "you",
   "version": "0.1.0",
   "package": "com.pgsapp.myapp.service",
-  "dependencies": { "pgs_core": { "version": "1.0.0" } },
+  "dependencies": { "pgs_core": { "version": "0.1.0" } },
   "paths": { "executable": "pgs_myapp", "config": "config.json", "defaults": "resources/defaults.json" }
 }
 ```

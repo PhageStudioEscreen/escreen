@@ -15,7 +15,7 @@
 ## 应用间差异
 
 构建系统按 `apps/<app>/src/lv_conf_self.h` 自动分组(当前所有应用配置已统一,
-默认七个应用共用一个 1.0.0 版本的 core，benchmark 因启用 demos 单独分组)。各应用间的差异全部体现在自身
+默认七个应用共用一个 0.1.0 版本的 core，benchmark 因启用 demos 单独分组)。各应用间的差异全部体现在自身
 代码与私有宏上:
 
 - **nes**:`pgs_app_def(LV_USE_100ASK_NES=1 LV_100ASK_NES_PLATFORM_POSIX=1
