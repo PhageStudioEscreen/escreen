@@ -1,6 +1,6 @@
 # 设置应用架构与修改指南
 
-适用于 [apps/setting](../apps/setting/)，当前前端是 LVGL，大部分设置为进程内模拟；应用目录、用户配置清除及已接入软件源的包管理使用实际文件。PC 和 ARM 使用相同代码；编译成 ARM 不代表已接入设备。板端部署记录和界面验收点见 [设置交接](setting-handoff.md)。
+适用于 [apps/setting](../apps/setting/)，当前前端是 LVGL，大部分设置为进程内模拟；应用目录、用户配置清除、内置电池偏好及已接入软件源的包管理使用实际文件。PC 和 ARM 使用相同代码；编译成 ARM 不代表已接入设备。板端部署记录和界面验收点见 [设置交接](setting-handoff.md)。
 
 ## 先找修改位置
 
@@ -18,20 +18,20 @@
 
 ### 目录与屏幕的对应关系
 
-普通页面的每张卡片在自己目录下定义 `option.h`，进入子页的卡片在同一个目录里另放 `page.c`。例如 [更多 → 语言与时间](../apps/setting/src/menus/more/language/) 中，`option.h` 是父页入口，`page.c` 管理子页四个选项，`locale/option.h` 才是语言选择。共 10 个一级入口，其中 3 个使用通用卡片，另有 6 个通用子页，合计 36 个通用卡片定义。WLAN、蓝牙、USB、显示、声音、麦克风和应用使用各自的列表与专用交互。
+普通页面的每个选项在自己目录下定义 `option.h`，有子页的选项在同一个目录里另放 `page.c`。例如 [更多 → 语言和时间](../apps/setting/src/menus/more/language/) 中，`option.h` 是父页入口，`page.c` 管理子页四个选项，`locale/option.h` 才是语言选择。更多设置和它的四个子页使用普通页面路由和纵向列表。其余入口使用各自的控制器。
 
 | 一级菜单 | 目录内的入口 |
 | --- | --- |
 | [WLAN](../apps/setting/src/menus/wlan/) | 列表、网络详情、密码、IP 设置、连接进度，见下文 |
 | [蓝牙](../apps/setting/src/menus/bluetooth/) | 电源、本机设置（名称与可被发现）、分组列表、设备详情、配对进度 |
 | [USB](../apps/setting/src/menus/usb/) | 总开关、线缆状态、USB 调试、文件传输 (MTP)、USB共享网络、网络配置 |
-| [键盘](../apps/setting/src/menus/keyboard/) | output/输出通道、keys/按键状态、long_press、theme |
+| [键盘](../apps/setting/src/menus/keyboard/) | 设备信息、接口信息、功能支持、通信统计（只读） |
 | [显示](../apps/setting/src/menus/display/) | 屏幕亮度、息屏时间、变暗亮度、变暗时间 |
 | [声音](../apps/setting/src/menus/sound/) | 静音、媒体音量、输出设备、按键音、系统提示音 |
 | [麦克风](../apps/setting/src/menus/microphone/) | 输入静音、设备列表、各设备独立增益、内置麦克风 3A |
 | [应用](../apps/setting/src/menus/apps/) | 应用列表、版本与更新提示、存储详情、操作确认与进度 |
-| [电池](../apps/setting/src/menus/battery/) | level、charging、warning、saver |
-| [更多设置](../apps/setting/src/menus/more/) | about/关于本机、language/语言与时间、storage/存储空间、system/系统管理 |
+| [电池](../apps/setting/src/menus/battery/) | 共享：估算电量、充电状态；内置：电量、充电状态、可选传感器读数、低电量提醒、省电模式 |
+| [更多设置](../apps/setting/src/menus/more/) | about/本机信息、language/语言和时间、storage/存储空间、system/系统管理 |
 
 ## 依赖方向
 
@@ -50,8 +50,57 @@ main.c → pgs_app_setting.c            LVGL 生命周期、分发按键/点击�
 ```
 
 - **前端**：[pgs_app_setting.c](../apps/setting/src/pgs_app_setting.c) 管理一个 LVGL 屏幕。控件只把输入交给模型，读取当前快照；不执行系统命令、扫描、联网或持久化。事件回调结束后，主循环再清理和构建页面，不能在回调内递归执行 `lv_timer_handler()`。
-- **模型**：[settings_model.h](../apps/setting/src/settings_model.h) 保存每个实例的导航、编辑草稿和后端快照。页面描述为只读数据。[settings_model.c](../apps/setting/src/settings_model.c) 处理通用输入，单页联动由本页 `resolve` 修改选项副本。例如[更多设置](../apps/setting/src/menus/more/page.c) 根据语言选项更新“语言与时间”入口摘要。
+- **模型**：[settings_model.h](../apps/setting/src/settings_model.h) 保存每个实例的导航、编辑草稿和后端快照。页面描述为只读数据。[settings_model.c](../apps/setting/src/settings_model.c) 处理通用输入，单页联动由本页 `resolve` 修改选项副本。例如[更多设置](../apps/setting/src/menus/more/page.c) 根据语言选项更新“语言和时间”入口摘要。
 - **后端**：[settings_backend.h](../apps/setting/src/backend/settings_backend.h) 定义普通设置的键和值及 USB 网络配置，[wifi_backend.h](../apps/setting/src/backend/wifi_backend.h) 定义 Wi-Fi 命令和快照，[bluetooth_backend.h](../apps/setting/src/backend/bluetooth_backend.h) 定义中心设备的蓝牙服务。实现不接收页面编号、卡片位置、鼠标事件或 LVGL 对象，也不引用任何菜单文件。模型和后端可脱离图形库编译测试。
+
+## 键盘：UART-HID 枚举信息
+
+[键盘页](../apps/setting/src/menus/keyboard/page.c)不配置键盘。左右键或横向滑动循环翻页，点页码圆点直接跳转，Esc 或点击左侧图标返回。每次进入从第一页开始，打开期间每秒复查一次，Enter 或 R 立即刷新。没有枚举时不会继续显示上一台设备的读数。
+
+| 页面 | 显示内容与来源 |
+| --- | --- |
+| 设备信息 | 同一 HID 设备的名称、VID/PID、设备版本和 EScreen 协议版本。设备版本取自 `input/inputN/id/version`，与另两个协议版本互不替代。 |
+| 接口信息 | 通过设备树别名确认的 UART 口、Linux 分配的 `serialN-M`、波特率、HID 协议版本和最大收发报告长度。没有别名就只显示 Linux 设备名，不按编号推测 UART。 |
+| 功能支持 | [解析报告描述符](../apps/setting/src/backend/mock/hid_reports.c)，显示标准键盘、NKRO、鼠标、多媒体控制、系统控制、游戏手柄、VIA 和 EScreen 接口。勾号表示描述符声明，横线表示未声明，问号表示无法判断。NKRO 识别键盘用途页的多键位图；厂商接口要求用途和收发报告 ID 同时匹配。接口声明不表示固件已实现全部命令。 |
+| 通信统计 | 驱动累计的错误、超时、重新枚举次数，以及按最大报告长度计算的理论收发载荷速率；缺失的读数用 `--`，不会把未知计成零。 |
+
+[读取后端](../apps/setting/src/backend/mock/uart_hid.c)只使用设备树 `compatible` 匹配 `pgs,hid-over-uart` 的串口和它下面的 `BUS_RS232`（0013）HID 子设备。串口存在但没有 HID 子设备时，第二页只给出接口和配置波特率。SDK 驱动在注册 HID 前校验波特率，191 设备树配置 UART3、1000000 baud；缺少 `baudrate` 属性时采用驱动默认的 115200，格式错误不猜值。枚举状态不是在线探测结果。
+
+[协议版本查询](../apps/setting/src/backend/mock/hid_version.c)仅在板端确认 EScreen 厂商集合和收发报告后执行。后台线程使用对应的 `hidrawN`，再次核对总线、VID/PID、物理接口后发送一次只读查询 `0E 01`，仅接受 `0D 01` 开头的响应（小端版本号，等待 350 ms）。按 HID 实例缓存结果，不反复发送，不设置参数，不直接打开串口或占用系统按键输入。PC 模拟器不发送查询，可用[模拟目录](../sim/README.md#环境变量覆盖)复现读数。
+
+**SDK 驱动接口**：使用配套的 `kernel-6.1/drivers/hid/uart-hid/uart-hid-core.c` 构建并加载 UART-HID 模块后，串口设备目录下的 `uart_hid/` 提供只读属性。仅升级设置应用不会更新驱动。按设备树端口累计，核心模块卸载或重启后清零。
+
+- `errors`：写失败、帧失步、报告拒收及无效回复等。连续为重新同步而丢弃的字节只记一次。
+- `timeouts`：等待回复超时、发送超时或丢弃停滞的残帧。不把普通空闲和 UI 刷新计入超时。
+- `reenumerations`：该端口第一次成功注册之后又成功注册 HID 的次数。打开页面、翻页、设备复位或失败的探测不计数。
+- `hid_version` 是 HID 描述符 BCD 版本。`input_max`、`output_max` 是扣除两字节长度字之后的报告上限。页面取传输上限与报告描述符最大长度的较小值；旧内核没有上限时仅按报告描述符估算。
+
+**理论速率**：收、发方向均以屏幕为参照。设 `R` 为最大报告字节数（含报告 ID），编号报告的 `I=1`，无编号的 `I=0`。8N1 每传输一字节占 10 位。输入帧 IREP 有 4 字节魔数和 2 字节长度，输出帧 OREP 另有 2 字节寄存器地址。满帧有效载荷速率为 `baud × (R − I) / [10 × (R + 帧头长度)]` B/s。示例：1000000 baud、收发各 32 B 且都有 ID 时，得到 81.58 / 77.50 kB/s（1 kB = 1000 B）。这不是实测速率，不包含空闲、命令往返或处理延迟。
+
+回归：[接口与描述符](../sim/tools/test_uart_hid.c)、[键盘翻页与速率](../sim/tools/test_setting.c)。
+
+## 更多设置
+
+[主列表](../apps/setting/src/menus/more/page.c)依次是本机信息、语言和时间、存储空间、系统管理。[列表视图](../apps/setting/src/menus/more/view.c)沿用显示页的双分组布局。方向键逐行选择，Enter 或点击进入，Esc 或左侧图标返回原选中行。语言和时区先编辑草稿，再按 Enter 确认或 Esc 取消；自动校时和 24 小时制直接切换。当前为模拟设置，不改主机语言或时间。
+
+[存储空间](../apps/setting/src/menus/more/storage/page.c)只列系统分区和用户分区。每行显示「已用容量 / 总容量」，使用率和进度条按同一比例计算。入口摘要显示用户分区的已用容量和总容量。进入更多设置或存储空间时，[后端](../apps/setting/src/backend/mock/storage.c)重新读取根分区和 `/userdata`，未使用的保留块不计入已用容量。未独立挂载的用户分区或无效读数显示「暂无数据」。PC 模拟器使用示例容量，不读取宿主机磁盘。
+
+[系统管理](../apps/setting/src/menus/more/system/page.c)仅预览恢复设置、开发者选项、重新启动，三行循环选择，不会执行恢复或重启。软件包更新和回滚仍在「应用」中操作。
+
+## 电池：共享与内置
+
+每台设备只显示一个版本。启动时从包内只读的[硬件配置](../apps/setting/resources/config.json)读取 `battery`，不从用户偏好、屏幕尺寸、充电状态或温度传感器推断类型。修改后重启设置应用。
+
+| `battery` 的值 | 生效范围 |
+| --- | --- |
+| `{"type":"shared"}`（出厂值）、缺失、类型不认识或配置损坏 | 共享电池 |
+| `{"type":"internal"}` | 使用此包的所有设备均为内置电池版 |
+| `{"type":"internal","models":["PhageStudio EScreen 2.29"]}` | 示例：仅当设备树型号完整匹配时为内置；列表为空、无效、未匹配或读不到型号时均为共享 |
+
+- **共享电池**：[页面](../apps/setting/src/menus/battery/page.c)只使用键盘上报的电量和是否在充电。首页摘要和详情使用同一估算，例如 78% 显示「约 80%」。十格电量条取近似值，低于 10% 显示「不足 10%」，四舍五入到 100% 时显示「90% 以上」。即使报到 100% 也不据此判定充满。不显示电压、温度、续航或管理开关。点击左侧图标或 Esc 返回。
+- **内置电池**：[视图](../apps/setting/src/menus/battery/view.c)显示原始百分比和连续电量条。「已充满」只认后端明确报告。电压和温度分别按是否有读数显示。↑↓ 切换设置行，←→ 或点击指定提醒档位，Enter 切换省电模式。提醒可选关闭、10%、20%、30%，默认 20%；仅当明确未充电且有效电量不高于阈值时显示右上角提醒和首页电池角标。充电时不会弹出低电量提醒。
+- **偏好与硬件分离**：[出厂模板](../apps/setting/resources/defaults.json)中的 `battery.warning_percent` 为 0、10、20、30（0 关闭），`battery.saver` 为布尔值。用户调整时仅更新私有配置的对应字段，保留其他设置；写入失败时保留原值，不覆盖损坏的配置。旧配置缺少电池字段时使用默认值。清除设置应用数据不改变硬件类型。
+- **后端边界**：[快照](../apps/setting/src/backend/settings_backend.h)中 `KEY_BATTERY_LEVEL.number` 在 `battery.level_reported` 为真且数值在 0–100 时有效，充电状态使用 `KEY_BATTERY_CHARGING.number`，两项可独立缺失。内置电池电压以 mV 上报，0 表示不可用；温度以 0.1 °C 上报，单独标记是否有效。当前[模拟后端](../apps/setting/src/backend/mock/values.c)不访问实际电池或改变硬件功耗；保存的是省电偏好，而非切换硬件电源策略。[回归用例](../sim/tools/test_setting_battery.c)覆盖配置匹配、共享只读、缺失读数、提醒边界、旧配置和写入失败。
 
 ## 显示：亮度与空闲时间
 
@@ -86,9 +135,10 @@ main.c → pgs_app_setting.c            LVGL 生命周期、分发按键/点击�
 - **[磁盘占用](../apps/setting/src/backend/mock/storage.c)**：进入详情时才分别统计应用包和私有数据目录，按实际分配的 512 字节块汇总后转为 KiB，与 `du -skx` 对照。包含目录，不跟随符号链接，不跨挂载点，同一目录树内的硬链接只算一次。缺少私有目录时显示 0，读取失败时不显示伪造总量。共享 core、字体及系统 D-Bus 注册链接不在包内。源码预览只计 `base/`、私有 `resources/` 和可用的本机二进制，不计工程源码，标注“预览”。
 - **[应用主页](../apps/setting/src/menus/apps/manage/view.c)**：已安装应用、未安装应用、下载缓存三行，下方为本地安装和软件源。已安装列表展示实际来源，未安装列表按应用 ID 合并；版本页逐个展示来源、版本与缓存状态。支持明确换源、降级、仅下载，非官方安装必须确认。
 - **[详情与确认](../apps/setting/src/menus/apps/detail/view.c)**：总占用为应用包与私有目录之和。没有候选时禁用版本选择。仅当私有配置是可安全清除的普通文件，且模板可读、可用于初始化时才启用「清除数据」。即使目录里有日志或存档，缺少配置时也不能清除。所有确认框默认选「取消」。
+- **[回滚](packages.md#回滚刚更新的应用)**：从本地 `apps/.previous-<id>` 读取上一版，不依赖软件源或下载缓存。按数字比较三段版本，仅在备份更旧且对应运行库存在时显示入口；确认后复核两端版本，独立调用 `pgs-pkg rollback <id>`。成功后重新读取应用清单、来源、更新提示和占用。回滚不恢复用户数据，运行中的设置需退出重开。
 - **[进度与结果](../apps/setting/src/menus/apps/progress/controller.c)**：在设备或已指定独立包管理根时，安装及更新通过[独立进程](../apps/setting/src/backend/mock/packages.c)执行。下载结束前可取消；切换安装目录时不可取消。更新界面只在安装完成、目录重新读取并核对版本后报告成功。卸载仍只改进程内快照。清除数据在最后一步重新解析应用清单，确认路径没有变化后才实际删除该应用的用户配置。执行中 Esc 可取消。完成后重新统计磁盘占用，不把整个目录算作释放空间；即使没有其他文件，空目录本身仍可能占用一个磁盘块。
-- **[配置生命周期](../utils/pgs_paths.c)**：清单中的 `paths.defaults` 是包内只读配置模板，`paths.config` 是私有配置。升级、枚举和打开详情不重建用户配置。首次启动或清除后再次启动才初始化。不会清除出厂模板、麦克风硬件排除规则、主题、ROM、存档、最高分或日志。设置应用使用[出厂模板](../apps/setting/resources/defaults.json)初始化屏幕亮度、变暗亮度、媒体音量、静音、按键音和提示音；这些选项的界面调整仍只在进程内模拟。
-- **回归**：[应用测试](../sim/tools/test_setting_apps.c)覆盖配置重置、清除前取消、失败重试、文件保留、占用重算、焦点与空列表。[路径测试](../sim/tools/test_pgs_paths.c)覆盖并发初始化、升级、损坏或缺失的模板、链接隔离、主题和存档。
+- **[配置生命周期](../utils/pgs_paths.c)**：清单中的 `paths.defaults` 是包内只读配置模板，`paths.config` 是私有配置。升级、枚举和打开详情不重建用户配置。首次启动或清除后再次启动才初始化。不会清除出厂模板、麦克风排除规则、电池类型、主题、ROM、存档、最高分或日志。设置应用使用[出厂模板](../apps/setting/resources/defaults.json)初始化屏幕亮度、变暗亮度、媒体音量、静音、按键音和提示音；这些选项的界面调整仍只在进程内模拟。
+- **回归**：[应用测试](../sim/tools/test_setting_apps.c)覆盖更新后回滚、配置重置、清除前取消、失败重试、文件保留、占用重算、焦点与空列表。[路径测试](../sim/tools/test_pgs_paths.c)覆盖并发初始化、升级、损坏或缺失的模板、链接隔离、主题和存档。
 
 ## WLAN：按流程拆分
 
@@ -159,7 +209,7 @@ main.c → pgs_app_setting.c            LVGL 生命周期、分发按键/点击�
 
 **修改已有选项**：只改该目录下的 `option.h`。可用类型为只读信息、子页入口、开关、百分比和枚举选择。若变更枚举顺序，检查模拟值与将来真实值的索引映射。新增有状态选项需要在后端契约中登记逻辑键，并提供初值。
 
-**新增普通页面**：按 [电池](../apps/setting/src/menus/battery/) 创建 `page.c` 和四个选项目录，在注册表添加 `CATEGORY(ID, name)` 或 `SUBPAGE(ID, name)`，导出 `name_page`。子页由父页 `ITEM_LINK.target` 指向；首页图标默认取 `resources/icons/settings-<icon>.png`，带子目录的相对路径可复用已有资源。现有布局为首页两行五列、每个普通页 2×2 卡片、普通选择项最多四个值，时长项由各自的时长表定义；当前返回逻辑支持一级入口加一层普通子页。更多层级不能只加描述，需扩展导航栈或用专用控制器。
+**新增普通页面**：按 [更多设置](../apps/setting/src/menus/more/) 创建 `page.c` 和对应的选项目录，在注册表添加 `CATEGORY(ID, name)` 或 `SUBPAGE(ID, name)`，导出 `name_page`。子页由父页 `ITEM_LINK.target` 指向；首页图标默认取 `resources/icons/settings-<icon>.png`，带子目录的相对路径可复用已有资源。首页两行五列，普通页默认使用 2×2 卡片。纵向列表在页面定义中设置 `list_rows` 为实际行数（1–4），并在 [ui/custom.c](../apps/setting/src/ui/custom.c) 注册对应视图。普通选择项最多四个值，时长项由各自的时长表定义；当前返回逻辑支持一级入口加一层普通子页。更多层级不能只加描述，需扩展导航栈或用专用控制器。
 
 **新增独立交互**：参考 [WLAN 页面](../apps/setting/src/menus/wlan/page.c) 的 `settings_controller_t`，并在 [ui/custom.c](../apps/setting/src/ui/custom.c) 注册 `settings_view_t`。前者负责进入、选择、输入和时间推进，后者处理 LVGL 生命周期、文本输入和增量刷新。[CMake](../apps/setting/CMakeLists.txt) 递归收集菜单目录中的 `page.c`、`controller.c`、`view.c`；其他命名的源文件需要显式登记。不要直接包含另一个 .c 文件。
 

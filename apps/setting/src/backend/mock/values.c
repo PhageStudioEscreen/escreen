@@ -1,4 +1,6 @@
 #include "backend/mock/network_ping.h"
+#include "backend/mock/storage.h"
+#include "backend/mock/uart_hid.h"
 #include "pgs_paths.h"
 
 #include <stdlib.h>
@@ -14,10 +16,6 @@ static const settings_data_t defaults = {.values = {
                                              [KEY_USB_TETHERING]         = {.number = 1},
                                              [KEY_USB_MTP]               = {.number = 0},
                                              [KEY_USB_ADB]               = {.number = 1},
-                                             [KEY_KEYBOARD_OUTPUT]       = {.text = "USB"},
-                                             [KEY_KEYBOARD_KEYS]         = {.text = "第 0 层"},
-                                             [KEY_KEYBOARD_LONG_PRESS]   = {.number = 0},
-                                             [KEY_KEYBOARD_THEME]        = {.number = 0},
                                              [KEY_DISPLAY_BRIGHTNESS]    = {.number = 65},
                                              [KEY_DISPLAY_DIM]           = {.number = 3},
                                              [KEY_DISPLAY_TIMEOUT]       = {.number = 1},
@@ -29,20 +27,11 @@ static const settings_data_t defaults = {.values = {
                                              [KEY_MIC_INPUT]             = {.number = MIC_NONE},
                                              [KEY_MIC_MUTE]              = {.number = 0},
                                              [KEY_DEVICE_LABEL]          = {.text = "ESCREEN  1.91\""},
-                                             [KEY_BATTERY_LEVEL]         = {.text = "78%"},
-                                             [KEY_BATTERY_CHARGING]      = {.text = "充电中"},
-                                             [KEY_BATTERY_WARNING]       = {.number = 1},
+                                             [KEY_BATTERY_LEVEL]         = {.number = 78},
+                                             [KEY_BATTERY_CHARGING]      = {.number = CHARGE_ACTIVE},
+                                             [KEY_BATTERY_WARNING]       = {.number = 2},
                                              [KEY_BATTERY_SAVER]         = {.number = 0},
                                              [KEY_MORE_ABOUT]            = {.text = "EScreen 191"},
-                                             [KEY_MORE_STORAGE]          = {.text = "可用 2 GB"},
-                                             [KEY_OUTPUT_CURRENT]        = {.text = "USB"},
-                                             [KEY_OUTPUT_BLUETOOTH]      = {.text = "BLE 1 - 3"},
-                                             [KEY_OUTPUT_WIRELESS]       = {.text = "未连接"},
-                                             [KEY_OUTPUT_SCREEN]         = {.text = "UART-HID"},
-                                             [KEY_KEYS_LAYER]            = {.text = "0"},
-                                             [KEY_KEYS_CAPS_LOCK]        = {.text = "关闭"},
-                                             [KEY_KEYS_NUM_LOCK]         = {.text = "开启"},
-                                             [KEY_KEYS_MACRO]            = {.text = "空闲"},
                                              [KEY_ABOUT_MODEL]           = {.text = "EScreen 1.91\""},
                                              [KEY_ABOUT_PROCESSOR]       = {.text = "RK3506"},
                                              [KEY_ABOUT_MEMORY]          = {.text = "128 MB"},
@@ -51,11 +40,6 @@ static const settings_data_t defaults = {.values = {
                                              [KEY_LANGUAGE_AUTO_TIME]    = {.number = 1},
                                              [KEY_LANGUAGE_TIMEZONE]     = {.number = 0},
                                              [KEY_LANGUAGE_FORMAT]       = {.number = 1},
-                                             [KEY_STORAGE_SYSTEM]        = {.text = "1.4 GB"},
-                                             [KEY_STORAGE_DATA]          = {.text = "996 MB"},
-                                             [KEY_STORAGE_FREE]          = {.text = "2.1 GB"},
-                                             [KEY_STORAGE_CACHE]         = {.text = "2.0 GB"},
-                                             [KEY_SYSTEM_UPDATE]         = {.text = "检查更新"},
                                              [KEY_SYSTEM_RESET]          = {.text = "仅设置项"},
                                              [KEY_SYSTEM_DIAGNOSTICS]    = {.text = "调试工具"},
                                              [KEY_SYSTEM_RESTART]        = {.text = "需确认"},
@@ -67,19 +51,30 @@ static bool level(const cJSON * value, int min, int max, int step)
            value->valueint <= max && value->valueint % step == 0;
 }
 
-/* Initial preferences are not hardware policy. The rest of this provider
- * still simulates live adjustments; opening settings never saves over a file. */
+static bool setting_paths(const pgs_app_paths_t * paths)
+{
+    const char * id = strrchr(paths->dir, '/');
+    return id && !strcmp(id + 1, "setting");
+}
+
+/* Initial preferences are not hardware policy. Opening settings never
+ * saves over a file. In particular, userdata cannot opt in to a battery. */
 static void load_preferences(settings_data_t * data)
 {
     const pgs_app_paths_t * paths = pgs_paths();
-    const char * id               = strrchr(paths->dir, '/');
-    if(!id || strcmp(id + 1, "setting")) return;
+    if(!setting_paths(paths)) return;
     char * text = pgs_read_config(paths);
     if(!text) text = read_text_file(paths->defaults);
     if(!text) return;
     cJSON * json = cJSON_ParseWithOpts(text, NULL, true);
     free(text);
     if(!json) return;
+    const cJSON * battery = cJSON_GetObjectItemCaseSensitive(json, "battery");
+    const cJSON * warning = cJSON_GetObjectItemCaseSensitive(battery, "warning_percent");
+    const cJSON * saver   = cJSON_GetObjectItemCaseSensitive(battery, "saver");
+    if(level(warning, 0, BATTERY_WARNING_MAX * BATTERY_WARNING_STEP, BATTERY_WARNING_STEP))
+        data->values[KEY_BATTERY_WARNING].number = warning->valueint / BATTERY_WARNING_STEP;
+    if(cJSON_IsBool(saver)) data->values[KEY_BATTERY_SAVER].number = cJSON_IsTrue(saver);
     const cJSON * display = cJSON_GetObjectItemCaseSensitive(json, "display");
     const cJSON * screen  = cJSON_GetObjectItemCaseSensitive(display, "brightness");
     const cJSON * dim     = cJSON_GetObjectItemCaseSensitive(display, "dim_brightness");
@@ -99,9 +94,61 @@ static void load_preferences(settings_data_t * data)
     cJSON_Delete(json);
 }
 
+/* Modify just the selected preference. Old installations have no battery
+ * object and clearing settings must not be undone by a stale snapshot. */
+static bool save_battery(setting_id_t key, uint8_t value)
+{
+    bool warning = key == KEY_BATTERY_WARNING;
+    if(value > (warning ? BATTERY_WARNING_MAX : 1)) return false;
+    const pgs_app_paths_t * paths = pgs_paths();
+    if(!setting_paths(paths)) return false;
+    char * text = pgs_read_config(paths);
+    if(!text) return false;
+    cJSON * root = cJSON_ParseWithOpts(text, NULL, true);
+    free(text);
+    bool saved = false;
+    if(cJSON_IsObject(root)) {
+        cJSON * battery = cJSON_GetObjectItemCaseSensitive(root, "battery");
+        if(!battery) battery = cJSON_AddObjectToObject(root, "battery");
+        if(cJSON_IsObject(battery)) {
+            const char * name = warning ? "warning_percent" : "saver";
+            cJSON_DeleteItemFromObjectCaseSensitive(battery, name);
+            cJSON * item   = warning ? cJSON_AddNumberToObject(battery, name, value * BATTERY_WARNING_STEP)
+                                     : cJSON_AddBoolToObject(battery, name, value);
+            char * updated = item ? cJSON_PrintUnformatted(root) : NULL;
+            if(updated && strlen(updated) <= 65536) saved = pgs_write_config(paths, updated);
+            cJSON_free(updated);
+        }
+    }
+    cJSON_Delete(root);
+    return saved;
+}
+
+static void load_battery(settings_data_t * data)
+{
+    data->battery = (battery_readings_t){
+        .level_reported = true, .millivolts = 4012, .temperature_reported = true, .deci_celsius = 286};
+#if defined(PC_SIM) && PC_SIM
+    const char * level_text = getenv("PGS_SIM_BATTERY_LEVEL");
+    if(level_text) {
+        size_t digits                = strspn(level_text, "0123456789");
+        int value                    = digits && digits <= 3 && !level_text[digits] ? atoi(level_text) : -1;
+        data->battery.level_reported = value >= 0 && value <= 100;
+        if(data->battery.level_reported) data->values[KEY_BATTERY_LEVEL].number = value;
+    }
+    const char * status = getenv("PGS_SIM_BATTERY_STATUS");
+    if(status)
+        data->values[KEY_BATTERY_CHARGING].number = !strcmp(status, "charging") ? CHARGE_ACTIVE
+                                                    : !strcmp(status, "idle")   ? CHARGE_IDLE
+                                                    : !strcmp(status, "full")   ? CHARGE_FULL
+                                                                                : CHARGE_UNKNOWN;
+#endif
+}
+
 static void load(settings_data_t * data)
 {
     *data = defaults;
+    load_battery(data);
     load_preferences(data);
     /* An enumerated PCM is not proof of working hardware. Keep both raw
      * endpoints so the 191 exclusions are also exercised in the simulator. */
@@ -123,7 +170,10 @@ static void load(settings_data_t * data)
 
 static bool write_value(settings_data_t * data, setting_id_t key, uint8_t value)
 {
+    if(key >= KEY_KEYBOARD_NAME && key <= KEY_KEYBOARD_BAUD) return false;
     if(key >= KEY_MIC_GAIN && key <= KEY_MIC_NOISE_REDUCTION) return false;
+    if(key == KEY_BATTERY_LEVEL || key == KEY_BATTERY_CHARGING) return false;
+    if((key == KEY_BATTERY_WARNING || key == KEY_BATTERY_SAVER) && !save_battery(key, value)) return false;
     /* Publish the two related levels together, not as two fallible writes. */
     if(key == KEY_DISPLAY_BRIGHTNESS)
         data->values[KEY_DISPLAY_DIM_LEVEL].number = display_scaled_dim(value, data->dim_ratio);
@@ -172,5 +222,7 @@ const settings_backend_t settings_default_backend = {
     .save_usb_network = save_usb_network,
     .ping_usb         = mock_ping_usb,
     .write_mic        = write_mic,
+    .read_partitions  = mock_read_partitions,
+    .read_keyboard    = mock_read_keyboard,
     .poll             = mock_poll_usb_ping,
 };

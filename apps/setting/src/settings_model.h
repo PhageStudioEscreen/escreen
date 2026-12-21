@@ -5,8 +5,10 @@
 #include "menus/wlan/wlan.h"
 #include "menus/bluetooth/bluetooth.h"
 #include "menus/usb/usb.h"
+#include "menus/keyboard/keyboard.h"
 #include "menus/sound/sound.h"
 #include "menus/microphone/microphone.h"
+#include "menus/battery/battery.h"
 #include "menus/apps/apps.h"
 
 struct settings_model
@@ -21,8 +23,10 @@ struct settings_model
     settings_wifi_t wifi;
     settings_bt_t bt;
     settings_usb_t usb;
+    settings_keyboard_t keyboard;
     settings_audio_t sound, microphone;
     mic_filter_t mic_filter;
+    bool battery_internal;
     settings_apps_t apps;
 };
 

@@ -62,12 +62,16 @@ typedef struct
     bool (*select)(settings_model_t *, int index);
     bool (*input)(settings_model_t *, settings_key_t key);
     bool (*tick)(settings_model_t *, uint32_t elapsed_ms);
+    /* Optional, for read-only rows whose identity changes between tabs. */
+    settings_item_t (*item)(const settings_model_t *, int index);
 } settings_controller_t;
 
 typedef struct
 {
     const char *title, *icon;
     const settings_item_t * items[TILE_COUNT];
+    /* Ordinary pages use the 2x2 grid unless they specify a vertical list. */
+    uint8_t list_rows;
     const char * (*summary)(const settings_model_t *, char scratch[SETTINGS_SUMMARY_SIZE]);
     const char * (*status)(const settings_model_t *, char scratch[SETTINGS_SUMMARY_SIZE]);
     void (*resolve)(const settings_model_t *, settings_item_t *);

@@ -21,7 +21,9 @@ static void load(settings_data_t * data)
 static bool poll_values(settings_data_t * data, uint32_t elapsed_ms)
 {
     (void)elapsed_ms;
-    data->values[KEY_BATTERY_LEVEL].text = "32%";
+    data->battery.level_reported              = true;
+    data->values[KEY_BATTERY_LEVEL].number    = 32;
+    data->values[KEY_BATTERY_CHARGING].number = CHARGE_IDLE;
     return true;
 }
 
@@ -89,8 +91,13 @@ static void open_page(settings_page_t page)
 int main(void)
 {
     settings_init(&m);
-    assert(settings_tick(&m, 7));
-    assert(!strcmp(settings_text(&m, KEY_BATTERY_LEVEL), "32%"));
+    open_page(PAGE_BATTERY);
+    assert(battery_level(&m) < 0 && settings_tick(&m, 7));
+    assert(battery_level(&m) == 30 && !strcmp(battery_charge_text(&m), "未充电"));
+    key(NAV_ENTER);
+    key(NAV_RIGHT);
+    assert(m.page == PAGE_BATTERY && !writes);
+    key(NAV_BACK);
     open_page(PAGE_DISPLAY);
     reject = true;
     key(NAV_RIGHT);

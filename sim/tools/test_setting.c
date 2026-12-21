@@ -3,6 +3,7 @@
 #include <string.h>
 #include "settings_model.h"
 #include "menus/display/display.h"
+#include "menus/more/storage/storage.h"
 
 static settings_model_t m;
 
@@ -21,7 +22,12 @@ static void select_category(settings_page_t page)
 
 static void check_grid(void)
 {
-    settings_init(&m);
+    /* Navigation tests must not open a real hidraw endpoint or inspect the
+     * developer's filesystems. The device tests inject their own snapshots. */
+    settings_backend_t backend = settings_default_backend;
+    backend.read_keyboard      = NULL;
+    backend.read_partitions    = NULL;
+    settings_init_with_backend(&m, &backend);
     assert(!settings_input(&m, NAV_BACK));
     key(NAV_LEFT);
     assert(m.home == HOME_COUNT - 1);
@@ -41,6 +47,7 @@ static void check_grid(void)
         key(NAV_ENTER);
         settings_page_t category = settings_home[i];
         assert(m.page == category);
+        if(category == PAGE_KEYBOARD) assert(m.keyboard.info.state == KBD_UNAVAILABLE);
         if(!settings_pages[category]->controller) {
             for(int j = 0; j < TILE_COUNT; j++) {
                 char scratch[16];
@@ -51,7 +58,8 @@ static void check_grid(void)
                 key(NAV_ENTER);
                 assert(m.page == item.target && !visited[item.target]);
                 visited[item.target] = true;
-                for(int t = 0; t < TILE_COUNT; t++)
+                int rows             = settings_pages[m.page]->list_rows;
+                for(int t = 0; t < (rows ? rows : TILE_COUNT); t++)
                     assert(settings_item(&m, t).label && settings_value(&m, t, scratch));
                 key(NAV_BACK);
                 assert(m.page == category && m.tile == j);
@@ -64,6 +72,89 @@ static void check_grid(void)
     for(int i = 0; i < PAGE_COUNT; i++) assert(visited[i]);
 }
 
+static void check_more(void)
+{
+    settings_init(&m);
+    select_category(PAGE_MORE);
+    key(NAV_ENTER);
+    const settings_page_t targets[] = {PAGE_ABOUT, PAGE_LANGUAGE, PAGE_STORAGE, PAGE_SYSTEM};
+    for(int row = 0; row < TILE_COUNT; row++) {
+        assert(m.tile == row && settings_item(&m, row).target == targets[row]);
+        key(NAV_DOWN);
+    }
+    assert(!m.tile);
+    key(NAV_UP);
+    key(NAV_ENTER);
+    assert(m.page == PAGE_SYSTEM && !m.tile);
+    const setting_id_t keys[] = {KEY_SYSTEM_RESET, KEY_SYSTEM_DIAGNOSTICS, KEY_SYSTEM_RESTART};
+    for(int row = 0; row < 3; row++) {
+        assert(m.tile == row && settings_item(&m, row).key == keys[row]);
+        key(NAV_DOWN);
+    }
+    assert(!m.tile && !settings_select(&m, 3) && !settings_item(&m, 3).label);
+    key(NAV_LEFT);
+    assert(m.tile == 2);
+    key(NAV_RIGHT);
+    assert(!m.tile);
+    key(NAV_BACK);
+    assert(m.page == PAGE_MORE && m.tile == 3);
+    assert(settings_select(&m, 1));
+    key(NAV_ENTER);
+    key(NAV_ENTER);
+    key(NAV_RIGHT);
+    key(NAV_BACK);
+    assert(!m.editing && !settings_number(&m, KEY_LANGUAGE_LOCALE));
+    key(NAV_ENTER);
+    key(NAV_RIGHT);
+    key(NAV_ENTER);
+    key(NAV_BACK);
+    char text[16];
+    assert(m.page == PAGE_MORE && m.tile == 1 && !strcmp(settings_value(&m, 1, text), "English"));
+    key(NAV_BACK);
+    assert(m.page == PAGE_HOME && settings_home[m.home] == PAGE_MORE);
+}
+
+static void sample_partitions(storage_partition_t partitions[PARTITION_COUNT])
+{
+    partitions[PARTITION_SYSTEM] = (storage_partition_t){.used_mib = 438, .total_mib = 1434};
+    partitions[PARTITION_USER]   = (storage_partition_t){.used_mib = 102, .total_mib = 2150};
+}
+
+static void check_storage(void)
+{
+    settings_backend_t backend = settings_default_backend;
+    backend.read_partitions    = sample_partitions;
+    settings_init_with_backend(&m, &backend);
+    select_category(PAGE_MORE);
+    key(NAV_ENTER);
+    char text[16];
+    assert(settings_select(&m, 2) && !strcmp(settings_value(&m, 2, text), "102 MB"));
+    m.data.partitions[PARTITION_USER].used_mib = 0; /* The detail must refresh. */
+    key(NAV_ENTER);
+    assert(m.page == PAGE_STORAGE && !m.tile && !settings_select(&m, 2));
+    assert(!strcmp(settings_item(&m, 0).label, "系统分区") && !strcmp(settings_value(&m, 0, text), "31%"));
+    key(NAV_DOWN);
+    assert(m.tile == 1 && !strcmp(settings_item(&m, 1).label, "用户分区"));
+    assert(!strcmp(settings_value(&m, 1, text), "5%"));
+    key(NAV_DOWN);
+    assert(m.tile == 0);
+    storage_partition_t * system = &m.data.partitions[PARTITION_SYSTEM];
+    storage_capacity_text(text, system->used_mib);
+    assert(!strcmp(text, "438 MB"));
+    storage_capacity_text(text, system->total_mib);
+    assert(!strcmp(text, "1.4 GB"));
+    system->used_mib = 0;
+    assert(!strcmp(settings_value(&m, 0, text), "0%"));
+    system->used_mib = system->total_mib;
+    assert(!strcmp(settings_value(&m, 0, text), "100%"));
+    system->total_mib = 0;
+    assert(!strcmp(settings_value(&m, 0, text), "--"));
+    m.data.partitions[PARTITION_USER] = (storage_partition_t){.used_mib = 1001, .total_mib = 1000};
+    assert(!strcmp(settings_value(&m, 1, text), "--"));
+    key(NAV_BACK);
+    assert(m.page == PAGE_MORE && m.tile == 2 && !strcmp(settings_value(&m, 2, text), "--"));
+}
+
 static void check_summaries(void)
 {
     char scratch[SETTINGS_SUMMARY_SIZE];
@@ -71,23 +162,94 @@ static void check_summaries(void)
     select_category(PAGE_APPS);
     assert(!strcmp(settings_summary(&m, scratch), "暂无应用")); /* no resource catalog in this fixture */
     select_category(PAGE_BATTERY);
-    assert(!strcmp(settings_summary(&m, scratch), "78% · 充电中"));
+    assert(!strcmp(settings_summary(&m, scratch), "共享 · 约 80% · 充电中"));
     select_category(PAGE_BT);
     assert(!strcmp(settings_summary(&m, scratch), "1 台已连接"));
+}
+
+static keyboard_info_t reported;
+
+static void read_keyboard(keyboard_info_t * info)
+{
+    *info = reported;
+}
+
+static void check_keyboard(void)
+{
+    settings_backend_t backend = settings_default_backend;
+    backend.read_keyboard      = read_keyboard;
+    settings_init_with_backend(&m, &backend);
+    select_category(PAGE_KEYBOARD);
+    char text[SETTINGS_SUMMARY_SIZE];
+    assert(!strcmp(settings_summary(&m, text), "UART-HID"));
+    reported = (keyboard_info_t){.state               = KBD_ENUMERATED,
+                                 .vendor              = 0x1234,
+                                 .product             = 0x00ab,
+                                 .has_version         = true,
+                                 .version             = 0x0102,
+                                 .baudrate            = 1000000,
+                                 .hid_version         = 0x0100,
+                                 .escreen_version     = 1,
+                                 .has_escreen_version = true,
+                                 .uart                = "UART3",
+                                 .reports             = {.known     = true,
+                                                         .numbered  = {true, true},
+                                                         .bytes     = {32, 32},
+                                                         .supported = {[KBD_STANDARD] = true, [KBD_ESCREEN] = true}},
+                                 .count_valid         = {true, false, true},
+                                 .counts              = {0, 0, 12345678901ULL},
+                                 .name                = "serial4-0 1234:00AB",
+                                 .port                = "serial4-0",
+                                 .hidraw              = "hidraw3"};
+    key(NAV_ENTER);
+    const char * expected[] = {"serial4-0 1234:00AB", "0x1234 / 0x00AB", "0x0102", "0x0001"};
+    for(int i = 0; i < TILE_COUNT; i++) {
+        assert(settings_item(&m, i).kind == ITEM_INFO && !settings_select(&m, i));
+        assert(!strcmp(settings_value(&m, i, text), expected[i]));
+    }
+    key(NAV_RIGHT);
+    assert(m.keyboard.page == KEYBOARD_LINK && !strcmp(settings_value(&m, 0, text), "UART3  ·  serial4-0"));
+    assert(!strcmp(settings_value(&m, 1, text), "1000000 baud"));
+    assert(!strcmp(settings_value(&m, 2, text), "1.00") && !strcmp(settings_value(&m, 3, text), "32 B / 32 B"));
+    key(NAV_RIGHT);
+    assert(m.keyboard.page == KEYBOARD_FEATURES && !strcmp(settings_value(&m, 0, text), "支持"));
+    key(NAV_RIGHT);
+    assert(m.keyboard.page == KEYBOARD_STATS && !strcmp(settings_value(&m, 0, text), "0 次"));
+    assert(!strcmp(settings_value(&m, 1, text), "--") && !strcmp(settings_value(&m, 2, text), "12345678901 次"));
+    assert(!strcmp(settings_value(&m, 3, text), "81.58 / 77.50 kB/s"));
+    assert(keyboard_payload_bytes_per_second(&reported, KBD_RX) == 81579);
+    assert(keyboard_payload_bytes_per_second(&reported, KBD_TX) == 77500);
+    reported.reports.numbered[KBD_RX] = false;
+    reported.reports.bytes[KBD_RX]    = 8;
+    reported.reports.bytes[KBD_TX]    = 0;
+    assert(settings_tick(&m, 1000) && m.keyboard.page == KEYBOARD_STATS);
+    assert(!strcmp(settings_value(&m, 3, text), "57.14 / -- kB/s"));
+    reported.baudrate = 0;
+    key(NAV_SCAN);
+    assert(!strcmp(settings_value(&m, 3, text), "--"));
+    key(NAV_RIGHT);
+    assert(m.keyboard.page == KEYBOARD_DEVICE);
+    key(NAV_LEFT);
+    assert(m.keyboard.page == KEYBOARD_STATS);
+    assert(settings_select(&m, KEYBOARD_TAB_BASE + KEYBOARD_LINK));
+    assert(!settings_select(&m, KEYBOARD_TAB_BASE + KEYBOARD_PAGES));
+    assert(m.page == PAGE_KEYBOARD && !m.editing && !m.write_failed);
+    assert(!settings_tick(&m, 1000)); /* No rebuild for an unchanged snapshot. */
+    reported = (keyboard_info_t){.state = KBD_NOT_ENUMERATED, .baudrate = 115200};
+    assert(!settings_tick(&m, 999) && settings_tick(&m, 1));
+    assert(!strcmp(settings_item(&m, 1).label, "配置波特率") && !strcmp(settings_value(&m, 1, text), "115200 baud"));
+    key(NAV_LEFT);
+    for(int i = 0; i < TILE_COUNT; i++) assert(!strcmp(settings_value(&m, i, text), "--"));
+    reported = (keyboard_info_t){.state = KBD_NO_INTERFACE};
+    key(NAV_SCAN);
+    assert(!strcmp(settings_value(&m, 3, text), "--") && !m.keyboard.info.hidraw[0]);
+    key(NAV_BACK);
+    assert(m.page == PAGE_HOME && settings_home[m.home] == PAGE_KEYBOARD);
 }
 
 static void check_edit(void)
 {
     settings_init(&m);
-    select_category(PAGE_KEYBOARD);
-    key(NAV_ENTER);
-    assert(settings_select(&m, 3));
-    key(NAV_ENTER);
-    key(NAV_RIGHT);
-    assert(m.editing && settings_number(&m, KEY_KEYBOARD_THEME) == 1);
-    key(NAV_BACK);
-    assert(settings_number(&m, KEY_KEYBOARD_THEME) == 0);
-    key(NAV_BACK);
     select_category(PAGE_USB);
     key(NAV_ENTER);
     assert(settings_select(&m, USB_DEBUG));
@@ -737,7 +899,10 @@ static void check_ip_settings(void)
 int main(void)
 {
     check_grid();
+    check_more();
+    check_storage();
     check_summaries();
+    check_keyboard();
     check_edit();
     check_sound();
     check_display_levels();
