@@ -16,10 +16,15 @@ bool uart_hid_reports(keyboard_reports_t * reports, const uint8_t * data, size_t
     if(!data || !len || len > 4096) return false;
     keyboard_reports_t out = {0};
     hid_globals_t g        = {0}, stack[8];
-    uint32_t app = 0, usage = 0, parents[16];
+    uint32_t usage         = 0;
+    struct
+    {
+        uint32_t usage;
+        unsigned collection;
+    } app          = {0}, parents[16];
     unsigned depth = 0, sp = 0;
     uint16_t bits[KBD_DIRECTIONS][256] = {0};
-    bool via[KBD_DIRECTIONS] = {0}, screen[KBD_DIRECTIONS] = {0};
+    unsigned via[KBD_DIRECTIONS] = {0}, screen[KBD_DIRECTIONS] = {0};
     for(size_t i = 0; i < len;) {
         uint8_t tag = data[i++];
         unsigned n  = tag & 3;
@@ -53,17 +58,16 @@ bool uart_hid_reports(keyboard_reports_t * reports, const uint8_t * data, size_t
             case 0xa0:
                 if(depth == sizeof(parents) / sizeof(parents[0])) return false;
                 parents[depth++] = app;
-                if(value == 1) app = usage;
+                if(value == 1) {
+                    app.usage = usage;
+                    /* The offset uniquely identifies even nested applications
+                     * with the same usage. Physical collections inherit it. */
+                    app.collection = (unsigned)i;
+                }
                 break;
             case 0xc0:
                 if(!depth) return false;
                 app = parents[--depth];
-                if(!depth) {
-                    /* Do not combine two unrelated application collections. */
-                    if(via[KBD_RX] && via[KBD_TX]) out.supported[KBD_VIA] = true;
-                    if(screen[KBD_RX] && screen[KBD_TX]) out.supported[KBD_ESCREEN] = true;
-                    via[KBD_RX] = via[KBD_TX] = screen[KBD_RX] = screen[KBD_TX] = false;
-                }
                 break;
             case 0x80:   /* Input */
             case 0x90: { /* Output */
@@ -74,24 +78,24 @@ bool uart_hid_reports(keyboard_reports_t * reports, const uint8_t * data, size_t
                 *total += g.count * g.size;
                 if(value & 1) break; /* Constant fields still occupy wire space. */
                 if(dir == KBD_RX) {
-                    if(app == 0x10006 && g.page == 7) {
+                    if(app.usage == 0x10006 && g.page == 7) {
                         if(!(value & 2)) out.supported[KBD_STANDARD] = true;
                         if((value & 2) && g.size == 1 && g.count >= 32) out.supported[KBD_NKRO] = true;
                     }
-                    if(app == 0x10002) out.supported[KBD_MOUSE] = true;
-                    if(app == 0x10080) out.supported[KBD_SYSTEM] = true;
-                    if(app == 0xc0001) out.supported[KBD_MEDIA] = true;
-                    if(app == 0x10004 || app == 0x10005) out.supported[KBD_GAMEPAD] = true;
+                    if(app.usage == 0x10002) out.supported[KBD_MOUSE] = true;
+                    if(app.usage == 0x10080) out.supported[KBD_SYSTEM] = true;
+                    if(app.usage == 0xc0001) out.supported[KBD_MEDIA] = true;
+                    if(app.usage == 0x10004 || app.usage == 0x10005) out.supported[KBD_GAMEPAD] = true;
                 }
                 /* The fixed-size command starts immediately after the ID.
                  * Padding or another field before it would change the wire layout. */
                 if(!first || !(value & 2) || g.size != 8) break;
-                if(app == 0xff600061 && usage == (dir == KBD_RX ? 0xff600062 : 0xff600063) &&
+                if(app.usage == 0xff600061 && usage == (dir == KBD_RX ? 0xff600062 : 0xff600063) &&
                    g.id == (dir == KBD_RX ? VIA_IN : VIA_OUT))
-                    via[dir] = true;
-                if(app == 0xffa000a1 && usage == (dir == KBD_RX ? 0xffa000a2 : 0xffa000a3) &&
+                    via[dir] = app.collection;
+                if(app.usage == 0xffa000a1 && usage == (dir == KBD_RX ? 0xffa000a2 : 0xffa000a3) &&
                    g.id == (dir == KBD_RX ? ESCREEN_IN : ESCREEN_OUT) && g.count >= (dir == KBD_RX ? 3u : 1u))
-                    screen[dir] = true;
+                    screen[dir] = app.collection;
                 break;
             }
         }
@@ -108,7 +112,9 @@ bool uart_hid_reports(keyboard_reports_t * reports, const uint8_t * data, size_t
         }
     }
     if(!out.bytes[KBD_RX]) return false;
-    out.known = true;
-    *reports  = out;
+    out.supported[KBD_VIA]     = via[KBD_RX] && via[KBD_RX] == via[KBD_TX];
+    out.supported[KBD_ESCREEN] = screen[KBD_RX] && screen[KBD_RX] == screen[KBD_TX];
+    out.known                  = true;
+    *reports                   = out;
     return true;
 }

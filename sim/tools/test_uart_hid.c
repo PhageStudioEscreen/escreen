@@ -46,6 +46,16 @@ static void check_reports(void)
                                     0x09, 0xa2, 0x95, 32,   0x81, 2,    0xc0, 0x09, 0xa1, 0xa1, 1,
                                     0x85, 14,   0x09, 0xa3, 0x95, 22,   0x91, 2,    0xc0};
     assert(uart_hid_reports(&r, split, sizeof(split)) && !r.supported[KBD_ESCREEN]);
+    /* The same pair remains unrelated even inside a shared outer collection. */
+    uint8_t nested[sizeof(split) + 3] = {0xa1, 2};
+    memcpy(nested + 2, split, sizeof(split));
+    nested[sizeof(nested) - 1] = 0xc0;
+    assert(uart_hid_reports(&r, nested, sizeof(nested)) && !r.supported[KBD_ESCREEN]);
+    /* Two physical collections in one application, on the other hand, are valid. */
+    static const uint8_t physical[] = {0x06, 0xa0, 0xff, 0x09, 0xa1, 0xa1, 1,    0x75, 8,    0xa1, 0,
+                                       0x85, 13,   0x09, 0xa2, 0x95, 32,   0x81, 2,    0xc0, 0xa1, 0,
+                                       0x85, 14,   0x09, 0xa3, 0x95, 22,   0x91, 2,    0xc0, 0xc0};
+    assert(uart_hid_reports(&r, physical, sizeof(physical)) && r.supported[KBD_ESCREEN]);
     static const uint8_t padded[] = {0x06, 0xa0, 0xff, 0x09, 0xa1, 0xa1, 1,  0x75, 8,  0x85,
                                      13,   0x09, 0xa2, 0x95, 32,   0x81, 2,  0x85, 14, 0x95,
                                      1,    0x91, 1,    0x09, 0xa3, 0x95, 22, 0x91, 2,  0xc0};
