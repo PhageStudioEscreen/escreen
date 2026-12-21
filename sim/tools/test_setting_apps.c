@@ -138,6 +138,12 @@ static void check_catalog(void)
     }
     assert(s->selected == 0 && !s->top);
     assert(!settings_select(&m, APP_UPDATE) && !settings_select(&m, APP_ROW_BASE + s->count));
+    s->selected = -1; /* A refresh removed the current selection. */
+    key(NAV_ENTER);
+    assert(s->screen == APPS_LIST && s->selected == 0 && !commits);
+    s->selected = s->catalog.count;
+    apps_scroll(s, 1);
+    assert(s->screen == APPS_LIST && s->selected == 0 && !s->top);
     key(NAV_UP);
     assert(s->selected == s->count - 1 && s->top == s->count - APPS_VISIBLE);
     key(NAV_DOWN);

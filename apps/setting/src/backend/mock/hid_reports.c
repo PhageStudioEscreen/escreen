@@ -28,7 +28,10 @@ bool uart_hid_reports(keyboard_reports_t * reports, const uint8_t * data, size_t
         uint32_t value = 0;
         for(unsigned j = 0; j < n; j++) value |= (uint32_t)data[i++] << (8 * j);
         switch(tag & 0xfc) {
-            case 0x04: g.page = value; break;
+            case 0x04:
+                if(value > UINT16_MAX) return false;
+                g.page = value;
+                break;
             case 0x74: g.size = value; break;
             case 0x94: g.count = value; break;
             case 0x84:
@@ -55,12 +58,19 @@ bool uart_hid_reports(keyboard_reports_t * reports, const uint8_t * data, size_t
             case 0xc0:
                 if(!depth) return false;
                 app = parents[--depth];
+                if(!depth) {
+                    /* Do not combine two unrelated application collections. */
+                    if(via[KBD_RX] && via[KBD_TX]) out.supported[KBD_VIA] = true;
+                    if(screen[KBD_RX] && screen[KBD_TX]) out.supported[KBD_ESCREEN] = true;
+                    via[KBD_RX] = via[KBD_TX] = screen[KBD_RX] = screen[KBD_TX] = false;
+                }
                 break;
             case 0x80:   /* Input */
             case 0x90: { /* Output */
                 int dir          = (tag & 0xfc) == 0x80 ? KBD_RX : KBD_TX;
                 uint16_t * total = &bits[dir][g.id];
                 if(!depth || !g.size || !g.count || g.count > (MAX_BITS - *total) / g.size) return false;
+                bool first = !*total;
                 *total += g.count * g.size;
                 if(value & 1) break; /* Constant fields still occupy wire space. */
                 if(dir == KBD_RX) {
@@ -73,13 +83,14 @@ bool uart_hid_reports(keyboard_reports_t * reports, const uint8_t * data, size_t
                     if(app == 0xc0001) out.supported[KBD_MEDIA] = true;
                     if(app == 0x10004 || app == 0x10005) out.supported[KBD_GAMEPAD] = true;
                 }
-                /* Report IDs alone are not evidence of either vendor protocol. */
+                /* The fixed-size command starts immediately after the ID.
+                 * Padding or another field before it would change the wire layout. */
+                if(!first || !(value & 2) || g.size != 8) break;
                 if(app == 0xff600061 && usage == (dir == KBD_RX ? 0xff600062 : 0xff600063) &&
-                   g.id == (dir == KBD_RX ? VIA_IN : VIA_OUT) && g.size == 8)
+                   g.id == (dir == KBD_RX ? VIA_IN : VIA_OUT))
                     via[dir] = true;
                 if(app == 0xffa000a1 && usage == (dir == KBD_RX ? 0xffa000a2 : 0xffa000a3) &&
-                   g.id == (dir == KBD_RX ? ESCREEN_IN : ESCREEN_OUT) && g.size == 8 &&
-                   g.count >= (dir == KBD_RX ? 3u : 1u))
+                   g.id == (dir == KBD_RX ? ESCREEN_IN : ESCREEN_OUT) && g.count >= (dir == KBD_RX ? 3u : 1u))
                     screen[dir] = true;
                 break;
             }
@@ -97,9 +108,7 @@ bool uart_hid_reports(keyboard_reports_t * reports, const uint8_t * data, size_t
         }
     }
     if(!out.bytes[KBD_RX]) return false;
-    out.supported[KBD_VIA]     = via[KBD_RX] && via[KBD_TX];
-    out.supported[KBD_ESCREEN] = screen[KBD_RX] && screen[KBD_TX];
-    out.known                  = true;
-    *reports                   = out;
+    out.known = true;
+    *reports  = out;
     return true;
 }

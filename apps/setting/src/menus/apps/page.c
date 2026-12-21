@@ -73,6 +73,10 @@ void apps_open_list(settings_apps_t * s, bool available)
 void apps_scroll(settings_apps_t * s, int rows)
 {
     if(s->screen != APPS_LIST || apps_list_count(s) <= APPS_VISIBLE || !rows) return;
+    if(!apps_matches(s, s->selected)) {
+        apps_open_list(s, s->browsing_new);
+        return;
+    }
     /* Preserve the highlighted line's position within the window. Do not
      * wrap around at the ends as we do for individual arrow key presses. */
     if(rows < -s->top) rows = -s->top;
@@ -103,7 +107,8 @@ void apps_recount(settings_apps_t * s)
 void apps_release(settings_model_t * m)
 {
     if(m->backend->apps && m->backend->apps->release) m->backend->apps->release(&m->apps.catalog);
-    m->apps = (settings_apps_t){.selected = -1};
+    memset(&m->apps, 0, sizeof(m->apps));
+    m->apps.selected = -1;
 }
 
 bool apps_load(settings_model_t * m, const char * share)
@@ -204,13 +209,14 @@ static bool select_item(settings_model_t * m, int index)
 {
     settings_apps_t * s = &m->apps;
     if(s->job != PKG_IDLE) return false;
+    const app_record_t * selected = apps_selected(s);
     switch(s->screen) {
         case APPS_HOME:
             if(index < 0 || index >= APP_HOME_COUNT) return false;
             s->home_index = index;
             return true;
         case APPS_VERSIONS:
-            if(index < 0 || index >= apps_selected(s)->offer_count) return false;
+            if(!selected || index < 0 || index >= selected->offer_count) return false;
             s->version_index = index;
             return true;
         case APPS_SOURCE_DETAIL:
@@ -249,7 +255,7 @@ static bool select_item(settings_model_t * m, int index)
         case APPS_LOCAL_CONFIRM:
         case APPS_CONFIRM:
             if(index != APP_CANCEL && index != APP_PROCEED &&
-               !(s->screen == APPS_CONFIRM && s->action == APP_UPDATE && apps_selected(s)->offer &&
+               !(s->screen == APPS_CONFIRM && s->action == APP_UPDATE && selected && selected->offer &&
                  index == APP_DOWNLOAD_ONLY))
                 return false;
             s->confirm = index;
@@ -326,6 +332,12 @@ static bool input(settings_model_t * m, settings_key_t key)
             apps_start_job(m, PKG_CACHE_SCAN, 0);
         return true;
     }
+    const app_record_t * selected = apps_selected(s);
+    if((s->screen == APPS_VERSIONS || s->screen == APPS_DETAIL || s->screen == APPS_CONFIRM) &&
+       (!selected || selected->removed)) {
+        apps_open_list(s, s->browsing_new);
+        return true;
+    }
     switch(s->screen) {
         case APPS_LOCAL: local_input(m, key); break;
         case APPS_LOCAL_CONFIRM:
@@ -342,6 +354,10 @@ static bool input(settings_model_t * m, settings_key_t key)
             }
             break;
         case APPS_VERSIONS: {
+            if(!selected->offers || s->version_index < 0 || s->version_index >= selected->offer_count) {
+                apps_open_list(s, s->browsing_new);
+                break;
+            }
             app_record_t * app = &s->catalog.items[s->selected];
             s->source_notice   = NULL;
             if(key == NAV_BACK)
@@ -364,12 +380,16 @@ static bool input(settings_model_t * m, settings_key_t key)
         case APPS_LIST:
             s->source_notice = NULL;
             if(key == NAV_BACK || key == NAV_LEFT) {
-                if(apps_selected(s))
-                    snprintf(s->previous_id[s->browsing_new], sizeof(s->previous_id[0]), "%s", apps_selected(s)->id);
+                if(selected) snprintf(s->previous_id[s->browsing_new], sizeof(s->previous_id[0]), "%s", selected->id);
                 s->screen = APPS_HOME;
                 break;
             }
             if(!apps_list_count(s)) break;
+            if(!selected || !apps_matches(s, s->selected)) {
+                /* Repair stale focus without applying the event to another app. */
+                apps_open_list(s, s->browsing_new);
+                break;
+            }
             if(key == NAV_UP || key == NAV_DOWN) {
                 int direction = key == NAV_UP ? -1 : 1;
                 do {
@@ -377,14 +397,13 @@ static bool input(settings_model_t * m, settings_key_t key)
                 } while(!apps_matches(s, s->selected));
                 follow_focus(s);
             } else if(key == NAV_ENTER || key == NAV_RIGHT) {
-                if(m->backend->apps->measure && !apps_selected(s)->available)
-                    m->backend->apps->measure(&s->catalog.items[s->selected]);
-                if(apps_selected(s)->available) {
+                if(selected->available) {
                     s->version_index = 0;
                     s->screen        = APPS_VERSIONS;
                     break;
                 }
-                s->installing = apps_selected(s)->available;
+                if(m->backend->apps->measure) m->backend->apps->measure(&s->catalog.items[s->selected]);
+                s->installing = false;
                 s->action     = APP_UPDATE;
                 apps_return(m);
             }
@@ -394,7 +413,7 @@ static bool input(settings_model_t * m, settings_key_t key)
                 s->screen = APPS_LIST;
             else if(key == NAV_ENTER) {
                 if(apps_action_enabled(m, s->action)) {
-                    const app_record_t * app = apps_selected(s);
+                    const app_record_t * app = selected;
                     if(s->action == APP_UPDATE && app->offer_count) {
                         s->version_index = 0;
                         for(int i = 0; i < app->offer_count; i++)
@@ -416,7 +435,7 @@ static bool input(settings_model_t * m, settings_key_t key)
             break;
         case APPS_CONFIRM:
             if(key == NAV_BACK || (key == NAV_ENTER && s->confirm == APP_CANCEL))
-                s->screen = s->action == APP_UPDATE && apps_selected(s)->offer ? APPS_VERSIONS : APPS_DETAIL;
+                s->screen = s->action == APP_UPDATE && selected->offer ? APPS_VERSIONS : APPS_DETAIL;
             else if(key == NAV_ENTER) {
                 if(!apps_action_enabled(m, s->action)) {
                     apps_return(m);
@@ -430,7 +449,7 @@ static bool input(settings_model_t * m, settings_key_t key)
                         break;
                     }
                     s->job = PKG_ROLLBACK;
-                } else if(s->action == APP_UPDATE && apps_selected(s)->offer) {
+                } else if(s->action == APP_UPDATE && selected->offer) {
                     s->download_only = s->confirm == APP_DOWNLOAD_ONLY;
                     if(!m->backend->apps->start(&s->catalog, PKG_DOWNLOAD, s->selected)) {
                         s->screen        = APPS_VERSIONS;
@@ -442,7 +461,7 @@ static bool input(settings_model_t * m, settings_key_t key)
                 }
                 s->stage = s->elapsed_ms = 0;
                 s->screen                = APPS_RUNNING;
-            } else if(s->action == APP_UPDATE && apps_selected(s)->offer) {
+            } else if(s->action == APP_UPDATE && selected->offer) {
                 int buttons[] = {APP_CANCEL, APP_DOWNLOAD_ONLY, APP_PROCEED};
                 int pos       = s->confirm == APP_CANCEL ? 0 : s->confirm == APP_DOWNLOAD_ONLY ? 1 : 2;
                 s->confirm    = buttons[settings_cycle(pos, 3, key == NAV_LEFT || key == NAV_UP ? -1 : 1)];

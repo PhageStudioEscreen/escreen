@@ -47,16 +47,17 @@ static void check_grid(void)
         key(NAV_ENTER);
         settings_page_t category = settings_home[i];
         assert(m.page == category);
-        if(category == PAGE_KEYBOARD) assert(m.keyboard.info.state == KBD_UNAVAILABLE);
         if(!settings_pages[category]->controller) {
-            for(int j = 0; j < TILE_COUNT; j++) {
+            int count = settings_pages[category]->list_rows;
+            for(int j = 0; j < (count ? count : TILE_COUNT); j++) {
                 char scratch[16];
-                settings_select(&m, j);
+                assert(settings_select(&m, j));
                 settings_item_t item = settings_item(&m, j);
                 assert(item.label && settings_value(&m, j, scratch));
                 if(item.kind != ITEM_LINK) continue;
                 key(NAV_ENTER);
                 assert(m.page == item.target && !visited[item.target]);
+                if(m.page == PAGE_KEYBOARD_DETAILS) assert(m.keyboard.info.state == KBD_UNAVAILABLE);
                 visited[item.target] = true;
                 int rows             = settings_pages[m.page]->list_rows;
                 for(int t = 0; t < (rows ? rows : TILE_COUNT); t++)
@@ -86,7 +87,7 @@ static void check_more(void)
     key(NAV_UP);
     key(NAV_ENTER);
     assert(m.page == PAGE_SYSTEM && !m.tile);
-    const setting_id_t keys[] = {KEY_SYSTEM_RESET, KEY_SYSTEM_DIAGNOSTICS, KEY_SYSTEM_RESTART};
+    const setting_id_t keys[] = {KEY_SYSTEM_RESET, KEY_SYSTEM_RESTART, KEY_SYSTEM_LOADER};
     for(int row = 0; row < 3; row++) {
         assert(m.tile == row && settings_item(&m, row).key == keys[row]);
         key(NAV_DOWN);
@@ -112,6 +113,79 @@ static void check_more(void)
     assert(m.page == PAGE_MORE && m.tile == 1 && !strcmp(settings_value(&m, 1, text), "English"));
     key(NAV_BACK);
     assert(m.page == PAGE_HOME && settings_home[m.home] == PAGE_MORE);
+}
+
+static int requests, polls;
+static setting_id_t requested;
+
+static system_result_t fake_system_action(settings_data_t * data, setting_id_t action, int * job)
+{
+    (void)data;
+    if(*job) {
+        assert(*job == 7 && requested == action);
+        *job = 0;
+        polls++;
+        return SYSTEM_DONE;
+    }
+    requested = action;
+    requests++;
+    if(action == KEY_SYSTEM_RESET) return SYSTEM_DONE;
+    if(action == KEY_SYSTEM_LOADER) return SYSTEM_FAILED;
+    *job = 7;
+    return SYSTEM_PENDING;
+}
+
+static void check_system(void)
+{
+    settings_backend_t backend = settings_default_backend;
+    backend.system_action      = fake_system_action;
+    backend.read_partitions    = NULL;
+    settings_init_with_backend(&m, &backend);
+    select_category(PAGE_MORE);
+    key(NAV_ENTER);
+    key(NAV_UP);
+    key(NAV_ENTER);
+    assert(m.page == PAGE_SYSTEM && !settings_select(&m, SYSTEM_PROCEED));
+    for(int row = 0; row < SYSTEM_ROWS; row++) {
+        int before = requests;
+        assert(settings_select(&m, row) && settings_item(&m, row).kind == ITEM_ACTION);
+        key(NAV_ENTER);
+        assert(m.system.confirm == SYSTEM_CANCEL && !settings_select(&m, (row + 1) % SYSTEM_ROWS));
+        key(NAV_ENTER);
+        assert(!m.system.confirm && requests == before && m.tile == row);
+        key(NAV_ENTER);
+        key(NAV_RIGHT);
+        key(NAV_SCAN);
+        assert(m.system.confirm == SYSTEM_PROCEED && requests == before);
+        key(NAV_BACK);
+        assert(!m.system.confirm && requests == before && m.tile == row);
+        key(NAV_ENTER);
+        assert(m.system.confirm == SYSTEM_CANCEL && settings_select(&m, SYSTEM_PROCEED));
+        key(NAV_ENTER);
+        assert(!m.system.confirm && requests == before + 1 && requested == settings_item(&m, row).key);
+        if(row == SYSTEM_RESTART) {
+            assert(m.system.result == SYSTEM_PENDING && !settings_select(&m, SYSTEM_RESET));
+            key(NAV_ENTER);
+            key(NAV_BACK);
+            assert(m.page == PAGE_SYSTEM && requests == before + 1);
+            assert(settings_tick(&m, 1) && polls == 1 && m.system.result == SYSTEM_DONE);
+            assert(!settings_select(&m, SYSTEM_LOADER));
+            key(NAV_ENTER);
+            key(NAV_RIGHT);
+            key(NAV_ENTER);
+            assert(m.tile == SYSTEM_RESTART && !m.system.confirm && requests == before + 1);
+            key(NAV_BACK);
+            key(NAV_ENTER);
+            assert(m.page == PAGE_SYSTEM && m.system.result == SYSTEM_IDLE);
+        } else {
+            assert(m.system.result == (row == SYSTEM_RESET ? SYSTEM_DONE : SYSTEM_FAILED));
+        }
+        assert(!settings_tick(&m, 1000) && requests == before + 1);
+    }
+    key(NAV_BACK);
+    assert(m.page == PAGE_MORE && m.tile == 3);
+    key(NAV_ENTER);
+    assert(!m.system.confirm && m.system.result == SYSTEM_IDLE);
 }
 
 static void sample_partitions(storage_partition_t partitions[PARTITION_COUNT])
@@ -168,9 +242,11 @@ static void check_summaries(void)
 }
 
 static keyboard_info_t reported;
+static int keyboard_reads;
 
 static void read_keyboard(keyboard_info_t * info)
 {
+    keyboard_reads++;
     *info = reported;
 }
 
@@ -202,6 +278,15 @@ static void check_keyboard(void)
                                  .port                = "serial4-0",
                                  .hidraw              = "hidraw3"};
     key(NAV_ENTER);
+    assert(m.page == PAGE_KEYBOARD && settings_pages[m.page]->list_rows == 1);
+    assert(settings_item(&m, 0).target == PAGE_KEYBOARD_DETAILS && !strcmp(settings_item(&m, 0).label, "详细信息"));
+    assert(!settings_select(&m, 1) && !settings_select(&m, KEYBOARD_TAB_BASE));
+    key(NAV_LEFT);
+    key(NAV_SCAN);
+    settings_tick(&m, 2000);
+    assert(!keyboard_reads && !m.tile && settings_select(&m, 0));
+    key(NAV_ENTER);
+    assert(m.page == PAGE_KEYBOARD_DETAILS && m.keyboard.page == KEYBOARD_DEVICE && keyboard_reads == 1);
     const char * expected[] = {"serial4-0 1234:00AB", "0x1234 / 0x00AB", "0x0102", "0x0001"};
     for(int i = 0; i < TILE_COUNT; i++) {
         assert(settings_item(&m, i).kind == ITEM_INFO && !settings_select(&m, i));
@@ -233,7 +318,7 @@ static void check_keyboard(void)
     assert(m.keyboard.page == KEYBOARD_STATS);
     assert(settings_select(&m, KEYBOARD_TAB_BASE + KEYBOARD_LINK));
     assert(!settings_select(&m, KEYBOARD_TAB_BASE + KEYBOARD_PAGES));
-    assert(m.page == PAGE_KEYBOARD && !m.editing && !m.write_failed);
+    assert(m.page == PAGE_KEYBOARD_DETAILS && !m.editing && !m.write_failed);
     assert(!settings_tick(&m, 1000)); /* No rebuild for an unchanged snapshot. */
     reported = (keyboard_info_t){.state = KBD_NOT_ENUMERATED, .baudrate = 115200};
     assert(!settings_tick(&m, 999) && settings_tick(&m, 1));
@@ -243,6 +328,15 @@ static void check_keyboard(void)
     reported = (keyboard_info_t){.state = KBD_NO_INTERFACE};
     key(NAV_SCAN);
     assert(!strcmp(settings_value(&m, 3, text), "--") && !m.keyboard.info.hidraw[0]);
+    key(NAV_LEFT);
+    key(NAV_BACK);
+    assert(m.page == PAGE_KEYBOARD && !m.tile);
+    int reads = keyboard_reads;
+    settings_tick(&m, 2000);
+    assert(keyboard_reads == reads);
+    key(NAV_ENTER);
+    assert(m.page == PAGE_KEYBOARD_DETAILS && m.keyboard.page == KEYBOARD_DEVICE);
+    key(NAV_BACK);
     key(NAV_BACK);
     assert(m.page == PAGE_HOME && settings_home[m.home] == PAGE_KEYBOARD);
 }
@@ -900,6 +994,7 @@ int main(void)
 {
     check_grid();
     check_more();
+    check_system();
     check_storage();
     check_summaries();
     check_keyboard();

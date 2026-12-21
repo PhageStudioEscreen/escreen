@@ -1,6 +1,7 @@
 #include "backend/mock/network_ping.h"
 #include "backend/mock/storage.h"
 #include "backend/mock/uart_hid.h"
+#include "backend/mock/system.h"
 #include "pgs_paths.h"
 
 #include <stdlib.h>
@@ -27,8 +28,6 @@ static const settings_data_t defaults = {.values = {
                                              [KEY_MIC_INPUT]             = {.number = MIC_NONE},
                                              [KEY_MIC_MUTE]              = {.number = 0},
                                              [KEY_DEVICE_LABEL]          = {.text = "ESCREEN  1.91\""},
-                                             [KEY_BATTERY_LEVEL]         = {.number = 78},
-                                             [KEY_BATTERY_CHARGING]      = {.number = CHARGE_ACTIVE},
                                              [KEY_BATTERY_WARNING]       = {.number = 2},
                                              [KEY_BATTERY_SAVER]         = {.number = 0},
                                              [KEY_MORE_ABOUT]            = {.text = "EScreen 191"},
@@ -40,9 +39,6 @@ static const settings_data_t defaults = {.values = {
                                              [KEY_LANGUAGE_AUTO_TIME]    = {.number = 1},
                                              [KEY_LANGUAGE_TIMEZONE]     = {.number = 0},
                                              [KEY_LANGUAGE_FORMAT]       = {.number = 1},
-                                             [KEY_SYSTEM_RESET]          = {.text = "仅设置项"},
-                                             [KEY_SYSTEM_DIAGNOSTICS]    = {.text = "调试工具"},
-                                             [KEY_SYSTEM_RESTART]        = {.text = "需确认"},
                                          }};
 
 static bool level(const cJSON * value, int min, int max, int step)
@@ -57,23 +53,19 @@ static bool setting_paths(const pgs_app_paths_t * paths)
     return id && !strcmp(id + 1, "setting");
 }
 
-/* Initial preferences are not hardware policy. Opening settings never
- * saves over a file. In particular, userdata cannot opt in to a battery. */
-static void load_preferences(settings_data_t * data)
+/* A partial user profile can still supply individual preferences. A factory
+ * reset, however, must not replace that profile with an incomplete template. */
+static bool apply_preferences(settings_data_t * data, const cJSON * json)
 {
-    const pgs_app_paths_t * paths = pgs_paths();
-    if(!setting_paths(paths)) return;
-    char * text = pgs_read_config(paths);
-    if(!text) text = read_text_file(paths->defaults);
-    if(!text) return;
-    cJSON * json = cJSON_ParseWithOpts(text, NULL, true);
-    free(text);
-    if(!json) return;
+    if(!cJSON_IsObject(json)) return false;
+    bool complete         = true;
     const cJSON * battery = cJSON_GetObjectItemCaseSensitive(json, "battery");
     const cJSON * warning = cJSON_GetObjectItemCaseSensitive(battery, "warning_percent");
     const cJSON * saver   = cJSON_GetObjectItemCaseSensitive(battery, "saver");
-    if(level(warning, 0, BATTERY_WARNING_MAX * BATTERY_WARNING_STEP, BATTERY_WARNING_STEP))
-        data->values[KEY_BATTERY_WARNING].number = warning->valueint / BATTERY_WARNING_STEP;
+    bool valid_warning    = level(warning, 0, BATTERY_WARNING_MAX * BATTERY_WARNING_STEP, BATTERY_WARNING_STEP);
+    /* Older packages predate the battery section. */
+    if(battery && (!valid_warning || !cJSON_IsBool(saver))) complete = false;
+    if(valid_warning) data->values[KEY_BATTERY_WARNING].number = warning->valueint / BATTERY_WARNING_STEP;
     if(cJSON_IsBool(saver)) data->values[KEY_BATTERY_SAVER].number = cJSON_IsTrue(saver);
     const cJSON * display = cJSON_GetObjectItemCaseSensitive(json, "display");
     const cJSON * screen  = cJSON_GetObjectItemCaseSensitive(display, "brightness");
@@ -81,17 +73,24 @@ static void load_preferences(settings_data_t * data)
     if(level(screen, 5, 100, 5) && level(dim, 1, display_dim_limit(screen->valueint), 1)) {
         data->values[KEY_DISPLAY_BRIGHTNESS].number = screen->valueint;
         data->values[KEY_DISPLAY_DIM_LEVEL].number  = dim->valueint;
-    }
+    } else
+        complete = false;
     const cJSON * sound  = cJSON_GetObjectItemCaseSensitive(json, "sound");
     const cJSON * volume = cJSON_GetObjectItemCaseSensitive(sound, "volume");
-    if(level(volume, 0, 100, 5)) data->values[KEY_SOUND_VOLUME].number = volume->valueint;
+    if(level(volume, 0, 100, 5))
+        data->values[KEY_SOUND_VOLUME].number = volume->valueint;
+    else
+        complete = false;
     const char * names[]      = {"muted", "key_tones", "prompt_tones"};
     const setting_id_t keys[] = {KEY_SOUND_MUTE, KEY_SOUND_KEYS, KEY_SOUND_SYSTEM};
     for(size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
         const cJSON * value = cJSON_GetObjectItemCaseSensitive(sound, names[i]);
-        if(cJSON_IsBool(value)) data->values[keys[i]].number = cJSON_IsTrue(value);
+        if(cJSON_IsBool(value))
+            data->values[keys[i]].number = cJSON_IsTrue(value);
+        else
+            complete = false;
     }
-    cJSON_Delete(json);
+    return complete;
 }
 
 /* Modify just the selected preference. Old installations have no battery
@@ -126,8 +125,15 @@ static bool save_battery(setting_id_t key, uint8_t value)
 
 static void load_battery(settings_data_t * data)
 {
+#if (defined(PC_SIM) && PC_SIM) || defined(PGS_SETTING_TESTS_ONLY)
+    data->values[KEY_BATTERY_LEVEL].number = 78;
+    data->values[KEY_BATTERY_CHARGING].number = CHARGE_ACTIVE;
     data->battery = (battery_readings_t){
         .level_reported = true, .millivolts = 4012, .temperature_reported = true, .deci_celsius = 286};
+#else
+    /* No meter provider on the board yet. Never present sample telemetry as live. */
+    data->values[KEY_BATTERY_CHARGING].number = CHARGE_UNKNOWN;
+#endif
 #if defined(PC_SIM) && PC_SIM
     const char * level_text = getenv("PGS_SIM_BATTERY_LEVEL");
     if(level_text) {
@@ -145,11 +151,11 @@ static void load_battery(settings_data_t * data)
 #endif
 }
 
-static void load(settings_data_t * data)
+static bool init_data(settings_data_t * data, const cJSON * profile)
 {
     *data = defaults;
     load_battery(data);
-    load_preferences(data);
+    bool complete = apply_preferences(data, profile);
     /* An enumerated PCM is not proof of working hardware. Keep both raw
      * endpoints so the 191 exclusions are also exercised in the simulator. */
     data->capture[0] = (mic_capture_t){"rockchip-es8311", 0, "扬声器回环", false};
@@ -166,6 +172,48 @@ static void load(settings_data_t * data)
                   [IP_MASK]    = "255.255.255.0",
                   [IP_DNS]     = "192.168.137.1"},
     };
+    return complete;
+}
+
+static void load(settings_data_t * data)
+{
+    const pgs_app_paths_t * paths = pgs_paths();
+    char * text                   = NULL;
+    if(setting_paths(paths)) {
+        text = pgs_read_config(paths);
+        if(!text) text = read_text_file(paths->defaults);
+    }
+    cJSON * profile = text ? cJSON_ParseWithOpts(text, NULL, true) : NULL;
+    free(text);
+    init_data(data, profile);
+    cJSON_Delete(profile);
+}
+
+static system_result_t system_action(settings_data_t * data, setting_id_t action, int * job)
+{
+    if(action == KEY_SYSTEM_RESTART || action == KEY_SYSTEM_LOADER)
+        return mock_reboot(action == KEY_SYSTEM_LOADER, job);
+    const pgs_app_paths_t * paths = pgs_paths();
+    if(action != KEY_SYSTEM_RESET || !setting_paths(paths)) return SYSTEM_FAILED;
+
+    /* Replace only this app's private preferences, never its hardware policy,
+     * installed packages or another app's data. Do not clear before writing. */
+    char * text = read_text_file(paths->defaults);
+    if(!text) return SYSTEM_FAILED;
+    cJSON * root           = cJSON_ParseWithOpts(text, NULL, true);
+    settings_data_t * next = malloc(sizeof(*next));
+    bool ok                = next && init_data(next, root) && pgs_write_config(paths, text);
+    cJSON_Delete(root);
+    free(text);
+    if(ok) {
+        /* Apply exactly the validated snapshot. Keep the job until usb_test_reset
+         * can cancel it and poll can reap it. Partitions aren't preferences. */
+        next->usb_ping = data->usb_ping;
+        memcpy(next->partitions, data->partitions, sizeof(next->partitions));
+        *data = *next;
+    }
+    free(next);
+    return ok ? SYSTEM_DONE : SYSTEM_FAILED;
 }
 
 static bool write_value(settings_data_t * data, setting_id_t key, uint8_t value)
@@ -224,5 +272,6 @@ const settings_backend_t settings_default_backend = {
     .write_mic        = write_mic,
     .read_partitions  = mock_read_partitions,
     .read_keyboard    = mock_read_keyboard,
+    .system_action    = system_action,
     .poll             = mock_poll_usb_ping,
 };

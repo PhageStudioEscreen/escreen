@@ -2,10 +2,12 @@
 #include "menus/more/storage/storage.h"
 
 #include <stdio.h>
+#include <string.h>
 
 void settings_init_with_backend(settings_model_t * m, const settings_backend_t * backend)
 {
-    *m = (settings_model_t){.backend = backend};
+    memset(m, 0, sizeof(*m));
+    m->backend = backend;
     backend->load(&m->data);
     for(int i = PAGE_HOME + 1; i < PAGE_COUNT; i++) {
         const settings_controller_t * controller = settings_pages[i]->controller;
@@ -164,13 +166,24 @@ static void open_page(settings_model_t * m, settings_page_t page)
     if(controller && controller->enter) controller->enter(m);
 }
 
+static void leave_page(settings_model_t * m)
+{
+    settings_page_t category = settings_home[m->home];
+    if(m->page == category)
+        m->page = PAGE_HOME;
+    else {
+        m->page = category;
+        m->tile = m->parent_tile;
+    }
+}
+
 bool settings_input(settings_model_t * m, settings_key_t key)
 {
     m->write_failed                          = false;
     bool home                                = m->page == PAGE_HOME;
     const settings_controller_t * controller = home ? NULL : settings_pages[m->page]->controller;
     if(controller) {
-        if(!controller->input(m, key)) m->page = PAGE_HOME;
+        if(!controller->input(m, key)) leave_page(m);
         return true;
     }
     if(key == NAV_SCAN) return true;
@@ -189,12 +202,7 @@ bool settings_input(settings_model_t * m, settings_key_t key)
         *cursor = settings_cycle(*cursor, home ? HOME_COUNT : TILE_COUNT, key == NAV_LEFT ? -1 : 1);
     } else if(key == NAV_BACK || (!home && settings_item(m, m->tile).kind == ITEM_INFO)) {
         if(home) return false;
-        if(m->page == category)
-            m->page = PAGE_HOME;
-        else {
-            m->page = category;
-            m->tile = m->parent_tile;
-        }
+        leave_page(m);
     } else if(home) {
         open_page(m, category);
     } else {

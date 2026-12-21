@@ -1,4 +1,5 @@
 #include "settings_model.h"
+#include <stdio.h>
 #include <string.h>
 
 enum { APP_RESULT_MS = 1500 };
@@ -85,10 +86,16 @@ static bool package_tick(settings_model_t * m)
                                                         : "软件源已更改";
         return true;
     }
+    const app_record_t * old = apps_selected(s);
+    if(!old || old->removed || (job != PKG_ROLLBACK && !old->offer)) {
+        apps_open_list(s, false);
+        s->source_notice = "应用已变化，请重新检查版本";
+        return true;
+    }
     if(cancelled || (result < 0 && job != PKG_ROLLBACK) || (job == PKG_DOWNLOAD && s->download_only)) {
         s->screen        = APPS_VERSIONS;
         s->source_notice = cancelled ? "已取消" : result < 0 ? "操作失败，请重试" : "已下载到缓存";
-        if(!cancelled && result > 0) s->catalog.items[s->selected].offer->cached = true;
+        if(!cancelled && result > 0 && job == PKG_DOWNLOAD) old->offer->cached = true;
         s->download_only = false;
         return true;
     }
@@ -99,14 +106,20 @@ static bool package_tick(settings_model_t * m)
     }
     if(job == PKG_ROLLBACK || (result > 0 && job == PKG_INSTALL)) {
         /* Reload releases the old catalog, including the chosen version. */
-        char id[101], version[33];
-        const app_record_t * old = apps_selected(s);
+        char id[101], version[33], from[33] = {0};
         strcpy(id, old->id);
+        if(job == PKG_ROLLBACK) snprintf(from, sizeof(from), "%s", old->version);
         strcpy(version, job == PKG_ROLLBACK ? old->rollback_version : old->offer->version);
         if(apps_reload(m)) {
             app_record_t * app = s->selected < 0 ? NULL : &s->catalog.items[s->selected];
-            if(!app || strcmp(app->id, id)) {
+            bool changed       = !app || strcmp(app->id, id);
+            if(!changed && job == PKG_ROLLBACK) {
+                changed = app->available ||
+                          (result < 0 && (strcmp(app->version, from) || strcmp(app->rollback_version, version)));
+            }
+            if(changed) {
                 apps_open_list(s, false);
+                s->source_notice = "应用已变化，请重新检查版本";
                 return true;
             }
             if(!app->available && backend->measure) backend->measure(app);

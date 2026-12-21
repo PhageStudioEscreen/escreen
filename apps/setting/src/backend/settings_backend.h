@@ -46,7 +46,7 @@ typedef enum {
     /* Keep existing IDs across the retired free-space rows and update entry. */
     KEY_STORAGE_USER = KEY_STORAGE_SYSTEM + 2,
     KEY_SYSTEM_RESET = KEY_STORAGE_USER + 3,
-    KEY_SYSTEM_DIAGNOSTICS,
+    KEY_SYSTEM_LOADER,
     KEY_SYSTEM_RESTART,
     KEY_USB_ENABLED, /* Master gate; child settings are retained while off. */
     KEY_MIC_INPUT,
@@ -122,6 +122,8 @@ typedef struct
     network_ping_t usb_ping;
 } settings_data_t;
 
+typedef enum { SYSTEM_IDLE, SYSTEM_PENDING, SYSTEM_DONE, SYSTEM_PREVIEW, SYSTEM_FAILED } system_result_t;
+
 /* Callbacks run on the application thread. A successful write updates
  * the snapshot. Strings are borrowed until the next provider update. */
 typedef struct
@@ -145,6 +147,9 @@ typedef struct
     void (*read_partitions)(storage_partition_t partitions[PARTITION_COUNT]);
     /* Optional, read-only. Never claim the UART or consume keyboard events. */
     void (*read_keyboard)(keyboard_info_t * info);
+    /* Called only after confirmation. Start with *job == 0; a pending
+     * operation is polled with its token, never started a second time. */
+    system_result_t (*system_action)(settings_data_t * data, setting_id_t action, int * job);
 } settings_backend_t;
 
 extern const settings_backend_t settings_default_backend;

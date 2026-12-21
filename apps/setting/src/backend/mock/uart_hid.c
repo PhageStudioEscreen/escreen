@@ -240,7 +240,10 @@ void uart_hid_read(keyboard_info_t * info, const char * sysfs)
 
 void mock_read_keyboard(keyboard_info_t * info)
 {
-#if defined(PC_SIM) && PC_SIM
+#if defined(PGS_SETTING_TESTS_ONLY)
+    /* Headless tests use explicit snapshots or call uart_hid_read on a fixture. */
+    *info = (keyboard_info_t){0};
+#elif defined(PC_SIM) && PC_SIM
     const char * sysfs = getenv("PGS_SIM_UART_HID_SYSFS");
     if(sysfs && *sysfs) {
         uart_hid_read(info, sysfs);

@@ -1,5 +1,6 @@
 #include "ui/controls.h"
 #include "storage/storage.h"
+#include "system/view.h"
 
 static void capacity_label(lv_obj_t * label, const char * used, uint32_t total_mib)
 {
@@ -27,7 +28,7 @@ static void value(lv_obj_t * line, int row)
         }
         return;
     }
-    bool arrow       = item.kind == ITEM_LINK || item.kind == ITEM_CHOICE;
+    bool arrow       = item.kind == ITEM_LINK || item.kind == ITEM_CHOICE || item.kind == ITEM_ACTION;
     lv_obj_t * label = ui_text_at(line, text, base_font_16, MUTED, LV_ALIGN_RIGHT_MID, arrow ? -36 : -14, 0);
     if(item.target == PAGE_STORAGE && storage_usage_percent(&m->data.partitions[PARTITION_USER]) >= 0)
         capacity_label(label, text, m->data.partitions[PARTITION_USER].total_mib);
@@ -74,7 +75,7 @@ static void show(void)
     else if(m->editing)
         lv_label_set_text_fmt(setting_ui.status, "调整%s", selected.label);
     else
-        lv_label_set_text(setting_ui.status, m->page == PAGE_SYSTEM ? "仅预览" : settings_text(m, KEY_DEVICE_LABEL));
+        lv_label_set_text(setting_ui.status, settings_text(m, KEY_DEVICE_LABEL));
     lv_label_set_text(setting_ui.hint_enter, m->editing                     ? "确定"
                                              : selected.kind == ITEM_INFO   ? "返回"
                                              : selected.kind == ITEM_TOGGLE ? "切换"
@@ -104,6 +105,7 @@ static void show(void)
             }
         }
     }
+    if(m->page == PAGE_SYSTEM) system_management_show(m);
 }
 
 const settings_view_t more_view = {.show = show};

@@ -21,6 +21,9 @@ static void check_policy(void)
                              "{\"battery\":{\"type\":true}}",
                              "{\"battery\":{\"type\":\"INTERNAL\"}}",
                              "{\"battery\":{\"type\":\"internal\"}}x",
+                             "{\"battery\":{\"type\":\"internal\"},\"battery\":{}}",
+                             "{\"battery\":{\"type\":\"internal\",\"type\":\"shared\"}}",
+                             "{\"battery\":{\"type\":\"internal\",\"models\":[\"board\"],\"models\":[]}}",
                              "{\"battery\":{\"type\":\"internal\",\"models\":[]}}",
                              "{\"battery\":{\"type\":\"internal\",\"models\":\"board\"}}",
                              "{\"battery\":{\"type\":\"internal\",\"models\":[\"board\",0]}}"};

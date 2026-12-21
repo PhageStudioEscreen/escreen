@@ -22,7 +22,9 @@ set(setting_model src/settings_model.c src/core/catalog.c src/core/ipv4.c ${sett
 
 if(PGS_SETTING_TESTS_ONLY AND NOT DEFINED PGS_CONFIG_INCLUDED)
     enable_testing()
+    add_compile_definitions(PGS_SETTING_TESTS_ONLY=1)
     add_executable(test_setting ../../sim/tools/test_setting.c ${setting_model} ${setting_provider})
+    add_executable(test_setting_system ../../sim/tools/test_setting_system.c ${setting_model} ${setting_provider})
     add_executable(test_setting_battery ../../sim/tools/test_setting_battery.c
         src/core/battery_config.c ${setting_model} ${setting_provider})
     add_executable(test_uart_hid ../../sim/tools/test_uart_hid.c src/backend/mock/uart_hid.c
@@ -38,7 +40,7 @@ if(PGS_SETTING_TESTS_ONLY AND NOT DEFINED PGS_CONFIG_INCLUDED)
     add_executable(test_pgs_paths ../../sim/tools/test_pgs_paths.c)
     # Intentionally link a second implementation, without any mock objects.
     add_executable(test_setting_backend ../../sim/tools/test_setting_backend.c ${setting_model})
-    foreach(test IN ITEMS test_setting test_setting_bluetooth test_setting_usb test_setting_backend
+    foreach(test IN ITEMS test_setting test_setting_system test_setting_bluetooth test_setting_usb test_setting_backend
                           test_setting_microphone test_setting_battery test_uart_hid test_setting_apps test_pgs_paths)
         if(NOT test STREQUAL "test_setting_backend")
             target_link_libraries(${test} PRIVATE setting_test_support m pthread)
@@ -48,13 +50,18 @@ if(PGS_SETTING_TESTS_ONLY AND NOT DEFINED PGS_CONFIG_INCLUDED)
         add_test(NAME ${test} COMMAND ${test})
     endforeach()
     set_tests_properties(test_setting_bluetooth test_setting_microphone PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
-    set_tests_properties(test_setting_apps test_setting_battery test_pgs_paths
+    set_tests_properties(test_setting_apps test_setting_battery test_setting_system test_pgs_paths
         PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../..")
     return()
 endif()
 
 file(GLOB_RECURSE setting_views CONFIGURE_DEPENDS "src/ui/*.c" "src/menus/view.c")
 pgs_app(setting)
+if(STAGING_DIR AND NOT PC_SIM)
+    # Only the device executable may request a reboot. Host tools and tests
+    # must never invoke the development machine's power commands.
+    target_compile_definitions(pgs_setting PRIVATE PGS_SETTING_DEVICE_POWER=1)
+endif()
 pgs_app_inc(src)
 pgs_app_src(main.c src/pgs_app_setting.c src/core/mic_config.c src/core/battery_config.c
     ${setting_model} ${setting_provider} ${setting_views})

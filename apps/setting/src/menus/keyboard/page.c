@@ -152,9 +152,17 @@ static bool tick(settings_model_t * m, uint32_t elapsed_ms)
 static const settings_controller_t controller = {
     .enter = enter, .select = select_item, .input = input, .tick = tick, .item = item};
 
+static const settings_item_t details = {.kind = ITEM_LINK, .target = PAGE_KEYBOARD_DETAILS};
+
 const settings_page_def_t keyboard_page = {
-    .title      = "键盘",
-    .icon       = "keyboard",
-    .summary    = summary,
+    .title     = "键盘",
+    .icon      = "keyboard",
+    .items     = {&details},
+    .list_rows = 1,
+    .summary   = summary,
+};
+
+const settings_page_def_t keyboard_details_page = {
+    .title      = "详细信息",
     .controller = &controller,
 };

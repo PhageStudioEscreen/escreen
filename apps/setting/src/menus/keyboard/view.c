@@ -61,7 +61,25 @@ static void features(const keyboard_info_t * info)
     }
 }
 
-static void show(void)
+static void menu_show(void)
+{
+    const settings_model_t * m = &setting_ui.model;
+    char scratch[SETTINGS_SUMMARY_SIZE];
+    lv_label_set_text(setting_ui.status, settings_summary(m, scratch));
+    lv_obj_add_flag(setting_ui.nav_keys, LV_OBJ_FLAG_HIDDEN);
+    lv_label_set_text(setting_ui.hint_enter, "进入");
+
+    lv_obj_t * side = ui_box(setting_ui.body, 12, 0, 102, BODY_H, 0, NO_FILL);
+    ui_clickable(side, ui_click_key, NAV_BACK);
+    ui_icon(side, m->home, 51, BODY_H / 2, RADIO_ICON);
+    lv_obj_t * line = ui_box(setting_ui.body, 122, 0, 402, 41, 10, PANEL);
+    ui_radio_focus(line, 10);
+    ui_text_at(line, settings_item(m, 0).label, base_font_16, WHITE, LV_ALIGN_LEFT_MID, 14, 0);
+    ui_text_at(line, LV_SYMBOL_RIGHT, &lv_font_montserrat_12, MUTED, LV_ALIGN_RIGHT_MID, -15, 0);
+    ui_clickable(line, ui_click_item, 0);
+}
+
+static void details_show(void)
 {
     const settings_model_t * m   = &setting_ui.model;
     const keyboard_info_t * info = &m->keyboard.info;
@@ -115,4 +133,5 @@ static void show(void)
     lv_obj_add_event_cb(surface, swipe, LV_EVENT_RELEASED, NULL);
 }
 
-const settings_view_t keyboard_view = {.create = create, .show = show, .reset = reset};
+const settings_view_t keyboard_view = {.show = menu_show};
+const settings_view_t keyboard_details_view = {.create = create, .show = details_show, .reset = reset};

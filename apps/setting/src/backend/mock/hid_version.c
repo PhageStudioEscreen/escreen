@@ -1,6 +1,7 @@
 #include "uart_hid.h"
 
 #if !defined(PC_SIM) || !PC_SIM
+#include <errno.h>
 #include <fcntl.h>
 #include <linux/hidraw.h>
 #include <linux/input.h>
@@ -30,9 +31,13 @@ static bool query(int fd, const keyboard_info_t * info, uint16_t * version)
     for(;;) {
         clock_gettime(CLOCK_MONOTONIC, &now);
         int64_t ms = (now.tv_sec - start.tv_sec) * 1000LL + (now.tv_nsec - start.tv_nsec) / 1000000;
-        if(ms >= 350 || poll(&p, 1, 350 - ms) <= 0 || !(p.revents & POLLIN)) return false;
+        if(ms >= 350) return false;
+        int ready = poll(&p, 1, 350 - ms);
+        if(ready < 0 && errno == EINTR) continue;
+        if(ready <= 0 || !(p.revents & POLLIN)) return false;
         uint8_t reply[4];
         ssize_t n = read(fd, reply, sizeof(reply));
+        if(n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
         if(n <= 0) return false;
         if(n == sizeof(reply) && reply[0] == ESCREEN_IN && reply[1] == ESCREEN_GET_VERSION) {
             *version = reply[2] | ((uint16_t)reply[3] << 8);
@@ -52,11 +57,14 @@ static void * worker(void * unused)
     (void)unused;
     char path[40];
     snprintf(path, sizeof(path), "/dev/%s", probe.hidraw);
-    int fd           = open(path, O_RDWR | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
+    int fd = open(path, O_RDWR | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
+    /* sysfs may be visible just before devtmpfs creates the character node. */
+    bool retry_open  = fd < 0 && (errno == ENOENT || errno == ENODEV || errno == EINTR);
     uint16_t version = 0;
     bool valid       = fd >= 0 && query(fd, &probe, &version);
     if(fd >= 0) close(fd);
     pthread_mutex_lock(&lock);
+    if(retry_open) probe.instance[0] = 0;
     probe.escreen_version     = version;
     probe.has_escreen_version = valid;
     running                   = false;
@@ -66,7 +74,9 @@ static void * worker(void * unused)
 
 void uart_hid_probe_version(keyboard_info_t * info)
 {
-    if(!info->reports.supported[KBD_ESCREEN] || !info->hidraw[0] || !info->instance[0] || info->has_escreen_version)
+    if(info->state != KBD_ENUMERATED || !info->reports.known || !info->reports.supported[KBD_ESCREEN] ||
+       info->reports.bytes[KBD_TX] < 2 || info->reports.bytes[KBD_RX] < 4 || !info->hidraw[0] || !info->instance[0] ||
+       info->has_escreen_version)
         return;
     pthread_mutex_lock(&lock);
     if(!running) {

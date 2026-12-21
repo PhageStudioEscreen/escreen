@@ -27,7 +27,7 @@ enum {
 };
 
 typedef enum { NAV_LEFT, NAV_RIGHT, NAV_UP, NAV_DOWN, NAV_ENTER, NAV_BACK, NAV_SCAN } settings_key_t;
-typedef enum { ITEM_INFO, ITEM_LINK, ITEM_TOGGLE, ITEM_CHOICE, ITEM_LEVEL, ITEM_DURATION } item_kind_t;
+typedef enum { ITEM_INFO, ITEM_LINK, ITEM_TOGGLE, ITEM_CHOICE, ITEM_LEVEL, ITEM_DURATION, ITEM_ACTION } item_kind_t;
 
 /* Keep a timer's label and effective delay in the same preset. The longer
  * lists live out of line, so ordinary menu items stay small. */
@@ -53,7 +53,7 @@ typedef struct
 
 typedef struct settings_model settings_model_t;
 /* Ordinary pages need no hooks. A custom controller owns its navigation,
- * and returns false on Back when the common router should show home.
+ * and returns false on Back to return to the parent menu or home.
  * init and tick are optional for pages backed by the ordinary data snapshot. */
 typedef struct
 {

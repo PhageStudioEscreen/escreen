@@ -41,6 +41,16 @@ static void check_reports(void)
     memcpy(other, desc, sizeof(desc));
     other[sizeof(desc) - 6] = 0xa4; /* Same report ID but a different vendor usage. */
     assert(uart_hid_reports(&r, other, sizeof(other)) && !r.supported[KBD_ESCREEN]);
+    /* The IDs alone must not authorize a version request. */
+    static const uint8_t split[] = {0x06, 0xa0, 0xff, 0x09, 0xa1, 0xa1, 1,    0x75, 8,    0x85, 13,
+                                    0x09, 0xa2, 0x95, 32,   0x81, 2,    0xc0, 0x09, 0xa1, 0xa1, 1,
+                                    0x85, 14,   0x09, 0xa3, 0x95, 22,   0x91, 2,    0xc0};
+    assert(uart_hid_reports(&r, split, sizeof(split)) && !r.supported[KBD_ESCREEN]);
+    static const uint8_t padded[] = {0x06, 0xa0, 0xff, 0x09, 0xa1, 0xa1, 1,  0x75, 8,  0x85,
+                                     13,   0x09, 0xa2, 0x95, 32,   0x81, 2,  0x85, 14, 0x95,
+                                     1,    0x91, 1,    0x09, 0xa3, 0x95, 22, 0x91, 2,  0xc0};
+    assert(uart_hid_reports(&r, padded, sizeof(padded)) && !r.supported[KBD_ESCREEN]);
+    assert(r.bytes[KBD_TX] == 24);
     assert(!uart_hid_reports(&r, desc, sizeof(desc) - 1) && !r.known && !r.bytes[KBD_RX]);
     static const uint8_t oversized[] = {0x05, 1,    0x09, 2,    0xa1, 1,    0x75, 32,
                                         0x97, 0xff, 0xff, 0xff, 0xff, 0x81, 2,    0xc0};

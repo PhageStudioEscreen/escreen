@@ -14,6 +14,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  settings-tests:
+    name: Settings · static analysis and headless tests
+    if: github.repository == 'PhageStudioEscreen/escreen'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Analyze settings models and device backends without running them
+        working-directory: apps/setting
+        run: |
+          find src -name '*.c' ! -path 'src/ui/*' ! -name view.c ! -name pgs_app_setting.c -print0 |
+            xargs -0 -n 1 -P 4 gcc -std=gnu99 -Isrc -I../../utils -I../../modules/cjson \
+              -DPGS_SETTING_DEVICE_POWER=1 -Wall -Wextra -Werror -fanalyzer -c -o /dev/null
+      - name: Check settings controllers and package fixtures with sanitizers
+        run: |
+          cmake -S apps/setting -B "$RUNNER_TEMP/setting-tests" -DPGS_SETTING_TESTS_ONLY=ON \
+            -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-no-pie"
+          cmake --build "$RUNNER_TEMP/setting-tests" --parallel 4
+          ctest --test-dir "$RUNNER_TEMP/setting-tests" --output-on-failure --no-tests=error
+
   arm:
     if: github.repository == 'PhageStudioEscreen/escreen'
     runs-on: [self-hosted, linux, x64, escreen, rk3506]
