@@ -21,6 +21,14 @@ static const struct
     {"sushi", "0.2.1"},
 };
 
+static const char * preview_update(const app_record_t * app)
+{
+    if(strcmp(app->version, "0.1.0")) return NULL;
+    for(size_t i = 0; i < sizeof(updates) / sizeof(updates[0]); i++)
+        if(!strcmp(app->id, updates[i].id)) return updates[i].version;
+    return NULL;
+}
+
 static void release(app_catalog_t * catalog)
 {
     for(int i = 0; i < catalog->count; i++) {
@@ -125,9 +133,7 @@ static bool load(app_catalog_t * catalog, const char * share)
     if(!catalog->root) {
         for(int i = 0; i < catalog->count; i++) {
             app_record_t * app = &catalog->items[i];
-            if(strcmp(app->version, "0.1.0")) continue;
-            for(size_t j = 0; j < sizeof(updates) / sizeof(updates[0]); j++)
-                if(!strcmp(app->id, updates[j].id)) app->update_version = updates[j].version;
+            app->update_version = preview_update(app);
         }
     }
     return true;
@@ -136,12 +142,19 @@ static bool load(app_catalog_t * catalog, const char * share)
 static bool apply(app_record_t * app, app_action_t action)
 {
     if(app->removed) return false;
-    if(action == APP_UPDATE && app->update_version && !app->offer) {
-        char * version = strdup(app->update_version);
+    if(action == APP_UPDATE || action == APP_ROLLBACK) {
+        /* Only unmanaged previews use apply() for version changes. */
+        const char * target = action == APP_UPDATE ? app->update_version : app->rollback_version;
+        if(!target || !*target || app->offer || strlen(app->version) >= sizeof(app->rollback_version)) return false;
+        char * version = strdup(target);
         if(!version) return false;
+        if(action == APP_UPDATE)
+            strcpy(app->rollback_version, app->version);
+        else
+            app->rollback_version[0] = '\0';
         free(app->version);
         app->version        = version;
-        app->update_version = NULL;
+        app->update_version = preview_update(app);
     } else if(action == APP_CLEAR_DATA && app->can_clear_config) {
         return mock_apps_clear_config(app);
     } else if(action == APP_UNINSTALL) {

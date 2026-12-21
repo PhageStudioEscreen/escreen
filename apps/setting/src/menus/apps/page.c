@@ -49,6 +49,7 @@ void apps_open_list(settings_apps_t * s, bool available)
 {
     bool restore    = s->screen == APPS_HOME;
     s->screen       = APPS_LIST;
+    s->source_notice = NULL;
     s->browsing_new = available;
     s->home_index   = available ? HOME_AVAILABLE : HOME_INSTALLED;
     if(restore && *s->previous_id[available]) {
@@ -154,6 +155,9 @@ bool apps_action_enabled(const settings_model_t * m, int action)
     if(app->available && action != APP_UPDATE) return false;
     switch(action) {
         case APP_UPDATE: return app->offer_count > 0 || app->update_version != NULL;
+        case APP_ROLLBACK:
+            return *app->rollback_version &&
+                   (!m->apps.catalog.root || (m->backend->apps->start && m->backend->apps->poll));
         case APP_UNINSTALL: return true;
         case APP_CLEAR_DATA: return app->can_clear_config;
         default: return false;
@@ -183,6 +187,7 @@ void apps_return(settings_model_t * m)
         s->selected = i;
         apps_open_list(s, s->browsing_new);
     } else {
+        if(s->screen == APPS_DONE && s->action == APP_ROLLBACK) s->action = APP_UPDATE;
         s->screen = APPS_DETAIL;
         if(!apps_action_enabled(m, s->action)) move_action(m, 1);
     }
@@ -357,11 +362,11 @@ static bool input(settings_model_t * m, settings_key_t key)
             break;
         }
         case APPS_LIST:
+            s->source_notice = NULL;
             if(key == NAV_BACK || key == NAV_LEFT) {
                 if(apps_selected(s))
                     snprintf(s->previous_id[s->browsing_new], sizeof(s->previous_id[0]), "%s", apps_selected(s)->id);
-                s->screen        = APPS_HOME;
-                s->source_notice = NULL;
+                s->screen = APPS_HOME;
                 break;
             }
             if(!apps_list_count(s)) break;
@@ -374,7 +379,6 @@ static bool input(settings_model_t * m, settings_key_t key)
             } else if(key == NAV_ENTER || key == NAV_RIGHT) {
                 if(m->backend->apps->measure && !apps_selected(s)->available)
                     m->backend->apps->measure(&s->catalog.items[s->selected]);
-                s->source_notice = NULL;
                 if(apps_selected(s)->available) {
                     s->version_index = 0;
                     s->screen        = APPS_VERSIONS;
@@ -418,7 +422,15 @@ static bool input(settings_model_t * m, settings_key_t key)
                     apps_return(m);
                     break;
                 }
-                if(s->action == APP_UPDATE && apps_selected(s)->offer) {
+                if(s->action == APP_ROLLBACK && s->catalog.root) {
+                    if(!m->backend->apps->start(&s->catalog, PKG_ROLLBACK, s->selected)) {
+                        apps_reload(m);
+                        apps_open_list(s, false);
+                        s->source_notice = "回滚未启动，请重新检查版本";
+                        break;
+                    }
+                    s->job = PKG_ROLLBACK;
+                } else if(s->action == APP_UPDATE && apps_selected(s)->offer) {
                     s->download_only = s->confirm == APP_DOWNLOAD_ONLY;
                     if(!m->backend->apps->start(&s->catalog, PKG_DOWNLOAD, s->selected)) {
                         s->screen        = APPS_VERSIONS;

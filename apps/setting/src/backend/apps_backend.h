@@ -3,13 +3,14 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-typedef enum { APP_UPDATE, APP_UNINSTALL, APP_CLEAR_DATA, APP_ACTION_COUNT } app_action_t;
+typedef enum { APP_UPDATE, APP_ROLLBACK, APP_UNINSTALL, APP_CLEAR_DATA, APP_ACTION_COUNT } app_action_t;
 typedef enum {
     PKG_IDLE,
     PKG_REFRESH,
     PKG_TOGGLE,
     PKG_DOWNLOAD,
     PKG_INSTALL,
+    PKG_ROLLBACK,
     PKG_GITHUB_CHECK,
     PKG_GITHUB_ADD,
     PKG_LOCAL_SCAN,
@@ -47,6 +48,7 @@ typedef struct
 {
     char *id, *name, *version, *icon_path, *share, *config_path;
     const char * update_version;
+    char rollback_version[33]; /* Local previous bundle, independent of source offers. */
     app_offer_t *offers, *offer;
     int offer_count;
     char origin[65], origin_label[65];

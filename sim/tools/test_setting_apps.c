@@ -161,6 +161,10 @@ static void check_cancellation(void)
 {
     const app_record_t * app = apps_selected(s);
     for(int i = 0; i < APP_ACTION_COUNT; i++) {
+        if(i == APP_ROLLBACK) {
+            assert(!settings_select(&m, i)); /* No previous version yet. */
+            continue;
+        }
         confirm(i);
         key(NAV_ENTER); /* The default button is cancel, even after a previous approval. */
         assert(s->screen == APPS_DETAIL);
@@ -198,6 +202,11 @@ static void check_update_and_clear(void)
     assert(app->data_kib == data && s->updates == updates - 1 && s->count == count);
     assert(settings_tick(&m, 1500) && s->screen == APPS_DETAIL && commits == 1);
     assert(!settings_select(&m, APP_UPDATE));
+    assert(s->action == APP_ROLLBACK && !strcmp(app->rollback_version, "0.1.0"));
+    confirm(APP_ROLLBACK);
+    assert(!settings_select(&m, APP_DOWNLOAD_ONLY));
+    key(NAV_ENTER);
+    assert(s->screen == APPS_DETAIL && !strcmp(app->version, version) && commits == 1);
     key(NAV_LEFT);
     assert(s->action == APP_CLEAR_DATA);
 
@@ -216,7 +225,7 @@ static void check_update_and_clear(void)
     assert(app->data_kib == (blocks(pgs_paths()->data) + blocks(save) + 1) / 2);
     assert(app->size_kib == size && !strcmp(app->version, version));
     key(NAV_ENTER);
-    assert(!settings_select(&m, APP_CLEAR_DATA) && s->action == APP_UNINSTALL);
+    assert(!settings_select(&m, APP_CLEAR_DATA) && s->action == APP_ROLLBACK);
     key(NAV_BACK);
     key(NAV_BACK);
     key(NAV_BACK);
@@ -224,6 +233,14 @@ static void check_update_and_clear(void)
     assert(apps_selected(s) == app && !app->update_version);
     key(NAV_ENTER);
     assert(!settings_select(&m, APP_CLEAR_DATA) && app->data_kib);
+    data = app->data_kib;
+    start(APP_ROLLBACK);
+    assert(settings_tick(&m, 60000) && s->screen == APPS_DONE && commits == 4);
+    assert(!strcmp(app->version, "0.1.0") && !*app->rollback_version);
+    assert(app->update_version && !strcmp(app->update_version, version) && s->updates == updates);
+    assert(app->data_kib == data && s->count == count && !app->can_clear_config);
+    key(NAV_ENTER);
+    assert(s->screen == APPS_DETAIL && !settings_select(&m, APP_ROLLBACK) && s->action == APP_UPDATE);
     key(NAV_BACK);
 }
 
