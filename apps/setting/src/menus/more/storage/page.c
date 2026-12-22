@@ -15,12 +15,12 @@ int storage_usage_percent(const storage_partition_t * partition)
 void storage_capacity_text(char text[16], uint32_t mib)
 {
     if(mib < 1024) {
-        snprintf(text, 16, "%u MB", mib);
+        snprintf(text, 16, "%u MiB", mib);
         return;
     }
     unsigned unit   = mib < 1024 * 1024 ? 1024 : 1024 * 1024;
     unsigned tenths = (10ULL * mib + unit / 2) / unit;
-    snprintf(text, 16, "%u.%u %s", tenths / 10, tenths % 10, unit == 1024 ? "GB" : "TB");
+    snprintf(text, 16, "%u.%u %s", tenths / 10, tenths % 10, unit == 1024 ? "GiB" : "TiB");
 }
 
 const settings_page_def_t more_storage_page = {

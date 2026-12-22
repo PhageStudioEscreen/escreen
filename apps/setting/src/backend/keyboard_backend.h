@@ -14,6 +14,7 @@ typedef struct
     bool numbered[KBD_DIRECTIONS];
     bool supported[KBD_CAPS];
     bool known;
+    bool monitor_input;
 } keyboard_reports_t;
 
 typedef struct

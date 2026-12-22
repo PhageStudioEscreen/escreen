@@ -27,6 +27,14 @@ static bool receive(pgs_settings_t * client, unsigned job, pgs_snapshot_t * snap
             printf(" brightness=%" PRIu32 " dim=%" PRIu32, snapshot->prefs.value[PREF_BRIGHTNESS],
                    snapshot->prefs.value[PREF_DIM]);
         printf(" writable=%x reset=%d\n", snapshot->writable, snapshot->can_reset);
+        const pgs_display_t * d = &snapshot->display;
+        if(d->valid) {
+            printf("display seq=%" PRIu64 " %s %s %s readback=%s reason=%s set=%d dim=%d off=%d", d->sequence,
+                   d->driver, d->mode, d->status, d->readback, d->reason, d->can_set, d->can_dim, d->can_off);
+            if(d->has_request) printf(" target=%u", d->requested_raw);
+            if(d->has_observation) printf(" observed=%u", d->observed_raw);
+            putchar('\n');
+        }
         fflush(stdout);
         return true;
     }

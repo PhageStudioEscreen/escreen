@@ -26,6 +26,8 @@ cd escreen
 
 ## RK3506 开发
 
+> **[内核改动硬性限制](docs/dev-handoff.md#内核改动硬性限制)**：修改内核（含设备树和内核配置）前，必须有明确的验证结论并证明必要性；改动内容和复测结果必须单独向用户强调。
+
 ### 1. 放置完整 SDK
 
 使用随 EScreen 板卡配套的 **完整 Rockchip Linux SDK**，其中应包含 EScreen 板级配置、`rockchip_rk3506_pgs_defconfig` 和 `pgs-escreen` 软件包。SDK 单独提供，不随上述 Git 克隆下载。两个目录的父目录可自选，建议使用无空格的路径。
@@ -129,7 +131,7 @@ make sim-status
 [顶层构建配置](CMakeLists.txt) 的 `PGS_APPS` 决定默认应用集。当前 7 个应用为 `menu`、`helloworld`、`keyboard`、`setting`、`flappybird`、`sushi` 和 `nes`。`benchmark` 和 [template](apps/template/) 仅在显式选择时构建，不进入默认 CI 和发布。新增应用请从 [开发指南](docs/new-app.md) 开始。
 
 - **设备端**：DRM/KMS 负责显示，libinput 和 xkbcommon 处理输入和键盘映射。ARM 依赖由 Buildroot 提供，包括 D-Bus、FreeType、PNG、JPEG、cJSON、ALSA 和 FFmpeg。新增系统库时，既要更新编译用的 `staging/`，也要让设备固件提供运行库。
-- **共享库**：应用在 [info.json](apps/setting/base/info.json) 中指定 `dependencies.pgs_core.version`。当前默认应用共用 `pgs_core 0.1.0`。版本与 LVGL 配置都相同才复用同一个库；不同版本可并存。应用版本和核心库版本独立维护。
+- **共享库**：应用在 [info.json](apps/setting/base/info.json) 中指定 `dependencies.pgs_core.version`。当前默认应用共用 `pgs_core 0.1.1`。版本与 LVGL 配置都相同才复用同一个库；不同版本可并存。应用版本和核心库版本独立维护。
 - **安装布局**：应用位于 `/usr/lib/pgs/apps/<id>/`，核心库位于 `/usr/lib/pgs/libs/pgs_core/<版本>/`，配置和存档位于 `/userdata/pgs/apps/<id>/`。旧版设备首次升级请先阅读[迁移说明](docs/build.md#单应用升级与旧数据迁移)。
 
 ## 安装与发布
@@ -151,7 +153,7 @@ make sim-status
 | 位置 | 内容 |
 | --- | --- |
 | [apps/](apps/) · [内置应用](docs/apps.md) | 应用入口、清单、图标和资源；[设置应用架构](docs/setting-architecture.md) |
-| [实板设置后端开发计划](docs/setting-device-plan.md) | 系统服务、硬件依赖和配置归属；[第一阶段实施与验收](docs/setting-device-phase1.md) |
+| [实板设置后端开发计划](docs/setting-device-plan.md) | 系统服务、硬件依赖和配置归属；[第一阶段实施与验收](docs/setting-device-phase1.md) · [第二阶段显示与本机信息设计](docs/setting-device-phase2.md) |
 | [modules/](modules/) · [utils/](utils/) | D-Bus、返回面板、图片解码、路径和转场；[进程与运行库架构](docs/architecture.md) |
 | [cmake/](cmake/) · [Makefile](Makefile) | 构建声明、运行库分组和安装规则；[构建指南](docs/build.md) |
 | [sim/](sim/) · [tools/](tools/) | 模拟器、测试、打包和发布工具；[开发交接备忘](docs/dev-handoff.md) |

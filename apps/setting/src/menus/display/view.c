@@ -20,6 +20,8 @@ static void status(const settings_model_t * m)
     bool sleeps      = settings_number(m, KEY_DISPLAY_TIMEOUT) != DISPLAY_OFF_NEVER;
     if(m->data.preferences.notice)
         lv_label_set_text(label, m->data.preferences.notice);
+    else if(m->data.display_notice && !m->write_failed)
+        lv_label_set_text(label, m->data.display_notice);
     else if(m->write_failed)
         lv_label_set_text(label, "设置未保存，请重试");
     else if(m->tile == DISPLAY_DIM_LEVEL)

@@ -4,6 +4,8 @@
 #include "backend/common/system.h"
 #include "backend/common/uart_hid.h"
 #include "pgs_settings.h"
+#include "backend/device/about.h"
+#include <glib.h>
 
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +29,10 @@ typedef struct
     unsigned dirty, inflight, job, delay;
     system_result_t reset;
     unsigned reset_job;
+    platform_info_t info, pending_info;
+    GThread * info_reader;
+    gint info_ready;
+    unsigned elapsed;
 } device_t;
 
 static uint8_t from_wire(int field, uint32_t value)
@@ -36,12 +42,61 @@ static uint8_t from_wire(int field, uint32_t value)
     return pref_preset(field, value);
 }
 
+static const char * display_notice(const pgs_display_t * s)
+{
+    if(!s->valid || !strcmp(s->status, "PreferencesOnly")) return "仅保存偏好 · 未控制屏幕";
+    if(!strcmp(s->status, "Waiting")) return !strcmp(s->reason, "NotPrepared") ? "等待屏幕就绪" : "未找到匹配的屏幕";
+    if(!strcmp(s->status, "Failed")) return "屏幕状态待核对";
+    if(!strcmp(s->reason, "NoWakeSource") || !strcmp(s->reason, "NoGuard") || !strcmp(s->reason, "NoForeground")) return "暂不能自动息屏";
+    if(!strcmp(s->reason, "SameLevel")) return "主亮度与变暗亮度同档";
+    if(!s->can_dim && !s->can_off) return "仅控制主亮度 · 自动调节未启用";
+    if(!s->can_off) return "自动息屏未启用";
+    if(!s->can_dim) return "自动变暗未启用";
+    if(!strcmp(s->status, "Accepted")) return "驱动已接受 · 无硬件读回";
+    return NULL;
+}
+
+static gpointer read_info(gpointer data)
+{
+    device_t * d = data;
+    device_read_info(&d->pending_info);
+    g_atomic_int_set(&d->info_ready, 1);
+    return NULL;
+}
+
+static void poll_info(settings_data_t * data, device_t * d, uint32_t elapsed)
+{
+    if(d->info_reader && g_atomic_int_get(&d->info_ready)) {
+        g_thread_join(d->info_reader);
+        d->info_reader = NULL;
+        g_atomic_int_set(&d->info_ready, 0);
+        if(memcmp(&d->info, &d->pending_info, sizeof(d->info))) {
+            d->info                                = d->pending_info;
+            data->values[KEY_ABOUT_MODEL].text     = d->info.model;
+            data->values[KEY_MORE_ABOUT].text      = d->info.label;
+            data->values[KEY_DEVICE_LABEL].text    = d->info.label;
+            data->values[KEY_ABOUT_MEMORY].text    = d->info.memory;
+            data->values[KEY_ABOUT_KERNEL].text    = d->info.kernel;
+            data->values[KEY_ABOUT_PROCESSOR].text = d->info.soc;
+            memcpy(data->partitions, d->info.partitions, sizeof(d->info.partitions));
+            data->info_changed = true;
+        }
+    }
+    if(data->info_watched) d->elapsed += elapsed;
+    if(!d->info_reader && (data->request_info || (data->info_watched && d->elapsed >= 3000))) {
+        data->request_info = false;
+        d->elapsed         = 0;
+        d->info_reader     = g_thread_new("settings-info", read_info, d);
+    }
+}
+
 static void project(settings_data_t * data)
 {
     device_t * d                = data->preferences.context;
     const pgs_snapshot_t * s    = &d->committed;
     data->preferences.busy      = d->job || (d->dirty && !data->preferences.failed);
     data->preferences.available = s->has_values;
+    data->display_notice        = display_notice(&s->display);
     data->preferences.can_reset = s->can_reset;
     for(int i = 0; i < PREF_COUNT; i++) {
         data->preferences.writable[ids[i]] = (s->writable & PREF_BIT(i)) && d->reset != SYSTEM_PENDING;
@@ -70,6 +125,7 @@ static void load(settings_data_t * data)
     }
     d->client                 = pgs_settings_open();
     data->preferences.context = d;
+    data->request_info        = true;
 }
 
 static void refresh(settings_data_t * data)
@@ -83,6 +139,7 @@ static void close_device(settings_data_t * data)
     device_t * d = data->preferences.context;
     if(!d) return;
     pgs_settings_close(d->client);
+    if(d->info_reader) g_thread_join(d->info_reader);
     free(d);
     data->preferences.context = NULL;
 }
@@ -140,6 +197,7 @@ static const char * notice(const pgs_snapshot_t * s, pgs_settings_result_t resul
     switch(result) {
         case PGS_SETTINGS_UNCERTAIN: return "保存结果待确认，请核对";
         case PGS_SETTINGS_CONFLICT: return "偏好已变更，请核对后重试";
+        case PGS_SETTINGS_HARDWARE_FAILED: return "屏幕调节失败 · 偏好未保存";
         case PGS_SETTINGS_WRITE_FAILED: return "保存失败，请检查存储";
         case PGS_SETTINGS_INVALID: return "偏好无效，请调整";
         case PGS_SETTINGS_DENIED: return "没有修改权限";
@@ -169,6 +227,17 @@ static void receive(settings_data_t * data, const pgs_settings_event_t * e)
     uint32_t expected            = e->job && e->result == PGS_SETTINGS_OK ? e->revision : d->committed.prefs.revision;
     bool external                = new_epoch || s->prefs.revision != expected;
     pgs_settings_result_t result = e->result;
+    if(!e->job && !external && result == PGS_SETTINGS_OK && d->committed.writable == s->writable &&
+       d->committed.can_reset == s->can_reset && !strcmp(s->state, d->committed.state) &&
+       !strcmp(s->reason, d->committed.reason) &&
+       (d->committed.display.sequence != s->display.sequence ||
+        !pgs_display_equal(&d->committed.display, &s->display))) {
+        d->committed.display  = s->display;
+        data->display_notice  = display_notice(&s->display);
+        data->display_changed = true;
+        return;
+    }
+    data->preferences_changed = true;
     if(!e->job && d->job) return; /* The worker always re-reads after a request. */
     if(e->job) {
         if(e->job != d->job) return;
@@ -208,11 +277,10 @@ static bool poll_device(settings_data_t * data, uint32_t elapsed)
 {
     device_t * d = data->preferences.context;
     if(!d || data->preferences.dragging) return false;
-    bool changed = false;
+    poll_info(data, d, elapsed);
     pgs_settings_event_t e;
     while(pgs_settings_poll(d->client, &e)) {
         receive(data, &e);
-        changed = true;
     }
     if(d->dirty && !data->preferences.failed) {
         if(d->delay > elapsed)
@@ -220,7 +288,7 @@ static bool poll_device(settings_data_t * data, uint32_t elapsed)
         else
             flush(data);
     }
-    return changed;
+    return data->preferences_changed || data->display_changed || data->info_changed;
 }
 
 static bool prepare_action(settings_data_t * data, setting_id_t action)
@@ -251,15 +319,14 @@ static system_result_t system_action(settings_data_t * data, setting_id_t action
 }
 
 const settings_backend_t settings_default_backend = {
-    .load            = load,
-    .stage           = stage,
-    .flush           = flush,
-    .refresh         = refresh,
-    .close           = close_device,
-    .poll            = poll_device,
-    .apps            = &platform_apps_backend,
-    .read_partitions = platform_read_partitions,
-    .read_keyboard   = platform_read_keyboard,
-    .prepare_action  = prepare_action,
-    .system_action   = system_action,
+    .load           = load,
+    .stage          = stage,
+    .flush          = flush,
+    .refresh        = refresh,
+    .close          = close_device,
+    .poll           = poll_device,
+    .apps           = &platform_apps_backend,
+    .read_keyboard  = platform_read_keyboard,
+    .prepare_action = prepare_action,
+    .system_action  = system_action,
 };

@@ -202,7 +202,7 @@ static void check_storage(void)
     select_category(PAGE_MORE);
     key(NAV_ENTER);
     char text[16];
-    assert(settings_select(&m, 2) && !strcmp(settings_value(&m, 2, text), "102 MB"));
+    assert(settings_select(&m, 2) && !strcmp(settings_value(&m, 2, text), "102 MiB"));
     m.data.partitions[PARTITION_USER].used_mib = 0; /* The detail must refresh. */
     key(NAV_ENTER);
     assert(m.page == PAGE_STORAGE && !m.tile && !settings_select(&m, 2));
@@ -214,9 +214,9 @@ static void check_storage(void)
     assert(m.tile == 0);
     storage_partition_t * system = &m.data.partitions[PARTITION_SYSTEM];
     storage_capacity_text(text, system->used_mib);
-    assert(!strcmp(text, "438 MB"));
+    assert(!strcmp(text, "438 MiB"));
     storage_capacity_text(text, system->total_mib);
-    assert(!strcmp(text, "1.4 GB"));
+    assert(!strcmp(text, "1.4 GiB"));
     system->used_mib = 0;
     assert(!strcmp(settings_value(&m, 0, text), "0%"));
     system->used_mib = system->total_mib;

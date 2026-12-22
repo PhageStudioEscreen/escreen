@@ -166,7 +166,8 @@ void pgs_app_setting_update(void)
         ui_show_tiles();
     if((prefs || m->page == PAGE_BATTERY) && m->data.preferences.notice)
         lv_label_set_text(setting_ui.status, m->data.preferences.notice);
-    else if(prefs && m->backend->stage && !m->sound.picking)
-        lv_label_set_text(setting_ui.status,
-                          m->page == PAGE_DISPLAY ? "仅保存偏好 · 未控制屏幕" : "仅保存偏好 · 未控制声卡");
+    else if(m->page == PAGE_DISPLAY && m->data.display_notice)
+        lv_label_set_text(setting_ui.status, m->data.display_notice);
+    else if(m->page == PAGE_SOUND && m->backend->stage && !m->sound.picking)
+        lv_label_set_text(setting_ui.status, "仅保存偏好 · 未控制声卡");
 }

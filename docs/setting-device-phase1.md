@@ -1,6 +1,6 @@
 # 实板设置后端 · 第一阶段实现与验收
 
-[八阶段总计划](setting-device-plan.md) · [当前实现](setting-architecture.md) · [实板验收](setting-handoff.md)
+[八阶段总计划](setting-device-plan.md) · [第二阶段设计](setting-device-phase2.md) · [当前实现](setting-architecture.md) · [实板验收](setting-handoff.md)
 
 **状态：已实现，主机、ARM 构建和实板偏好链路已验证。断电冷启动单列，见[实板记录](#2026-12-22-实板验证)。** 本阶段以 EScreen `de05e2d` 和同级 RK3506 SDK 的 1.91 eMMC 配置为基线。[服务](../services/settingsd/)和[静态客户端](../modules/settings_client/)随源码提供；固件安装依赖同级 SDK 的配套包规则，单独更新设置应用不会安装服务。
 
@@ -298,6 +298,8 @@ su -s /bin/sh nobody -c '/tmp/pgs-phase1/probe/settings-probe'
 
 ### 2026-12-22 实板验证
 
+**内核复核：第一阶段无 Linux 源码、设备树或内核配置变更，也未刷写 boot。** EScreen `6d45d2a` 是用户态实现，Buildroot `ecbf9bf2` 是服务依赖和安装规则。按既有配置编译模块并非修改驱动。详见[两阶段复核](setting-device-phase2.md#内核改动复核)及[内核改动硬性限制](dev-handoff.md#内核改动硬性限制)。
+
 RK-Bench `bench-1`，设备树型号 `PhageStudio EScreen 1.91`，Linux 6.1.99，Buildroot 2024.02，独立 ext4 用户分区。沿用板上 12 月 17 日的系统和内核，通过 ADB 从上述 ext4 镜像增量部署，不是全镜像刷写。开始时是旧应用布局，没有 `/userdata/pgs`。退出旧设置后先安装服务、策略和模板，重载系统总线策略，验证快照后再按[旧布局迁移](build.md#单应用升级与旧数据迁移)复制已有选择和最高分。新版七个应用、版本化 core 和包管理器与旧程序并存，切换启动脚本和会话总线注册文件。旧启动入口备份在板端 `/usr/lib/pgs-legacy-phase1/`，未覆盖原可执行文件或用户分区。
 
 - **首次部署**：板上服务 SHA-256 `2d8e7e083b25f327b5c908eae2dd9cd11f174ebfe9389de6d4526fe8a79390f6`；设置应用 `967ae240c971415b047d9d8dfc802325be81275a9d48afd2022f24fc46afcbf1`。与镜像内的精简版一致。应用清单为 0.1.0，偏好 schema 1。
@@ -319,4 +321,6 @@ RK-Bench `bench-1`，设备树型号 `PhageStudio EScreen 1.91`，Linux 6.1.99�
 
 原桌面配置（以退出旧设置后为基准）、键盘主题选择、游戏最高分、现有 WLAN 配置、迁移后的应用配置均通过摘要对比。板上原本没有 SRAM 存档和蓝牙配对记录；另用临时测试存档验证重置边界，测试后已清理。旧程序和启动入口备份仍保留，当前运行新版桌面及服务，偏好为出厂值。
 
-**仍待测**：本次通过 BusyBox 正常重启，启动 ID 均变化；RK-Bench 没有物理电源开关接口，不能据此认定断电冷启动通过。需按文首场景在 50/15 和重置后的 65/20 分别断电上电，桌面出现后勿打开设置，先由只读用户核对快照。未做整分区刷写或固件回退。
+**后续记录**：用户在[第二阶段验收](setting-device-phase2.md#第二阶段验收复核)中确认了 1.91 物理冷启动。以下保留第一阶段实际执行范围，不追认未记录的特定修订组合。
+
+**第一阶段当时的边界**：本次通过 BusyBox 正常重启，启动 ID 均变化；RK-Bench 没有物理电源开关接口，不能据此认定断电冷启动通过。需按文首场景在 50/15 和重置后的 65/20 分别断电上电，桌面出现后勿打开设置，先由只读用户核对快照。未做整分区刷写或固件回退。

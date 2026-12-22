@@ -70,6 +70,7 @@ static void exercise(void)
     pgs_settings_t * observer  = pgs_settings_open();
     pgs_settings_event_t event = next_event(observer);
     assert(event.snapshot.prefs.revision == 1);
+    assert(event.snapshot.display.valid && !strcmp(event.snapshot.display.status,"PreferencesOnly"));
     open_page(PAGE_DISPLAY);
     check_levels(65, 20);
     for(int i = 0; i < 3; i++) assert(settings_input(&m, NAV_LEFT));

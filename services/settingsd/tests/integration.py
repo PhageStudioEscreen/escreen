@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -34,7 +35,10 @@ class Service(unittest.TestCase):
         self.model = r / "proc/device-tree/model"
         self.model.write_text("PhageStudio EScreen 1.91\0")
         shutil.copyfile(FACTORY, self.factory)
-        shutil.copyfile(HARDWARE, self.hardware)
+        # Phase-one compatibility tests have no commissioned panel.
+        hw = json.loads(HARDWARE.read_text())
+        hw.pop("display", None)
+        self.hardware.write_text(json.dumps(hw))
         self.system = r / "userdata/pgs/system"
         self.legacy = r / "userdata/pgs/apps/setting/config.json"
         self.main = self.system / "settings.json"
@@ -70,9 +74,10 @@ class Service(unittest.TestCase):
             p.terminate()
             self.assertEqual(p.wait(5), 0)
 
-    def start(self, state="Ready", revision=None):
+    def start(self, state="Ready", revision=None, *, supervise=False):
         self.stop()
-        self.process = subprocess.Popen([DAEMON], env=self.env)
+        args = [DAEMON, "--supervise"] if supervise else [DAEMON]
+        self.process = subprocess.Popen(args, env=self.env)
         subprocess.run(["gdbus", "wait", "--address", ADDRESS, "--timeout", "3", BUS],
                        check=True, timeout=5, env=self.env)
         return self.snapshot(state, revision)
@@ -82,6 +87,571 @@ class Service(unittest.TestCase):
             changes = "{" + ", ".join(f"'{k}': <{str(v).lower() if type(v) is bool else 'uint32 '+str(v)}>"
                                        for k, v in changes.items()) + "}"
         return self.call("Apply", self.epoch, self.rev, changes, **kwargs)
+
+    def panel(self, kind="dcs", readback="cached", auto=False):
+        r = self.root
+        is_dcs = kind == "dcs"
+        model = "PhageStudio EScreen " + ("1.91" if is_dcs else "2.29")
+        self.model.write_text(model + "\0")
+        hw = json.loads(self.hardware.read_text())
+        profile = dict(model=model, driver=kind, max_raw=255 if is_dcs else 8,
+                       min_visible_raw=1, rescue_raw=144 if is_dcs else 5,
+                       allow_dim=auto, allow_off=auto, readback=readback)
+        hw["display"] = dict(version=1, profiles=[profile])
+        self.hardware.write_text(json.dumps(hw))
+        tree = r / "sys/firmware/devicetree/base"
+        panel = tree / "dsi@ff640000/panel@0"
+        panel.mkdir(parents=True)
+        (tree / "model").symlink_to(self.model)
+        (panel / "compatible").write_bytes(b"simple-panel-dsi\0")
+        if not is_dcs:
+            pwm = tree / "backlight"
+            pwm.mkdir()
+            (pwm / "compatible").write_bytes(b"pwm-backlight\0")
+            (panel / "backlight").write_bytes(b"\0\0\1\2")
+            (pwm / "phandle").write_bytes(b"\0\0\1\2")
+        dev = r / "sys/devices/platform/panel"
+        bl = dev / "backlight/test"
+        bl.mkdir(parents=True)
+        (dev / "of_node").symlink_to(panel if is_dcs else pwm)
+        (bl / "device").symlink_to(dev)
+        (bl / "type").write_text("raw\n")
+        self.power = bl / "bl_power"
+        self.power.write_text("0\n")
+        (bl / "max_brightness").write_text(str(profile["max_raw"])+"\n")
+        self.brightness = bl / "brightness"
+        self.brightness.write_text("1\n")
+        self.link = r / "sys/class/backlight/test"
+        self.link.parent.mkdir(parents=True)
+        self.link.symlink_to(bl)
+        self.actual = bl / "actual_brightness"
+        self.actual.write_text("166\n")
+        (r / "input").touch()
+        self.clock = r / "clock"
+        self.clock.write_text("0")
+
+    def raw(self, expected):
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            if self.brightness.read_text().strip() == str(expected):
+                return
+            time.sleep(0.02)
+        self.fail(f"Expected {expected}, got {self.brightness.read_text()!r}: {self.snapshot()}")
+
+    def wait_display(self, status, revision):
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            reply = self.snapshot(revision=revision)
+            if f"'status': <'{status}'>" in reply:
+                return reply
+            time.sleep(.02)
+        self.fail(f"Expected {status}, got {reply}")
+
+    def test_dcs_transaction(self):
+        self.panel()
+        reply = self.start()
+        self.assertIn("'driver': <'dcs'>", reply)
+        self.assertIn("'status': <'Accepted'>", reply)
+        self.raw(166)
+        before = self.main.read_bytes()
+        for problem in ("full", "settings.json"):
+            self.fault.write_text(problem)
+            self.apply({"display.brightness":50, "display.dim_brightness":15,
+                        "sound.volume":20}, error="WriteFailed")
+            self.raw(166)
+            self.assertEqual(before, self.main.read_bytes())
+        self.fault.unlink()
+        for second, problem in enumerate(("panel-short", "panel-fail"), 1):
+            flag = self.root / problem
+            flag.touch()
+            self.apply({"display.brightness":50, "display.dim_brightness":15},error="HardwareFailed")
+            flag.unlink()
+            self.assertEqual(before, self.main.read_bytes())
+            self.assertIn("'Failed'", self.snapshot(revision=1))
+            # Rapid edits can't become a second physical retry loop.
+            self.apply({"display.brightness":50, "display.dim_brightness":15}, error="HardwareFailed")
+            self.clock.write_text(str(second * 1000))
+            self.wait_display("Accepted", 1)
+        self.apply({"display.brightness":50, "display.dim_brightness":15})
+        self.raw(128)
+        self.snapshot(revision=2)
+        self.call("Reset",self.epoch,2)
+        self.raw(166)
+        self.snapshot(revision=3)
+
+    def test_dcs_readback(self):
+        self.panel(readback="hardware")
+        self.assertIn("'Verified'",self.start())
+        self.apply({"display.brightness":50, "display.dim_brightness":15},error="HardwareFailed")
+        self.raw(166)
+        self.snapshot(revision=1)
+        self.clock.write_text("1000")
+        self.wait_display("Verified", 1)
+        self.actual.write_text("128\n")
+        self.apply({"display.brightness":50,"display.dim_brightness":15})
+        self.raw(128)
+        self.assertIn("'Verified'",self.snapshot(revision=2))
+
+    def test_pwm_quantization(self):
+        self.panel("pwm")
+        self.assertIn("'driver': <'pwm'>",self.start())
+        self.raw(5)
+        self.apply({"display.brightness":50,"display.dim_brightness":15})
+        self.raw(4)
+        self.snapshot(revision=2)
+        self.apply({"display.brightness":5,"display.dim_brightness":2})
+        self.raw(1)
+        self.snapshot(revision=3)
+        self.apply({"display.brightness":10,"display.dim_brightness":3})
+        self.raw(1)
+        self.snapshot(revision=4)
+
+    def test_panel_rejection(self):
+        self.panel()
+        base = json.loads(self.hardware.read_text())
+        for change in ({"driver":"pwm"},{"model":"other"},{"min_visible_raw":0},
+                       {"max_raw":256},{"allow_off":1}):
+            hw = json.loads(json.dumps(base))
+            hw["display"]["profiles"][0].update(change)
+            self.hardware.write_text(json.dumps(hw))
+            self.assertIn("UnsupportedPanel",self.start())
+            self.stop()
+            self.raw(1)
+        self.hardware.write_text(json.dumps(base))
+        self.power.write_text("4")
+        self.assertIn("NotPrepared",self.start())
+        self.raw(1)
+        self.power.write_text("0")
+        self.clock.write_text("1000")
+        self.raw(166)
+        self.stop()
+        (self.link.parent/"other").symlink_to(self.link.resolve())
+        self.assertIn("AmbiguousDevice",self.start())
+        self.stop()
+        (self.link.parent/"other").unlink()
+        self.link.unlink()
+        self.link.symlink_to(self.root)
+        self.assertIn("NoDevice",self.start())
+
+    def test_monitor_input_wake(self):
+        self.panel(auto=True)
+        self.start(supervise=True)
+        main = self.main.read_bytes()
+        path = str(self.root / "run/monitor.sock")
+        press = bytes([15, 4, 1, 2, 0xff, 0xff, 1, 1])
+        release = press[:-1] + bytes([0])
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as reports:
+            self.clock.write_text("30000")
+            self.raw(51)
+            for bad in (b"\x0d\x26" + bytes(31), b"\x0d\x25" + bytes(6),
+                        b"\x01" + bytes(8), b"\x0f", press[:-1], press + bytes(2),
+                        press[:-1] + bytes([2])):
+                reports.sendto(bad, path)
+            time.sleep(.12)
+            self.assertIn("'Dimmed'", self.snapshot(revision=1))
+            reports.sendto(press, path)
+            self.raw(166)
+            self.clock.write_text("59999")
+            time.sleep(.08)
+            self.assertIn("'Active'", self.snapshot(revision=1))
+            self.clock.write_text("60000")
+            self.raw(51)  # release may be routed elsewhere; no stuck hold
+            self.clock.write_text("330000")
+            self.raw(0)
+            reports.sendto(release + bytes(1), path)
+            self.raw(166)
+            self.assertIn("'Active'", self.snapshot(revision=1))
+            self.clock.write_text("630000")
+            self.raw(0)
+            reports.sendto(press, path)
+            self.raw(166)
+        self.assertEqual(main, self.main.read_bytes())
+        self.assertFalse(self.backup.exists())
+        self.stop()
+        self.assertFalse(Path(path).exists())
+
+    def test_idle_and_wake(self):
+        self.panel(auto=True)
+        self.start(supervise=True)
+        initial = self.main.read_bytes()
+        self.raw(166)
+        self.clock.write_text("30000")
+        self.raw(51)
+        self.assertIn("'Dimmed'",self.snapshot(revision=1))
+        self.clock.write_text("300000")
+        self.raw(0)
+        self.assertIn("'Off'",self.snapshot(revision=1))
+        self.assertEqual(initial,self.main.read_bytes())
+        self.apply({"display.brightness":50,"display.dim_brightness":15})
+        self.raw(0)
+        (self.root/"held").touch()
+        self.raw(128)
+        self.clock.write_text("680000")
+        self.assertIn("'Active'",self.snapshot(revision=2))
+        self.raw(128)
+        (self.root/"held").unlink()
+        time.sleep(.1)
+        self.clock.write_text("710000")
+        self.raw(38)
+        (self.root/"input").unlink()
+        self.raw(128)
+        self.assertIn("NoWakeSource",self.snapshot(revision=2))
+        self.clock.write_text("1100000")
+        self.raw(128)
+        self.snapshot(revision=2)
+
+    def test_off_recovery(self):
+        self.panel(auto=True)
+        self.start(supervise=True)
+        self.apply({"display.dim_timeout":0, "display.off_timeout":180})
+        self.snapshot(revision=2)
+        self.clock.write_text("180000")
+        self.raw(0)
+        self.stop()
+        self.raw(166)
+        self.start(revision=2, supervise=True)
+        self.raw(166)
+        self.apply({"display.off_timeout":0})
+        self.clock.write_text("9000000")
+        self.snapshot(revision=3)
+        self.raw(166)
+
+
+    def test_hotplug_and_uncertain(self):
+        self.panel(auto=True)
+        self.start()
+        self.raw(166)
+        self.link.unlink()
+        self.clock.write_text("2000")
+        time.sleep(0.2)
+        self.assertIn("NoDevice",self.snapshot())
+        self.apply({"display.brightness":50,"display.dim_brightness":15})
+        self.raw(166)
+        self.link.symlink_to(self.brightness.parent)
+        self.clock.write_text("4000")
+        self.raw(128)
+        self.snapshot(revision=2)
+        self.fault.write_text("main-sync")
+        self.apply({"display.brightness":65,"display.dim_brightness":20},error="CommitUncertain")
+        self.snapshot("Uncertain")
+        self.raw(144)
+        self.fault.unlink()
+        time.sleep(2)
+        self.snapshot(revision=3)
+        self.raw(166)
+
+    def test_invalid_pwm_route(self):
+        self.panel("pwm")
+        hw=json.loads(self.hardware.read_text())
+        profile=hw["display"]["profiles"][0]
+        for change in ({"driver":"dcs"},{"driver":"pwm","readback":"hardware"}):
+            profile.update(change)
+            self.hardware.write_text(json.dumps(hw))
+            self.assertIn("UnsupportedPanel",self.start())
+            self.stop()
+        profile["readback"]="cached"
+        self.hardware.write_text(json.dumps(hw))
+        compatible = self.root / "sys/firmware/devicetree/base/backlight/compatible"
+        compatible.write_bytes(b"simple-panel-dsi\0")
+        self.assertIn("NoDevice", self.start())
+        self.stop()
+        compatible.write_bytes(b"pwm-backlight\0")
+        (self.root/"sys/firmware/devicetree/base/backlight/phandle").write_bytes(b"\0\0\1\3")
+        self.assertIn("NoDevice",self.start())
+        self.stop()
+        for reserved in (bytes(4), bytes([255]) * 4):
+            (self.root / "sys/firmware/devicetree/base/backlight/phandle").write_bytes(reserved)
+            (self.root / "sys/firmware/devicetree/base/dsi@ff640000/panel@0/backlight").write_bytes(reserved)
+            self.assertIn("NoDevice", self.start())
+            self.stop()
+        self.raw(1)
+
+    def test_invalid_dcs_route(self):
+        self.panel()
+        panel = self.root / "sys/firmware/devicetree/base/dsi@ff640000/panel@0"
+        for invalid in (b"pwm-backlight\0", b"simple-panel-dsi", b"simple-panel-dsi\0extra"):
+            (panel / "compatible").write_bytes(invalid)
+            self.assertIn("NoDevice", self.start())
+            self.stop()
+        (panel / "compatible").write_bytes(b"simple-panel-dsi\0")
+        (panel / "backlight").write_bytes(b"\0\0\1\2")
+        self.assertIn("NoDevice", self.start())
+        self.raw(1)
+
+    def inspect_display(self, expected):
+        # Redirect the inventory's fixed paths only in this test copy.
+        script = Path(__file__).resolve().parents[3] / "tools/inspect-display.sh"
+        source = script.read_text().replace("/sys/", "$PWD/sys/").replace("/etc/", "$PWD/etc/")
+        result = subprocess.run(["sh", "-c", source], cwd=self.root, text=True,
+                                capture_output=True, timeout=5, env=self.env)
+        self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+        self.raw(1)
+
+    def test_stock_dcs_inventory(self):
+        self.panel()
+        self.inspect_display(0)
+        self.power.write_text("4\n")
+        self.inspect_display(1)
+        self.power.write_text("0\n")
+        (self.root / "sys/firmware/devicetree/base/dsi@ff640000/panel@0/backlight").touch()
+        self.inspect_display(1)
+
+    def test_stock_pwm_inventory(self):
+        self.panel("pwm")
+        self.inspect_display(0)
+        pwm = self.root / "sys/firmware/devicetree/base/backlight"
+        (pwm / "compatible").write_bytes(b"wrong\0")
+        self.inspect_display(1)
+        (pwm / "compatible").write_bytes(b"pwm-backlight\0")
+        (pwm / "phandle").write_bytes(bytes(4))
+        self.inspect_display(1)
+
+    def test_stop_off_during_transient_failure(self):
+        self.panel(auto=True)
+        shutil.copyfile(HARDWARE, self.hardware)
+        for problem in ("write", "power"):
+            with self.subTest(problem=problem):
+                self.clock.write_text("0")
+                self.start(supervise=True)
+                self.raw(166)
+                before = self.main.read_bytes()
+                self.clock.write_text("300000")
+                self.raw(0)
+                self.assertIn("'Off'", self.snapshot(revision=1))
+                if problem == "write":
+                    (self.root / "panel-fail").touch()
+                else:
+                    self.power.write_text("4")
+                    self.clock.write_text("301000")
+                    self.wait_display("Waiting", 1)
+                # Neither the first restore nor the next probe can be
+                # relied on. No display worker remains after shutdown.
+                self.process.terminate()
+                time.sleep(.25)
+                if problem == "write":
+                    (self.root / "panel-fail").unlink()
+                else:
+                    self.power.write_text("0")
+                self.assertEqual(self.process.wait(5), 0)
+                self.process = None
+                self.raw(166)
+                self.assertEqual(self.main.read_bytes(), before)
+                self.assertFalse(self.backup.exists())
+
+    def test_shutdown_does_not_claim_failed_rescue(self):
+        self.panel(auto=True)
+        self.start(supervise=True)
+        self.clock.write_text("300000")
+        self.raw(0)
+        self.assertIn("'Off'", self.snapshot(revision=1))
+        (self.root / "panel-fail").touch()
+        self.process.terminate()
+        self.assertEqual(self.process.wait(5), 3)
+        self.process = None
+        (self.root / "panel-fail").unlink()
+        self.start(revision=1, supervise=True)
+        self.raw(166)
+
+    def test_bus_loss_while_off(self):
+        self.panel(auto=True)
+        # Never stop the session/system bus. Own an isolated disposable bus
+        # for this one off -> connection closed -> visibility scenario.
+        with subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address=1"],
+                              text=True, stdout=subprocess.PIPE) as bus:
+            try:
+                address = bus.stdout.readline().strip()
+                self.assertTrue(address.startswith("unix:"))
+                env = dict(self.env, PGS_TEST_BUS_ADDRESS=address)
+                self.process = subprocess.Popen([DAEMON, "--supervise"], env=env)
+                self.raw(166)
+                before = self.main.read_bytes()
+                self.clock.write_text("300000")
+                self.raw(0)
+            finally:
+                bus.terminate()
+                bus.wait(5)
+        self.assertEqual(self.process.wait(6), 0)
+        self.process = None
+        self.raw(166)
+        self.assertEqual(before, self.main.read_bytes())
+        self.assertFalse(self.backup.exists())
+
+    def test_guard_recovery(self):
+        self.panel(auto=True)
+        self.process = subprocess.Popen([DAEMON,"--supervise"],env=self.env)
+        self.raw(166)
+        self.snapshot(revision=1)
+        first=self.epoch
+        self.clock.write_text("300000")
+        self.raw(0)
+        pid=self.process.pid
+        children=Path(f"/proc/{pid}/task/{pid}/children").read_text().split()
+        self.assertEqual(len(children),1)
+        os.kill(int(children[0]),9)
+        self.raw(144)
+        self.raw(166)
+        self.snapshot(revision=1)
+        self.assertNotEqual(self.epoch,first)
+
+    def test_panel_tool(self):
+        self.panel()
+        tool=DAEMON.parent / "settings-panel-check"
+        # The optional tool is built by the isolated host test target only.
+        subprocess.run([tool,"--exercise-191"],env=self.env,check=True,timeout=5)
+        self.raw(1)
+        for mode in ("--low-191", "--blank-191"):
+            self.assertNotEqual(subprocess.run([tool,mode],env=self.env,timeout=5).returncode,0)
+        self.brightness.write_text("128\n")
+        for mode in ("--low-191","--blank-191"):
+            subprocess.run([tool,mode],env=self.env,check=True,timeout=5)
+            self.raw(128)
+        with subprocess.Popen([tool,"--blank-191"],env=self.env,stdout=subprocess.PIPE) as exercise:
+            self.raw(0)
+            exercise.kill()
+            exercise.wait(3)
+        self.raw(128)
+        self.start()
+        self.assertNotEqual(subprocess.run([tool,"--exercise-191"],env=self.env,timeout=5).returncode,0)
+        self.raw(166)
+        self.stop()
+        self.model.write_text("PhageStudio EScreen 2.29\0")
+        self.assertNotEqual(subprocess.run([tool,"--exercise-191"],env=self.env,timeout=5).returncode,0)
+        self.raw(166)
+
+    def test_firmware_profile(self):
+        self.panel()
+        shutil.copyfile(HARDWARE, self.hardware)
+        r = self.start(supervise=True)
+        self.assertIn("'driver': <'dcs'>", r)
+        self.assertIn("'readback': <'cached'>", r)
+        self.assertIn("'can_off': <true>", r)
+        self.raw(166)
+        before = self.main.read_bytes()
+        self.clock.write_text("30000")
+        self.raw(64)
+        self.clock.write_text("299999")
+        time.sleep(.08)
+        self.assertIn("'Dimmed'", self.snapshot(revision=1))
+        self.clock.write_text("300000")
+        self.raw(0)
+        self.assertIn("'Off'", self.snapshot(revision=1))
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as reports:
+            reports.sendto(bytes([15, 4, 1, 2, 0, 0, 1, 1]), str(self.root / "run/monitor.sock"))
+        self.raw(166)
+        self.assertIn("'Active'", self.snapshot(revision=1))
+        self.assertEqual(before, self.main.read_bytes())
+        self.assertFalse(self.backup.exists())
+        # Firmware permission must not override the user's Never setting.
+        self.apply({"display.off_timeout": 0})
+        self.clock.write_text("600000")
+        self.raw(64)
+        self.assertIn("'Dimmed'", self.snapshot(revision=2))
+        self.apply({"display.off_timeout": 300})
+        self.raw(0)
+        self.stop()
+        self.raw(166)
+        # The profile is not portable to a different board or to a
+        # malformed DT model. Never use display size as a fallback.
+        for model in ("PhageStudio EScreen 2.29\0", "PhageStudio EScreen 1.91", "PhageStudio EScreen 1.91\0X\0"):
+            self.model.write_text(model)
+            self.assertIn("UnsupportedPanel", self.start())
+            self.stop()
+            self.raw(166)
+
+    def test_transient_blank_preserves_deadline(self):
+        self.panel(auto=True)
+        self.start(supervise=True)
+        self.power.write_text("4")
+        self.clock.write_text("29000")
+        self.wait_display("Waiting",1)
+        self.power.write_text("0")
+        self.clock.write_text("30000")
+        self.raw(51)
+        self.assertIn("Dimmed",self.snapshot(revision=1))
+        self.clock.write_text("300000")
+        self.raw(0)
+        self.assertFalse(self.backup.exists())
+
+    def test_off_requires_foreground(self):
+        self.panel(auto=True)
+        legacy = self.root / "legacy"
+        legacy.touch()
+        self.assertIn("NoForeground", self.start(supervise=True))
+        self.clock.write_text("300000")
+        self.raw(51)
+        self.assertIn("'can_off': <false>", self.snapshot())
+        legacy.unlink()
+        self.raw(0)
+        legacy.touch()
+        self.raw(166)
+        self.assertIn("NoForeground", self.snapshot(revision=1))
+        self.assertFalse(self.backup.exists())
+
+    def test_zero_never_verified(self):
+        self.panel(auto=True, readback="hardware")
+        self.assertIn("Verified", self.start(supervise=True))
+        self.clock.write_text("300000")
+        self.raw(0)
+        reply = self.wait_display("Accepted", 1)
+        self.assertIn("'Off'", reply)
+        self.assertNotIn("observed_raw",reply)
+        (self.root / "held").touch()
+        self.raw(166)
+        self.wait_display("Verified", 1)
+
+    def test_no_guard(self):
+        # The test daemon must obey the production interlock as well.
+        self.panel(auto=True)
+        self.assertIn("NoGuard", self.start())
+        self.clock.write_text("301000")
+        self.raw(51)
+        self.assertIn("'can_off': <false>", self.snapshot(revision=1))
+        self.assertFalse(self.backup.exists())
+
+    def test_pwm_same_step(self):
+        self.panel("pwm", auto=True)
+        self.start(supervise=True)
+        self.apply({"display.brightness": 10, "display.dim_brightness": 3})
+        self.raw(1)
+        self.clock.write_text("30000")
+        reply = self.snapshot(revision=2)
+        self.assertIn("'can_dim': <false>", reply)
+        self.assertIn("SameLevel", reply)
+        self.clock.write_text("300000")
+        self.raw(0)
+        self.apply({"display.off_timeout": 0})
+        self.raw(1)
+        self.assertIn("'Active'", self.snapshot(revision=3))
+
+    def test_no_trusted_brightness(self):
+        self.panel()
+        self.system.mkdir(parents=True)
+        self.marker.write_text("1")
+        self.brightness.write_text("190\n")
+        self.assertIn("NoTrustedPreferences", self.start("NeedsReset", 0))
+        self.raw(190)
+        self.clock.write_text("5000")
+        time.sleep(.1)
+        self.raw(190)
+        self.assertFalse(self.main.exists())
+        self.call("Reset", self.epoch, 0)
+        self.raw(166)
+        self.snapshot(revision=1)
+
+    def test_no_wake_source(self):
+        self.panel(auto=True)
+        (self.root/"input").unlink()
+        self.assertIn("NoWakeSource",self.start(supervise=True))
+        self.clock.write_text("330000")
+        time.sleep(.12)
+        self.raw(166)
+        (self.root/"input").touch()
+        (self.root/"busy").touch()
+        time.sleep(.12)
+        self.clock.write_text("700000")
+        self.raw(51)
+        self.assertIn("'can_off': <false>",self.snapshot())
+        self.assertFalse(self.backup.exists())
 
     def test_migrate(self):
         self.legacy.parent.mkdir(parents=True)

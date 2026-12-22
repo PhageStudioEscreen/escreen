@@ -265,14 +265,8 @@ static void pgs_app_keyboard_hidraw_escreen_recv(void)
                 break;
             }
 
-            case id_scr_get_sleep: {
-                if(data[0] != ESCREEN_POWER_STATE_ACTIVE) {
-                    system("echo 0 > /sys/class/backlight/panel-backlight/brightness");
-                } else {
-                    system("echo 1 > /sys/class/backlight/panel-backlight/brightness");
-                }
-                break;
-            }
+            /* 0x26 is keyboard power, not screen idle. Only settingsd owns backlight. */
+            case id_scr_get_sleep: break;
         }
     } else {
         printf("pgs_app_keyboard_hidraw_escreen_recv error, reset read\n");

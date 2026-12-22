@@ -78,6 +78,30 @@ def compile_all(targets):
         sys.exit("Failed targets: " + ", ".join(failures))
 
 
+def check_display_readers(names):
+    # The UART keyboard also carries POWER. A build without the LVGL
+    # dequeue filter or with a game bypassing it must not ship as wake-safe.
+    share = stage / "usr/lib/pgs"
+    checked = set()
+
+    def symbols(path):
+        return subprocess.check_output([tools / "arm-linux-readelf", "-W", "--dyn-syms", path],
+                                       env=dict(os.environ, LC_ALL="C"), text=True)
+
+    for name in names:
+        app = share / "apps" / name
+        dependency = json.loads((app / "info.json").read_text())["dependencies"]["pgs_core"]
+        core = share / "libs/pgs_core" / dependency["version"] / dependency["soname"]
+        if core not in checked:
+            table = symbols(core)
+            if ("__wrap_libinput_get_event" not in table or "__real_libinput_get_event" in table
+                    or "pgs_wake_foreground" not in table):
+                sys.exit(f"Missing input protection in {core.name}")
+            checked.add(core)
+        if name in ("nes", "sushi") and "pgs_input_next_key" not in symbols(app / ("pgs_" + name)):
+            sys.exit(f"{name} does not use the wake-aware key reader")
+
+
 def main():
     libs, apps, services = configure()
     report("### RK3506 Linux ARMHF")
@@ -103,6 +127,7 @@ def main():
     if set(names) != {p.name for p in (stage / "usr/lib/pgs/apps").iterdir()}:
         sys.exit("Installed app set differs from CMake defaults")
     run(sys.executable, "sim/tools/test_pgs_install.py", stage, *names)
+    check_display_readers(names)
     if "setting" in names:  # the package-manager fixtures use the installed settings bundle
         for test in ("packages", "local", "versions"):
             run(sys.executable, f"sim/tools/test_pgs_{test}.py", stage)

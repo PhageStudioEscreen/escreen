@@ -1,6 +1,7 @@
 #pragma once
 
 #include "pgs_preferences.h"
+#include "pgs_display.h"
 
 /* Owned, trivially copyable snapshots/events. All I/O runs on a private
  * worker; a UI may poll from a thread with no GLib event loop. */
@@ -9,6 +10,7 @@ typedef struct
 {
     char epoch[64];
     preferences_t prefs;
+    pgs_display_t display;
     char state[24], source[16], reason[64];
     unsigned writable;
     bool can_reset, internal, has_values, policy_valid;
@@ -29,7 +31,8 @@ typedef enum {
     PGS_SETTINGS_CONFLICT,
     PGS_SETTINGS_WRITE_FAILED,
     PGS_SETTINGS_UNCERTAIN,
-    PGS_SETTINGS_INCOMPATIBLE
+    PGS_SETTINGS_INCOMPATIBLE,
+    PGS_SETTINGS_HARDWARE_FAILED
 } pgs_settings_result_t;
 
 typedef struct

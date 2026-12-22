@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #define _FILE_OFFSET_BITS 64
 #include "store.h"
+#include "pgs_mount.h"
 #include "core/battery_config.h"
 
 #include <errno.h>
@@ -41,28 +42,10 @@ static bool trusted(int fd, bool directory)
            (directory ? S_ISDIR(st.st_mode) : S_ISREG(st.st_mode) && st.st_nlink == 1);
 }
 
-static uint64_t mount_id(int fd)
-{
-    struct statx st = {0};
-    if(!statx(fd, "", AT_EMPTY_PATH, STATX_MNT_ID, &st) && (st.stx_mask & STATX_MNT_ID) && st.stx_mnt_id)
-        return st.stx_mnt_id;
-    /* Older statx implementations may omit this field. Never accept a
-     * missing mount identifier as evidence that two paths share a mount. */
-    char path[64], line[128];
-    snprintf(path, sizeof(path), "/proc/self/fdinfo/%d", fd);
-    FILE * f = fopen(path, "r");
-    if(!f) return 0;
-    unsigned long long id = 0;
-    while(fgets(line, sizeof(line), f))
-        if(sscanf(line, "mnt_id: %llu", &id) == 1) break;
-    fclose(f);
-    return id;
-}
-
 static bool same_mount(int parent, int child)
 {
-    uint64_t id = mount_id(parent);
-    return id && id == mount_id(child);
+    uint64_t id = pgs_mount_id(parent);
+    return id && id == pgs_mount_id(child);
 }
 
 static int directory(int parent, const char * name, bool create)
@@ -81,30 +64,6 @@ static int directory(int parent, const char * name, bool create)
     return fd;
 }
 
-#ifndef SETTINGS_TEST
-static bool userdata_mount(uint64_t id)
-{
-    /* Both eMMC and TF images mount a whole ext4 volume here. Do not
-     * accept a directory on rootfs, a bind of a subdirectory or tmpfs. */
-    FILE * mounts = fopen("/proc/self/mountinfo", "r");
-    if(!mounts) return false;
-    bool ok     = false;
-    char * line = NULL;
-    size_t size = 0;
-    while(getline(&line, &size, mounts) > 0) {
-        unsigned long long current;
-        int offset = 0;
-        if(sscanf(line, "%llu %*u %*u:%*u %n", &current, &offset) == 1 && current == id) {
-            ok = offset && g_str_has_prefix(line + offset, "/ /userdata ") && strstr(line, " - ext4 ");
-            break;
-        }
-    }
-    free(line);
-    fclose(mounts);
-    return ok;
-}
-#endif
-
 static int userdata(uint64_t * mount, bool * ro)
 {
     *mount = 0;
@@ -112,11 +71,10 @@ static int userdata(uint64_t * mount, bool * ro)
     int fd = directory(AT_FDCWD, "userdata", false);
     if(fd < 0) return -1;
     struct statvfs fs;
-    uint64_t id = mount_id(fd);
+    uint64_t id = pgs_mount_id(fd);
     bool valid  = id && !fstatvfs(fd, &fs);
 #ifndef SETTINGS_TEST
-    struct stat root, data;
-    valid = valid && !stat("/", &root) && !fstat(fd, &data) && root.st_dev != data.st_dev && userdata_mount(id);
+    valid = valid && pgs_userdata_mount(fd);
 #endif
     if(!valid || fault("nomount")) {
         close(fd);
@@ -219,18 +177,32 @@ static void hardware(store_t * s, int dir)
     char model[128] = {0}, *text;
     FILE * f        = fopen("proc/device-tree/model", "rb");
     if(f) {
-        if(fread(model, 1, sizeof(model), f) == sizeof(model) || ferror(f)) model[0] = 0;
+        size_t n = fread(model, 1, sizeof(model), f);
+        if(!n || n == sizeof(model) || ferror(f) || !feof(f) || model[n - 1] || memchr(model, 0, n - 1) ||
+           !g_utf8_validate(model, n - 1, NULL))
+            model[0] = 0;
         fclose(f);
-        model[strcspn(model, "\r\n")] = 0;
     }
     if(read_file(dir, "hardware.json", &text) != VALID) return;
     cJSON * root = config_json(text);
     if(root) {
+        s->panel    = panel_rule(root, model);
         s->internal = battery_internal_config(text, model);
         mic_filter_parse(&s->mic, text, model);
         cJSON_Delete(root);
     }
     g_free(text);
+}
+
+panel_rule_t store_panel_rule(void)
+{
+    store_t s = {0};
+    int fw    = firmware();
+    if(fw >= 0) {
+        hardware(&s, fw);
+        close(fw);
+    }
+    return s.panel;
 }
 
 static bool legacy(store_t * s, preferences_t * p)
@@ -417,7 +389,7 @@ static bool unchanged(const store_t * s)
            (main_status == VALID || s->state == RECOVERED);
 }
 
-const char * store_commit(store_t * s, const preferences_t * next, bool reset)
+const char * store_prepare(store_t * s, preferences_t * next, bool reset)
 {
     if(s->state == UNCERTAIN) return "CommitUncertain";
     if(s->state == READ_ONLY || (!reset && s->state == NEEDS_RESET)) return "ReadOnly";
@@ -438,7 +410,19 @@ const char * store_commit(store_t * s, const preferences_t * next, bool reset)
         }
     }
     if(!pref_valid(&p)) return "InvalidChange";
-    bool changed = !s->current.revision || pref_diff(&s->current, &p);
+    *next = p;
+    return NULL;
+}
+
+const char * store_publish(store_t * s, const preferences_t * next, bool reset)
+{
+    if(!same_directory(s) || !unchanged(s)) {
+        s->state  = READ_ONLY;
+        s->reason = "StorageChanged";
+        return "ReadOnly";
+    }
+    preferences_t p = *next;
+    bool changed    = !s->current.revision || pref_diff(&s->current, &p);
     if(!changed && !reset) return NULL;
     p.revision = s->current.revision + changed;
     if(!save(s, &p, reset)) return s->state == UNCERTAIN ? "CommitUncertain" : "WriteFailed";

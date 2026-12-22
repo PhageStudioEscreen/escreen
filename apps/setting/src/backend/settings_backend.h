@@ -112,6 +112,9 @@ typedef struct
 
 typedef struct
 {
+    /* The asynchronous provider publishes independently refreshed groups. */
+    bool info_watched, request_info, info_changed, display_changed, preferences_changed;
+    const char * display_notice;
     /* Optional device provider. values[] is its UI projection (including
      * drafts); the committed snapshot and outstanding patch stay private. */
     struct
