@@ -14,7 +14,9 @@ void ui_pairs_create(ui_pairs_t * rows, int disabled)
             rows->focus[row] = NULL;
             if(disabled != UI_PAIRS_READONLY) {
                 rows->focus[row] = ui_radio_focus(line, 10);
-                if(row != disabled)
+                setting_id_t key = settings_item(m, row).key;
+                bool pref        = m->page == PAGE_DISPLAY || (m->page == PAGE_SOUND && row != SOUND_OUTPUT);
+                if(row != disabled && (!pref || settings_can_edit(m, key)))
                     ui_clickable(line, ui_click_item, row);
                 else
                     lv_obj_set_style_opa(line, LV_OPA_40, 0);

@@ -40,6 +40,7 @@ void wifi_rebuild(settings_wifi_t * w, int keep)
 void settings_wifi_init(settings_wifi_t * w, const wifi_backend_t * backend)
 {
     *w = (settings_wifi_t){.backend = backend, .return_id = -1};
+    if(!backend) return;
     backend->init(&w->state);
     wifi_rebuild(w, w->state.connected);
 }

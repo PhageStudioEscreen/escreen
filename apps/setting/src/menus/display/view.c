@@ -18,7 +18,9 @@ static void status(const settings_model_t * m)
     const char * off = settings_choice(m, PAGE_DISPLAY, KEY_DISPLAY_TIMEOUT);
     bool dims        = display_row_enabled(m, DISPLAY_DIM_LEVEL);
     bool sleeps      = settings_number(m, KEY_DISPLAY_TIMEOUT) != DISPLAY_OFF_NEVER;
-    if(m->write_failed)
+    if(m->data.preferences.notice)
+        lv_label_set_text(label, m->data.preferences.notice);
+    else if(m->write_failed)
         lv_label_set_text(label, "设置未保存，请重试");
     else if(m->tile == DISPLAY_DIM_LEVEL)
         lv_label_set_text_fmt(label, "变暗亮度上限 %u%% · 屏幕亮度的 %d%%",
@@ -67,17 +69,21 @@ static void slider_event(lv_event_t * event)
     int row              = (int)(intptr_t)lv_event_get_user_data(event);
     lv_event_code_t code = lv_event_get_code(event);
     if(code == LV_EVENT_PRESSED) {
+        m->data.preferences.dragging = true;
         if(settings_select(m, row)) {
             m->write_failed = false;
             update_focus();
         }
     } else if(code == LV_EVENT_PRESS_LOST) {
-        setting_ui.dirty = true;
+        m->data.preferences.dragging = false;
+        setting_ui.dirty             = true;
     } else if(code == LV_EVENT_VALUE_CHANGED || code == LV_EVENT_RELEASED) {
         settings_item_t item = settings_item(m, row);
         unsigned value       = settings_clamp_level(&item, lv_slider_get_value(controls.slider[row]) * item.step);
         if(code == LV_EVENT_RELEASED) {
+            m->data.preferences.dragging = false;
             display_set_level(m, row, value);
+            settings_flush(m);
             setting_ui.dirty = true;
         } else {
             set_reading(row, value);
@@ -98,8 +104,9 @@ static void level_row(lv_obj_t * line, int row, bool enabled)
         controls.dim_limit = ui_box(line, UI_TRACK_X, 14, 2, 12, 1, MUTED);
         set_dim_limit(display_level(m, DISPLAY_BRIGHTNESS));
     }
-    controls.slider[row] = ui_level_slider(line, row, enabled ? slider_event : NULL);
-    controls.value[row]  = ui_text_at(line, "", base_font_16, WHITE, LV_ALIGN_RIGHT_MID, -14, 0);
+    controls.slider[row] =
+        ui_level_slider(line, row, enabled && settings_can_edit(m, settings_item(m, row).key) ? slider_event : NULL);
+    controls.value[row] = ui_text_at(line, "", base_font_16, WHITE, LV_ALIGN_RIGHT_MID, -14, 0);
     set_reading(row, display_level(m, row));
 }
 
@@ -118,7 +125,8 @@ static void time_row(lv_obj_t * line, int row)
     char text[16];
     ui_center(line, settings_value(m, row, text), base_font_16, WHITE, 106, 0);
     for(int i = 0; i < 2; i++) {
-        bool enabled      = display_next_time(m, row, i ? 1 : -1) != current;
+        bool enabled =
+            settings_can_edit(m, settings_item(m, row).key) && display_next_time(m, row, i ? 1 : -1) != current;
         lv_obj_t * button = ui_box(line, 223 + 128 * i, 4, 40, 33, 8, 0x292a34);
         ui_center(button, i ? LV_SYMBOL_RIGHT : LV_SYMBOL_LEFT, &lv_font_montserrat_14, WHITE, 0, 0);
         if(enabled)

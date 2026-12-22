@@ -14,6 +14,7 @@ static const settings_view_t * rendered;
 static void input(settings_key_t key)
 {
     const settings_view_t * view = setting_views[setting_ui.model.page];
+    if(setting_ui.model.data.preferences.dragging && key != NAV_BACK) return;
     if(view && view->input && view->input(key)) return;
     if(!settings_input(&setting_ui.model, key)) {
         if(show_backlist) show_backlist(LV_KEY_ESC);
@@ -97,7 +98,7 @@ static void load_hardware_policy(void)
 lv_obj_t * pgs_app_setting_init(lv_obj_t * parent, lv_group_t * group, void (*key_cb)(uint32_t))
 {
     settings_init(&setting_ui.model);
-    load_hardware_policy();
+    if(!setting_ui.model.backend->stage) load_hardware_policy();
     last_tick       = lv_tick_get();
     show_backlist   = key_cb;
     lv_obj_t * root = ui_box(parent, 0, 0, 536, 240, 0, NO_FILL);
@@ -138,6 +139,7 @@ void pgs_app_setting_update(void)
     setting_ui.text_input   = NULL;
     setting_ui.replace_text = false;
     ui_footer(false, false);
+    setting_ui.model.data.preferences.dragging = false;
     lv_obj_clean(setting_ui.body);
     lv_obj_set_style_text_font(setting_ui.status, base_font_14, 0);
     lv_obj_set_style_text_color(setting_ui.status, lv_color_hex(MUTED), 0);
@@ -146,11 +148,25 @@ void pgs_app_setting_update(void)
     lv_label_set_text(setting_ui.hint_back, setting_ui.model.editing ? "取消" : "返回");
     if(at_home) {
         ui_show_home();
+        if(setting_ui.model.data.preferences.failed && setting_ui.model.data.preferences.notice)
+            lv_label_set_text(setting_ui.status, setting_ui.model.data.preferences.notice);
         return;
     }
     lv_label_set_text_fmt(setting_ui.title, "设置  /  %s", settings_pages[setting_ui.model.page]->title);
-    if(rendered)
+    settings_model_t * m = &setting_ui.model;
+    bool prefs           = m->page == PAGE_DISPLAY || m->page == PAGE_SOUND;
+    if(prefs && m->backend->stage && !m->data.preferences.available) {
+        ui_center(setting_ui.body, "暂无偏好数据", base_font_18, MUTED, 0, 0);
+        ui_clickable(ui_box(setting_ui.body, 0, 0, 536, BODY_H, 0, NO_FILL), ui_click_key, NAV_BACK);
+        ui_footer(false, true);
+        rendered = NULL;
+    } else if(rendered)
         rendered->show();
     else
         ui_show_tiles();
+    if((prefs || m->page == PAGE_BATTERY) && m->data.preferences.notice)
+        lv_label_set_text(setting_ui.status, m->data.preferences.notice);
+    else if(prefs && m->backend->stage && !m->sound.picking)
+        lv_label_set_text(setting_ui.status,
+                          m->page == PAGE_DISPLAY ? "仅保存偏好 · 未控制屏幕" : "仅保存偏好 · 未控制声卡");
 }

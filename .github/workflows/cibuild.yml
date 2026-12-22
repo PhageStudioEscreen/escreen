@@ -23,11 +23,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Install private D-Bus test dependencies
+        run: sudo apt-get update && sudo apt-get install -y libglib2.0-dev libglib2.0-bin dbus-daemon dbus-bin
       - name: Analyze settings models and device backends without running them
         working-directory: apps/setting
         run: |
-          find src -name '*.c' ! -path 'src/ui/*' ! -name view.c ! -name pgs_app_setting.c -print0 |
+          find src ../../modules/settings_client ../../services/settingsd/config -name '*.c' ! -path 'src/ui/*' ! -name view.c ! -name pgs_app_setting.c -print0 |
             xargs -0 -n 1 -P 4 gcc -std=gnu99 -Isrc -I../../utils -I../../modules/cjson \
+              -I../../modules/settings_client $(pkg-config --cflags gio-2.0) \
               -DPGS_SETTING_DEVICE_POWER=1 -Wall -Wextra -Werror -fanalyzer -c -o /dev/null
       - name: Check settings controllers and package fixtures with sanitizers
         run: |
@@ -36,6 +39,17 @@ jobs:
             -DCMAKE_EXE_LINKER_FLAGS="-no-pie"
           cmake --build "$RUNNER_TEMP/setting-tests" --parallel 4
           ctest --test-dir "$RUNNER_TEMP/setting-tests" --output-on-failure --no-tests=error
+
+      - name: Check settings service, client and device backend on a private bus
+        run: |
+          cmake -S services/settingsd -B "$RUNNER_TEMP/settingsd" \
+            -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-no-pie"
+          gcc -std=gnu99 -Iapps/setting/src -Imodules/cjson -Imodules/settings_client \
+            -Iservices/settingsd/config -I"$RUNNER_TEMP/settingsd" $(pkg-config --cflags gio-2.0) \
+            -Wall -Wextra -Werror -fanalyzer -c services/settingsd/dbus/server.c -o /dev/null
+          cmake --build "$RUNNER_TEMP/settingsd" --parallel 4
+          ctest --test-dir "$RUNNER_TEMP/settingsd" --output-on-failure --no-tests=error
 
   arm:
     if: github.repository == 'PhageStudioEscreen/escreen'

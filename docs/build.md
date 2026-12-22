@@ -92,6 +92,10 @@ make install DESTDIR=$O/target
 
 下面的组件暂存目录用于开发与镜像集成。要生成可发布的 `.pgsapp`、`.pgslib` 和签名清单，使用[软件源发布工具](packages.md)。
 
+### 系统设置服务
+
+SDK 包和 ARM CI 传入 `PGS_BUILD_SETTINGSD=ON`，也可在有交叉工具链的环境用 `pgs PGS_BUILD_SETTINGSD=ON` 构建。普通 Make 默认不启用该独立目标。设备设置应用只链接静态客户端与目标 sysroot 的 GIO，不需要先构建服务。固件安装额外包含 `/usr/sbin/pgs-settingsd`、`/etc/init.d/S31pgs-settingsd`、`/etc/dbus-1/system.d/com.pgs.Settings1.conf` 和 `/etc/pgs/{defaults,hardware}.json`。这些文件不进入应用包。详见[安装和验收](setting-device-phase1.md#固件接入与回退)。
+
 ## 单应用升级与旧数据迁移
 
 在 `escreen/` 根目录执行：

@@ -1,0 +1,18 @@
+add_library(pgs_settings_wire STATIC preferences.c wire.c)
+target_include_directories(pgs_settings_wire PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+if(STAGING_DIR)
+    target_include_directories(pgs_settings_wire SYSTEM PUBLIC
+        "${STAGING_DIR}/usr/include/glib-2.0" "${STAGING_DIR}/usr/lib/glib-2.0/include")
+    target_link_directories(pgs_settings_wire PUBLIC "${STAGING_DIR}/usr/lib")
+    target_link_libraries(pgs_settings_wire PUBLIC gio-2.0 gobject-2.0 glib-2.0)
+else()
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0)
+    target_link_libraries(pgs_settings_wire PUBLIC PkgConfig::GIO)
+    target_compile_definitions(pgs_settings_wire PUBLIC SETTINGS_TEST=1)
+endif()
+target_compile_options(pgs_settings_wire PRIVATE -Wall -Wextra -Werror)
+
+add_library(pgs_settings STATIC client.c)
+target_link_libraries(pgs_settings PUBLIC pgs_settings_wire)
+target_compile_options(pgs_settings PRIVATE -Wall -Wextra -Werror)

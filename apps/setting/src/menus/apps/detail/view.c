@@ -1,6 +1,7 @@
 #include "menus/apps/view.h"
 
 #include <stdio.h>
+#include <string.h>
 
 void apps_size_text(char text[24], uint64_t kib)
 {
@@ -73,7 +74,9 @@ static void confirm_dialog(const settings_apps_t * s, const app_record_t * app)
     else if(s->action == APP_ROLLBACK)
         lv_label_set_text_fmt(note, "当前 v%s，保留用户数据，旧版可能不兼容。", app->version);
     else if(s->action == APP_CLEAR_DATA)
-        lv_label_set_text(note, "下次启动时恢复出厂配置，保留存档和其他文件。");
+        lv_label_set_text(note, setting_ui.model.backend->stage && !strcmp(app->id, "setting")
+                                    ? "只清除应用配置，不重置系统偏好或删除存档。"
+                                    : "下次启动时恢复出厂配置，保留存档和其他文件。");
     else if(s->catalog.root)
         lv_label_set_text(note, "仅预览卸载流程，不会删除应用和用户数据。");
     else if(app->size_unknown || app->data_unknown)

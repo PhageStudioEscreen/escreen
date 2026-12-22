@@ -167,7 +167,7 @@ static bool apply(app_record_t * app, app_action_t action)
         app->version        = version;
         app->update_version = preview_update(app);
     } else if(action == APP_CLEAR_DATA && app->can_clear_config) {
-        return mock_apps_clear_config(app);
+        return platform_apps_clear_config(app);
     } else if(action == APP_UNINSTALL) {
         app->removed  = true;
         app->size_kib = app->data_kib = 0;
@@ -177,9 +177,9 @@ static bool apply(app_record_t * app, app_action_t action)
     return true;
 }
 
-const apps_backend_t mock_apps_backend = {.load    = load,
+const apps_backend_t platform_apps_backend = {.load    = load,
                                           .release = release,
-                                          .measure = mock_apps_measure,
+                                          .measure = platform_apps_measure,
                                           .apply   = apply,
                                           .start   = packages_start,
                                           .poll    = packages_poll};

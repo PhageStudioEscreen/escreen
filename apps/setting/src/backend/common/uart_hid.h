@@ -10,4 +10,4 @@ void uart_hid_probe_version(keyboard_info_t * info);
 
 /* sysfs is normally /sys; tests can supply a private device tree. */
 void uart_hid_read(keyboard_info_t * info, const char * sysfs);
-void mock_read_keyboard(keyboard_info_t * info);
+void platform_read_keyboard(keyboard_info_t * info);

@@ -8,7 +8,7 @@
 
 extern char ** environ;
 
-system_result_t mock_reboot(bool loader, int * job)
+system_result_t platform_reboot(bool loader, int * job)
 {
     if(!*job) {
         /* The SDK BusyBox passes "loader" to RESTART2 after orderly shutdown.
@@ -26,7 +26,7 @@ system_result_t mock_reboot(bool loader, int * job)
     return result > 0 && WIFEXITED(status) && !WEXITSTATUS(status) ? SYSTEM_DONE : SYSTEM_FAILED;
 }
 #else
-system_result_t mock_reboot(bool loader, int * job)
+system_result_t platform_reboot(bool loader, int * job)
 {
     (void)loader;
     (void)job;

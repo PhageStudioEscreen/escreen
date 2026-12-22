@@ -1,0 +1,265 @@
+#include "backend/settings_backend.h"
+#include "backend/common/packages.h"
+#include "backend/common/storage.h"
+#include "backend/common/system.h"
+#include "backend/common/uart_hid.h"
+#include "pgs_settings.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+static const setting_id_t ids[PREF_COUNT] = {[PREF_BRIGHTNESS]  = KEY_DISPLAY_BRIGHTNESS,
+                                             [PREF_DIM]         = KEY_DISPLAY_DIM_LEVEL,
+                                             [PREF_DIM_TIMEOUT] = KEY_DISPLAY_DIM,
+                                             [PREF_OFF_TIMEOUT] = KEY_DISPLAY_TIMEOUT,
+                                             [PREF_VOLUME]      = KEY_SOUND_VOLUME,
+                                             [PREF_MUTED]       = KEY_SOUND_MUTE,
+                                             [PREF_KEYS]        = KEY_SOUND_KEYS,
+                                             [PREF_PROMPTS]     = KEY_SOUND_SYSTEM,
+                                             [PREF_WARNING]     = KEY_BATTERY_WARNING,
+                                             [PREF_SAVER]       = KEY_BATTERY_SAVER};
+
+typedef struct
+{
+    pgs_settings_t * client;
+    pgs_snapshot_t committed, confirmation;
+    preferences_t draft, sent;
+    unsigned dirty, inflight, job, delay;
+    system_result_t reset;
+    unsigned reset_job;
+} device_t;
+
+static uint8_t from_wire(int field, uint32_t value)
+{
+    if(field == PREF_WARNING) return value / BATTERY_WARNING_STEP;
+    if(field != PREF_DIM_TIMEOUT && field != PREF_OFF_TIMEOUT) return value;
+    return pref_preset(field, value);
+}
+
+static void project(settings_data_t * data)
+{
+    device_t * d                = data->preferences.context;
+    const pgs_snapshot_t * s    = &d->committed;
+    data->preferences.busy      = d->job || (d->dirty && !data->preferences.failed);
+    data->preferences.available = s->has_values;
+    data->preferences.can_reset = s->can_reset;
+    for(int i = 0; i < PREF_COUNT; i++) {
+        data->preferences.writable[ids[i]] = (s->writable & PREF_BIT(i)) && d->reset != SYSTEM_PENDING;
+        const preferences_t * p = d->dirty & PREF_BIT(i) ? &d->draft : d->inflight & PREF_BIT(i) ? &d->sent : &s->prefs;
+        if(s->has_values) data->values[ids[i]].number = from_wire(i, p->value[i]);
+    }
+    data->preferences.internal = s->internal;
+    mic_filter_t * mic         = &data->preferences.mic;
+    mic->loaded                = s->policy_valid;
+    mic->count                 = s->excluded_count;
+    for(unsigned i = 0; i < mic->count; i++) {
+        strcpy(mic->excluded[i].card, s->excluded[i].card);
+        mic->excluded[i].device = s->excluded[i].device;
+    }
+}
+
+static void load(settings_data_t * data)
+{
+    *data                              = (settings_data_t){0};
+    data->values[KEY_MIC_INPUT].number = MIC_NONE;
+    data->preferences.notice           = "正在连接设置服务";
+    device_t * d                       = calloc(1, sizeof(*d));
+    if(!d) {
+        data->preferences.notice = "设置服务不可用";
+        return;
+    }
+    d->client                 = pgs_settings_open();
+    data->preferences.context = d;
+}
+
+static void refresh(settings_data_t * data)
+{
+    device_t * d = data->preferences.context;
+    if(d) pgs_settings_refresh(d->client);
+}
+
+static void close_device(settings_data_t * data)
+{
+    device_t * d = data->preferences.context;
+    if(!d) return;
+    pgs_settings_close(d->client);
+    free(d);
+    data->preferences.context = NULL;
+}
+
+static void flush(settings_data_t * data)
+{
+    device_t * d = data->preferences.context;
+    if(!d) return;
+    d->delay = 0;
+    if(!d->dirty || d->job || data->preferences.failed) return;
+    d->job = pgs_settings_apply(d->client, &d->committed, &d->draft, d->dirty);
+    if(!d->job) {
+        data->preferences.notice = "无法提交，请核对偏好";
+        data->preferences.failed = true;
+    } else {
+        d->sent     = d->draft;
+        d->inflight = d->dirty;
+    }
+    d->dirty = 0;
+    project(data);
+}
+
+static bool stage(settings_data_t * data, setting_id_t key, uint8_t value)
+{
+    device_t * d = data->preferences.context;
+    if(!d || key <= KEY_NONE || key >= KEY_COUNT || !data->preferences.writable[key]) return false;
+    int i = 0;
+    while(i < PREF_COUNT && ids[i] != key) i++;
+    if(i == PREF_COUNT) return false;
+    preferences_t next = d->draft;
+    next.value[i]      = value;
+    unsigned patch     = PREF_BIT(i);
+    if(i == PREF_BRIGHTNESS) {
+        if(!data->preferences.writable[KEY_DISPLAY_DIM_LEVEL]) return false;
+        patch                = PREF_LEVELS;
+        next.value[PREF_DIM] = display_scaled_dim(value, data->dim_ratio);
+    } else if(i == PREF_DIM_TIMEOUT || i == PREF_OFF_TIMEOUT) {
+        if(!pref_seconds(i, value, &next.value[i])) return false;
+    } else if(i == PREF_WARNING)
+        next.value[i] = value * BATTERY_WARNING_STEP;
+    if(!pref_valid(&next)) return false;
+    if(i == PREF_DIM) data->dim_ratio = (display_dim_ratio_t){next.value[PREF_BRIGHTNESS], value};
+    d->dirty |= patch;
+    d->draft                 = next;
+    d->delay                 = pref_fields[i].boolean ? 0 : 500;
+    data->preferences.failed = false;
+    data->preferences.notice = "正在保存偏好…";
+    project(data);
+    if(!d->delay) flush(data);
+    return true;
+}
+
+static const char * notice(const pgs_snapshot_t * s, pgs_settings_result_t result)
+{
+    switch(result) {
+        case PGS_SETTINGS_UNCERTAIN: return "保存结果待确认，请核对";
+        case PGS_SETTINGS_CONFLICT: return "偏好已变更，请核对后重试";
+        case PGS_SETTINGS_WRITE_FAILED: return "保存失败，请检查存储";
+        case PGS_SETTINGS_INVALID: return "偏好无效，请调整";
+        case PGS_SETTINGS_DENIED: return "没有修改权限";
+        case PGS_SETTINGS_INCOMPATIBLE: return "设置服务版本不兼容";
+        case PGS_SETTINGS_OFFLINE: return "设置服务离线";
+        default: break;
+    }
+    if(!strcmp(s->state, "Uncertain")) return "保存结果待确认";
+    if(!strcmp(s->state, "NeedsReset")) return "偏好损坏，请重置设置";
+    if(!strcmp(s->reason, "UnsupportedSchema")) return "偏好版本不兼容 · 只读";
+    if(!strcmp(s->reason, "NoMount")) return "用户分区未挂载 · 只读";
+    if(!strcmp(s->reason, "ReadOnlyMount")) return "用户分区只读";
+    if(!strcmp(s->reason, "StorageError") || !strcmp(s->reason, "StorageChanged")) return "存储异常 · 只读";
+    if(!strcmp(s->reason, "InvalidDefaults")) return "出厂设置无效 · 只读";
+    if(!s->writable) return "系统偏好只读";
+    if(!strcmp(s->state, "Recovered")) return "已从备份读取";
+    if(!strcmp(s->reason, "InvalidLegacy")) return "旧配置无效，已用默认值";
+    return NULL;
+}
+
+static void receive(settings_data_t * data, const pgs_settings_event_t * e)
+{
+    device_t * d                 = data->preferences.context;
+    const pgs_snapshot_t * s     = &e->snapshot;
+    bool reset                   = e->job && e->job == d->reset_job;
+    bool new_epoch               = strcmp(d->committed.epoch, s->epoch) != 0;
+    uint32_t expected            = e->job && e->result == PGS_SETTINGS_OK ? e->revision : d->committed.prefs.revision;
+    bool external                = new_epoch || s->prefs.revision != expected;
+    pgs_settings_result_t result = e->result;
+    if(!e->job && d->job) return; /* The worker always re-reads after a request. */
+    if(e->job) {
+        if(e->job != d->job) return;
+        d->job = 0;
+        if(reset) d->reset = result == PGS_SETTINGS_OK ? SYSTEM_DONE : SYSTEM_FAILED;
+    }
+    if(d->dirty && (external || (d->dirty & ~s->writable)) && result == PGS_SETTINGS_OK) result = PGS_SETTINGS_CONFLICT;
+    if(result == PGS_SETTINGS_INVALID && !reset && !external && s->writable) {
+        /* Keep the rejected batch for an explicit correction, never retry
+         * automatically. Edits made during the call take precedence. */
+        d->dirty |= d->inflight;
+        data->preferences.failed = true;
+    } else if(result != PGS_SETTINGS_OK) {
+        data->preferences.failed =
+            e->job || d->dirty || result == PGS_SETTINGS_CONFLICT || result == PGS_SETTINGS_UNCERTAIN;
+        d->dirty = d->delay = 0;
+    } else if(e->job) {
+        if(reset) d->dirty = d->delay = 0;
+        data->preferences.failed = false;
+    }
+
+    /* A successful local brightness change does not redefine the ratio.
+     * Only explicit dim changes, reloads, rollback and external levels do. */
+    if(reset || new_epoch || (result != PGS_SETTINGS_OK && result != PGS_SETTINGS_INVALID) ||
+       (external && (pref_diff(&d->committed.prefs, &s->prefs) & PREF_LEVELS)))
+        data->dim_ratio = (display_dim_ratio_t){s->prefs.value[PREF_BRIGHTNESS], s->prefs.value[PREF_DIM]};
+    d->inflight  = 0;
+    d->committed = *s;
+    for(int i = 0; i < PREF_COUNT; i++)
+        if(!(d->dirty & PREF_BIT(i))) d->draft.value[i] = s->prefs.value[i];
+    data->preferences.notice = d->dirty && !data->preferences.failed ? "正在保存偏好…" : notice(s, result);
+    if(data->preferences.failed && !data->preferences.notice) data->preferences.notice = "请核对当前偏好";
+    project(data);
+}
+
+static bool poll_device(settings_data_t * data, uint32_t elapsed)
+{
+    device_t * d = data->preferences.context;
+    if(!d || data->preferences.dragging) return false;
+    bool changed = false;
+    pgs_settings_event_t e;
+    while(pgs_settings_poll(d->client, &e)) {
+        receive(data, &e);
+        changed = true;
+    }
+    if(d->dirty && !data->preferences.failed) {
+        if(d->delay > elapsed)
+            d->delay -= elapsed;
+        else
+            flush(data);
+    }
+    return changed;
+}
+
+static bool prepare_action(settings_data_t * data, setting_id_t action)
+{
+    device_t * d = data->preferences.context;
+    flush(data);
+    if(data->preferences.busy) return false;
+    if(action != KEY_SYSTEM_RESET) return true;
+    if(!d || !d->committed.can_reset) return false;
+    d->confirmation = d->committed;
+    return true;
+}
+
+static system_result_t system_action(settings_data_t * data, setting_id_t action, int * job)
+{
+    if(action == KEY_SYSTEM_LOADER || action == KEY_SYSTEM_RESTART)
+        return platform_reboot(action == KEY_SYSTEM_LOADER, job);
+    device_t * d = data->preferences.context;
+    if(!d || action != KEY_SYSTEM_RESET) return SYSTEM_FAILED;
+    if(*job) return (unsigned)*job == d->reset_job ? d->reset : SYSTEM_FAILED;
+    if(data->preferences.busy) return SYSTEM_FAILED;
+    d->job = pgs_settings_reset(d->client, &d->confirmation);
+    if(!d->job) return SYSTEM_FAILED;
+    *job = d->reset_job = d->job;
+    d->reset            = SYSTEM_PENDING;
+    project(data);
+    return SYSTEM_PENDING;
+}
+
+const settings_backend_t settings_default_backend = {
+    .load            = load,
+    .stage           = stage,
+    .flush           = flush,
+    .refresh         = refresh,
+    .close           = close_device,
+    .poll            = poll_device,
+    .apps            = &platform_apps_backend,
+    .read_partitions = platform_read_partitions,
+    .read_keyboard   = platform_read_keyboard,
+    .prepare_action  = prepare_action,
+    .system_action   = system_action,
+};

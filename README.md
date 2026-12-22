@@ -151,6 +151,7 @@ make sim-status
 | 位置 | 内容 |
 | --- | --- |
 | [apps/](apps/) · [内置应用](docs/apps.md) | 应用入口、清单、图标和资源；[设置应用架构](docs/setting-architecture.md) |
+| [实板设置后端开发计划](docs/setting-device-plan.md) | 系统服务、硬件依赖和配置归属；[第一阶段实施与验收](docs/setting-device-phase1.md) |
 | [modules/](modules/) · [utils/](utils/) | D-Bus、返回面板、图片解码、路径和转场；[进程与运行库架构](docs/architecture.md) |
 | [cmake/](cmake/) · [Makefile](Makefile) | 构建声明、运行库分组和安装规则；[构建指南](docs/build.md) |
 | [sim/](sim/) · [tools/](tools/) | 模拟器、测试、打包和发布工具；[开发交接备忘](docs/dev-handoff.md) |

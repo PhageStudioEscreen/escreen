@@ -23,7 +23,7 @@ static storage_partition_t read_partition(const char * path)
 }
 #endif
 
-void mock_read_partitions(storage_partition_t partitions[PARTITION_COUNT])
+void platform_read_partitions(storage_partition_t partitions[PARTITION_COUNT])
 {
 #if defined(PC_SIM) && PC_SIM
     /* A desktop preview usually has one volume for both directories. */
@@ -140,7 +140,7 @@ static void measure_data(app_record_t * app, pgs_app_paths_t * paths)
     app->can_clear_config = pgs_can_clear_config(paths);
 }
 
-void mock_apps_measure(app_record_t * app)
+void platform_apps_measure(app_record_t * app)
 {
     pgs_app_paths_t * paths = resolve(app);
     app->size_kib = app->data_kib = 0;
@@ -152,7 +152,7 @@ void mock_apps_measure(app_record_t * app)
     free(paths);
 }
 
-bool mock_apps_clear_config(app_record_t * app)
+bool platform_apps_clear_config(app_record_t * app)
 {
     pgs_app_paths_t * paths = resolve(app);
     if(!paths) return false;

@@ -9,7 +9,7 @@ static const struct
     const char * success;
     const char * failure;
 } actions[SYSTEM_ROWS] = {
-    [SYSTEM_RESET]   = {"重置设置？", "恢复默认设置，保留已安装的应用和用户文件。", "确认重置", "已恢复默认设置",
+    [SYSTEM_RESET]   = {"重置设置？", "重置显示、声音和电池偏好，保留连接、应用和存档。", "确认重置", "已恢复默认设置",
                         "重置失败，请检查配置"},
     [SYSTEM_RESTART] = {"重新启动设备？", "设备将立即重启，未保存的更改可能丢失。", "确认重启", "已发送重启请求",
                         "重启失败，请重试"},
@@ -24,7 +24,9 @@ static void confirm_dialog(const settings_model_t * m)
     lv_obj_add_flag(shade, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_t * panel = ui_box(shade, 69, 13, 398, 145, 14, 0x202128);
     ui_center(panel, actions[m->tile].title, base_font_18, WHITE, 0, -43);
-    ui_center(panel, actions[m->tile].note, base_font_14, MUTED, 0, -11);
+    const char * note = m->tile == SYSTEM_RESET && !m->backend->stage ? "恢复默认设置，保留已安装的应用和用户文件。"
+                                                                      : actions[m->tile].note;
+    ui_center(panel, note, base_font_14, MUTED, 0, -11);
     for(int i = 0; i < 2; i++) {
         int id            = i ? SYSTEM_PROCEED : SYSTEM_CANCEL;
         lv_obj_t * button = ui_box(panel, 15 + i * 188, 91, 180, 39, 10, PANEL);
@@ -47,7 +49,7 @@ void system_management_show(const settings_model_t * m)
 #endif
             break;
         case SYSTEM_PENDING:
-            lv_label_set_text(status, "正在发送重启请求…");
+            lv_label_set_text(status, m->tile == SYSTEM_RESET ? "正在重置设置…" : "正在发送重启请求…");
             ui_footer(false, true);
             break;
         case SYSTEM_DONE:
@@ -64,5 +66,8 @@ void system_management_show(const settings_model_t * m)
             lv_obj_set_style_text_color(status, lv_color_hex(0xff928f), 0);
             break;
     }
+    if(m->data.preferences.notice && (m->data.preferences.busy || m->tile == SYSTEM_RESET) &&
+       (m->system.result == SYSTEM_IDLE || m->system.result == SYSTEM_FAILED))
+        lv_label_set_text(status, m->data.preferences.notice);
     if(m->system.confirm) confirm_dialog(m);
 }

@@ -10,11 +10,23 @@ if(NOT DEFINED PGS_CONFIG_INCLUDED)
 endif()
 
 # A single link-time provider. Do not recursively collect other backends.
-set(PGS_SETTING_BACKEND_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/backend/mock"
-    CACHE PATH "Directory containing the settings backend implementation")
-file(GLOB setting_provider CONFIGURE_DEPENDS "${PGS_SETTING_BACKEND_DIR}/*.c")
+set(PGS_SETTING_BACKEND_DIR "" CACHE PATH "Optional settings backend override (empty selects by platform)")
+set(backend "${PGS_SETTING_BACKEND_DIR}")
+if(NOT backend)
+    if(STAGING_DIR AND NOT PC_SIM AND NOT PGS_SETTING_TESTS_ONLY)
+        set(backend "${CMAKE_CURRENT_SOURCE_DIR}/src/backend/device")
+    else()
+        set(backend "${CMAKE_CURRENT_SOURCE_DIR}/src/backend/mock")
+    endif()
+endif()
+file(GLOB setting_provider CONFIGURE_DEPENDS "${backend}/*.c")
 if(NOT setting_provider)
-    message(FATAL_ERROR "No settings backend in ${PGS_SETTING_BACKEND_DIR}")
+    message(FATAL_ERROR "No settings backend in ${backend}")
+endif()
+if(backend STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/src/backend/device" OR
+   backend STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/src/backend/mock")
+    file(GLOB setting_common CONFIGURE_DEPENDS "src/backend/common/*.c")
+    list(APPEND setting_provider ${setting_common})
 endif()
 file(GLOB_RECURSE setting_pages CONFIGURE_DEPENDS
     "src/menus/page.c" "src/menus/controller.c")
@@ -27,8 +39,8 @@ if(PGS_SETTING_TESTS_ONLY AND NOT DEFINED PGS_CONFIG_INCLUDED)
     add_executable(test_setting_system ../../sim/tools/test_setting_system.c ${setting_model} ${setting_provider})
     add_executable(test_setting_battery ../../sim/tools/test_setting_battery.c
         src/core/battery_config.c ${setting_model} ${setting_provider})
-    add_executable(test_uart_hid ../../sim/tools/test_uart_hid.c src/backend/mock/uart_hid.c
-        src/backend/mock/hid_reports.c src/backend/mock/hid_version.c)
+    add_executable(test_uart_hid ../../sim/tools/test_uart_hid.c src/backend/common/uart_hid.c
+        src/backend/common/hid_reports.c src/backend/common/hid_version.c)
     add_executable(test_setting_bluetooth ../../sim/tools/test_setting_bluetooth.c ${setting_model} ${setting_provider})
     add_executable(test_setting_usb ../../sim/tools/test_setting_usb.c ${setting_model} ${setting_provider})
     add_executable(test_setting_microphone ../../sim/tools/test_setting_microphone.c
@@ -65,3 +77,10 @@ endif()
 pgs_app_inc(src)
 pgs_app_src(main.c src/pgs_app_setting.c src/core/mic_config.c src/core/battery_config.c
     ${setting_model} ${setting_provider} ${setting_views})
+
+if(backend STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/src/backend/device")
+    if(NOT TARGET pgs_settings)
+        add_subdirectory(../../modules/settings_client "${CMAKE_BINARY_DIR}/settings-client")
+    endif()
+    target_link_libraries(pgs_setting pgs_settings)
+endif()

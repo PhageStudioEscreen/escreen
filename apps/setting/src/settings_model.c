@@ -1,4 +1,5 @@
 #include "settings_model.h"
+#include "menus/display/display.h"
 #include "menus/more/storage/storage.h"
 
 #include <stdio.h>
@@ -18,6 +19,34 @@ void settings_init_with_backend(settings_model_t * m, const settings_backend_t *
 void settings_init(settings_model_t * m)
 {
     settings_init_with_backend(m, &settings_default_backend);
+}
+
+bool settings_can_edit(const settings_model_t * m, setting_id_t key)
+{
+    if(key <= KEY_NONE || key >= KEY_COUNT) return false;
+    return m->backend->stage ? m->data.preferences.writable[key] : m->backend->write != NULL;
+}
+
+bool settings_change(settings_model_t * m, setting_id_t key, uint8_t value)
+{
+    if(!settings_can_edit(m, key)) return false;
+    return m->backend->stage ? m->backend->stage(&m->data, key, value) : m->backend->write(&m->data, key, value);
+}
+
+void settings_flush(settings_model_t * m)
+{
+    if(m->backend->flush) m->backend->flush(&m->data);
+}
+
+void settings_refresh(settings_model_t * m)
+{
+    if(m->backend->refresh) m->backend->refresh(&m->data);
+}
+
+static bool supported(const settings_model_t * m, settings_page_t page)
+{
+    if(!m->backend->stage) return true;
+    return page != PAGE_WLAN && page != PAGE_BT && page != PAGE_USB && page != PAGE_LANGUAGE;
 }
 
 uint8_t settings_number(const settings_model_t * m, setting_id_t key)
@@ -65,6 +94,7 @@ settings_item_t settings_item(const settings_model_t * m, int index)
     if((item.kind == ITEM_LINK || item.kind == ITEM_INFO) && item.key != KEY_NONE)
         item.options[0] = settings_text(m, item.key);
     if(page->resolve) page->resolve(m, &item);
+    if(item.kind == ITEM_LINK && !supported(m, item.target)) item.options[0] = "暂不可用";
     return item;
 }
 
@@ -102,7 +132,11 @@ const char * settings_value(const settings_model_t * m, int index, char scratch[
 
 const char * settings_summary(const settings_model_t * m, char scratch[SETTINGS_SUMMARY_SIZE])
 {
-    return settings_pages[settings_home[m->home]]->summary(m, scratch);
+    settings_page_t page = settings_home[m->home];
+    if(!supported(m, page)) return "暂不可用";
+    if(m->backend->stage && (page == PAGE_DISPLAY || page == PAGE_SOUND) && !m->data.preferences.available)
+        return "暂无偏好";
+    return settings_pages[page]->summary(m, scratch);
 }
 
 bool settings_select(settings_model_t * m, int index)
@@ -127,7 +161,7 @@ static void edit_input(settings_model_t * m, settings_key_t key)
     if(key == NAV_BACK) {
         m->editing = false;
     } else if(key == NAV_ENTER) {
-        m->write_failed = !m->backend->write(&m->data, m->edit_key, m->draft);
+        m->write_failed = !settings_change(m, m->edit_key, m->draft);
         m->editing      = m->write_failed;
     } else {
         int step             = key == NAV_LEFT || key == NAV_DOWN ? -1 : 1;
@@ -153,11 +187,21 @@ bool settings_tick(settings_model_t * m, uint32_t elapsed_ms)
     const settings_controller_t * controller = m->page == PAGE_HOME ? NULL : settings_pages[m->page]->controller;
     /* A background change to an ordinary tile must not recreate a custom
      * page's input field or interrupt an in-progress animation. */
-    return controller && controller->tick ? controller->tick(m, elapsed_ms) : changed;
+    if(m->backend->stage && changed) {
+        m->battery_internal = m->data.preferences.internal;
+        m->mic_filter       = m->data.preferences.mic;
+        if(m->page == PAGE_BATTERY && m->battery_internal && m->tile == BATTERY_READ_ONLY) m->tile = BATTERY_WARNING;
+        if(m->page == PAGE_DISPLAY && !display_row_enabled(m, m->tile)) m->tile = DISPLAY_BRIGHTNESS;
+        changed = m->page == PAGE_HOME || m->page == PAGE_DISPLAY || m->page == PAGE_SOUND || m->page == PAGE_BATTERY ||
+                  (m->page == PAGE_SYSTEM && !m->system.confirm);
+    }
+    if(controller && controller->tick) return controller->tick(m, elapsed_ms) || (changed && m->backend->stage);
+    return changed;
 }
 
 static void open_page(settings_model_t * m, settings_page_t page)
 {
+    if(!supported(m, page)) return;
     m->page = page;
     m->tile = 0;
     if((page == PAGE_MORE || page == PAGE_STORAGE) && m->backend->read_partitions)
@@ -168,6 +212,7 @@ static void open_page(settings_model_t * m, settings_page_t page)
 
 static void leave_page(settings_model_t * m)
 {
+    settings_flush(m);
     settings_page_t category = settings_home[m->home];
     if(m->page == category)
         m->page = PAGE_HOME;
@@ -183,6 +228,9 @@ bool settings_input(settings_model_t * m, settings_key_t key)
     bool home                                = m->page == PAGE_HOME;
     const settings_controller_t * controller = home ? NULL : settings_pages[m->page]->controller;
     if(controller) {
+        if(m->backend->stage && !m->data.preferences.available && (m->page == PAGE_DISPLAY || m->page == PAGE_SOUND) &&
+           key != NAV_BACK)
+            return true;
         if(!controller->input(m, key)) leave_page(m);
         return true;
     }
@@ -212,7 +260,7 @@ bool settings_input(settings_model_t * m, settings_key_t key)
             m->parent_tile = m->tile;
             open_page(m, item.target);
         } else if(item.kind == ITEM_TOGGLE) {
-            m->write_failed = !m->backend->write(&m->data, item.key, !value);
+            m->write_failed = !settings_change(m, item.key, !value);
         } else {
             m->edit_key = item.key;
             m->draft    = value;

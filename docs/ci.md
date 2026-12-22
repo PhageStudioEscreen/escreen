@@ -12,15 +12,15 @@
 
 | 作业 | 执行环境 | 检查内容 |
 | --- | --- | --- |
-| `arm` | 自建 Linux x64 Runner，挂载只读 Buildroot 工具链 | 检出固定版本子模块，逐个构建默认应用和库，检查 ARM 安装树、迁移、签名安装、更新及回滚 |
-| `Settings · static analysis and headless tests` | GitHub 托管 Ubuntu 24.04，不需要 SDK、显示器或硬件 | 对不依赖 LVGL 的设置模型和后端运行 GCC `-fanalyzer`，将告警视为错误；再用 AddressSanitizer 和 UBSan 运行 10 项[无屏测试](setting-architecture.md#回归验证) |
+| `arm` | 自建 Linux x64 Runner，挂载只读 Buildroot 工具链 | 检出固定版本子模块，逐个构建默认应用、库和独立设置服务，检查 ARM 安装树、迁移、签名安装、更新及回滚 |
+| `Settings · static analysis and headless tests` | GitHub 托管 Ubuntu 24.04，不需要 SDK、显示器或硬件 | 对不依赖 LVGL 的设置模型和后端运行 GCC `-fanalyzer`，将告警视为错误；再用 AddressSanitizer 和 UBSan 运行原有 10 项[无屏测试](setting-architecture.md#回归验证)及[私有总线集成测试](setting-device-phase1.md#验收记录) |
 
 静态分析包含设备电源命令分支，但不执行它。无屏测试只走预览分支，不能重启 Runner。上述作业不创建 Release，也不代替实板验收或 PR 代码评审。
 
 ## ARM 构建范围
 
 修改顶层 [CMakeLists.txt](../CMakeLists.txt) 中的默认 `PGS_APPS` 即可改变 CI 和 Release 的 ARM 构建范围；设置无屏测试是独立的 CI 作业。不要在工作流里维护第二份名单。
-[构建脚本](../tools/ci/build.py) 读取干净配置的 CMake File API，先逐个构建共享库，再逐个构建应用。某个目标失败会继续检查其他目标，最终返回失败。
+[构建脚本](../tools/ci/build.py) 读取干净配置的 CMake File API，先逐个构建共享库，再逐个构建应用，并单列 `pgs-settingsd`。发布工作流只上传 apps 和 libs，不发布系统服务、策略或固件模板。某个目标失败会继续检查其他目标，最终返回失败。
 每次都使用新的暂存根目录，核对默认清单、ELF 动态链接和 D-Bus 文件；不打包开发机的 Buildroot target。包管理回归用 setting 作样本，仅在选中它时执行。
 检查每个目标的结果、耗时和大小请打开 Actions 的运行摘要。交叉编译和安装检查不能替代实板测试。
 

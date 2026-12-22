@@ -95,15 +95,16 @@ static void preferences(const settings_model_t * m)
         lv_obj_t * line      = ui_box(panel, 0, row == BATTERY_WARNING ? 0 : 41, 402, 41, 10, NO_FILL);
         if(row == m->tile) ui_radio_focus(line, 10);
         ui_text_at(line, item.label, base_font_16, WHITE, LV_ALIGN_LEFT_MID, 14, 0);
+        if(!settings_can_edit(m, item.key)) lv_obj_set_style_opa(line, LV_OPA_50, 0);
         if(row == BATTERY_SAVER) {
             ui_radio_switch(line, value, 22, 165, 0);
-            ui_clickable(line, ui_click_item, row);
+            if(settings_can_edit(m, item.key)) ui_clickable(line, ui_click_item, row);
         } else {
             for(int i = 0; i <= BATTERY_WARNING_MAX; i++) {
                 lv_obj_t * button = ui_box(line, 140 + 63 * i, 5, 59, 31, 7, i == value ? AZURE : 0x292a34);
                 if(i == value) ui_accent_gradient(button, LV_GRAD_DIR_HOR);
                 ui_center(button, item.options[i], base_font_14, i == value ? 0x101118 : MUTED, 0, 0);
-                ui_clickable(button, choose_warning, i);
+                if(settings_can_edit(m, item.key)) ui_clickable(button, choose_warning, i);
             }
         }
     }
