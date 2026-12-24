@@ -3,6 +3,8 @@
 本文档描述 escreen 的构建系统:构建框架的组成、常用命令、交叉编译以及与
 Buildroot 的集成方式。
 
+> **[内核改动硬性限制](dev-handoff.md#内核改动硬性限制)**：含设备树、内核配置及构建时注入的补丁。必须先验证原版并证明改动必要，向用户单列改动和验证结论。重建根文件系统不等于需要换内核或刷机。
+
 ## 构建框架组成
 
 构建需要 CMake 3.19 或更高版本，以便直接解析和校验 JSON 清单。主要文件：
@@ -91,6 +93,10 @@ make install DESTDIR=$O/target
 | `/usr/share/X11` | xkb 键盘布局数据 |
 
 下面的组件暂存目录用于开发与镜像集成。要生成可发布的 `.pgsapp`、`.pgslib` 和签名清单，使用[软件源发布工具](packages.md)。
+
+### 系统设置服务
+
+SDK 包和 ARM CI 传入 `PGS_BUILD_SETTINGSD=ON`，也可在有交叉工具链的环境用 `pgs PGS_BUILD_SETTINGSD=ON` 构建。普通 Make 默认不启用该独立目标。设备设置应用只链接静态客户端与目标 sysroot 的 GIO，不需要先构建服务。固件安装额外包含 `/usr/sbin/pgs-settingsd`、`/etc/init.d/S31pgs-settingsd`、`/etc/dbus-1/system.d/com.pgs.Settings1.conf` 和 `/etc/pgs/{defaults,hardware}.json`。这些文件不进入应用包。详见[安装和验收](setting-device/phase1/deployment.md#固件接入与回退)。
 
 ## 单应用升级与旧数据迁移
 

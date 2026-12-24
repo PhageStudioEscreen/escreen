@@ -1,11 +1,13 @@
 #pragma once
 
 #include "backend/display_config.h"
+#include "core/mic_config.h"
 #include "backend/ipv4_config.h"
 #include "backend/network_ping.h"
 #include "backend/wifi_backend.h"
 #include "backend/bluetooth_backend.h"
 #include "backend/apps_backend.h"
+#include "backend/keyboard_backend.h"
 
 /* Stable logical keys, independent of the position of a card in the UI. */
 typedef enum {
@@ -14,10 +16,10 @@ typedef enum {
     KEY_USB_TETHERING,
     KEY_USB_MTP,
     KEY_USB_ADB,
-    KEY_KEYBOARD_OUTPUT,
-    KEY_KEYBOARD_KEYS,
-    KEY_KEYBOARD_LONG_PRESS,
-    KEY_KEYBOARD_THEME,
+    KEY_KEYBOARD_NAME,
+    KEY_KEYBOARD_IDS,
+    KEY_KEYBOARD_VERSION,
+    KEY_KEYBOARD_BAUD,
     KEY_DISPLAY_BRIGHTNESS,
     KEY_DISPLAY_DIM, /* Idle delay preset, including "never". */
     KEY_DISPLAY_TIMEOUT,
@@ -27,21 +29,13 @@ typedef enum {
     KEY_SOUND_KEYS,
     KEY_SOUND_SYSTEM,
     KEY_DEVICE_LABEL,
-    KEY_BATTERY_LEVEL,
-    KEY_BATTERY_CHARGING,
+    KEY_BATTERY_LEVEL,    /* Percent, valid only when battery.level_reported. */
+    KEY_BATTERY_CHARGING, /* battery_charge_t, independent of percent. */
     KEY_BATTERY_WARNING,
     KEY_BATTERY_SAVER,
     KEY_MORE_ABOUT,
     KEY_MORE_STORAGE,
-    KEY_OUTPUT_CURRENT,
-    KEY_OUTPUT_BLUETOOTH,
-    KEY_OUTPUT_WIRELESS,
-    KEY_OUTPUT_SCREEN,
-    KEY_KEYS_LAYER,
-    KEY_KEYS_CAPS_LOCK,
-    KEY_KEYS_NUM_LOCK,
-    KEY_KEYS_MACRO,
-    KEY_ABOUT_MODEL,
+    KEY_ABOUT_MODEL = KEY_MORE_STORAGE + 9, /* Preserve IDs after the two retired keyboard subpages. */
     KEY_ABOUT_PROCESSOR,
     KEY_ABOUT_MEMORY,
     KEY_ABOUT_KERNEL,
@@ -50,12 +44,10 @@ typedef enum {
     KEY_LANGUAGE_TIMEZONE,
     KEY_LANGUAGE_FORMAT,
     KEY_STORAGE_SYSTEM,
-    KEY_STORAGE_DATA,
-    KEY_STORAGE_FREE,
-    KEY_STORAGE_CACHE,
-    KEY_SYSTEM_UPDATE,
-    KEY_SYSTEM_RESET,
-    KEY_SYSTEM_DIAGNOSTICS,
+    /* Keep existing IDs across the retired free-space rows and update entry. */
+    KEY_STORAGE_USER = KEY_STORAGE_SYSTEM + 2,
+    KEY_SYSTEM_RESET = KEY_STORAGE_USER + 3,
+    KEY_SYSTEM_LOADER,
     KEY_SYSTEM_RESTART,
     KEY_USB_ENABLED, /* Master gate; child settings are retained while off. */
     KEY_MIC_INPUT,
@@ -102,9 +94,43 @@ typedef struct
     bool aec, ans, agc;
 } mic_processing_t;
 
+typedef enum { CHARGE_UNKNOWN, CHARGE_IDLE, CHARGE_ACTIVE, CHARGE_FULL } battery_charge_t;
+enum { BATTERY_WARNING_STEP = 10, BATTERY_WARNING_MAX = 3 }; /* 0 = off, 1..3 = 10..30% */
 typedef struct
 {
+    bool level_reported; /* A valid 0% is different from a missing report. */
+    uint16_t millivolts; /* Zero if unavailable. Internal batteries only. */
+    bool temperature_reported;
+    int16_t deci_celsius;
+} battery_readings_t;
+
+enum { PARTITION_SYSTEM, PARTITION_USER, PARTITION_COUNT };
+typedef struct
+{
+    uint32_t used_mib, total_mib; /* Zero total means unavailable. */
+} storage_partition_t;
+
+typedef struct
+{
+    /* The asynchronous provider publishes independently refreshed groups. */
+    bool info_watched, request_info, info_changed, display_changed, preferences_changed;
+    const char * display_notice;
+    bool keyboard_watched, request_keyboard, keyboard_changed;
+    bool battery_watched, battery_visible, battery_changed;
+    const char * battery_notice;
+    keyboard_info_t keyboard_info;
+    /* Optional device provider. values[] is its UI projection (including
+     * drafts); the committed snapshot and outstanding patch stay private. */
+    struct
+    {
+        void * context;
+        const char * notice;
+        bool available, writable[KEY_COUNT], busy, failed, dragging, can_reset, internal;
+        mic_filter_t mic;
+    } preferences;
     setting_value_t values[KEY_COUNT];
+    battery_readings_t battery;
+    storage_partition_t partitions[PARTITION_COUNT];
     mic_capture_t capture[MIC_LOCAL_CAPACITY];
     uint8_t mic_gain[MIC_SOURCE_COUNT];
     mic_processing_t mic_processing[MIC_LOCAL_CAPACITY];
@@ -113,12 +139,21 @@ typedef struct
     network_ping_t usb_ping;
 } settings_data_t;
 
+typedef enum { SYSTEM_IDLE, SYSTEM_PENDING, SYSTEM_DONE, SYSTEM_PREVIEW, SYSTEM_FAILED } system_result_t;
+
 /* Callbacks run on the application thread. A successful write updates
  * the snapshot. Strings are borrowed until the next provider update. */
 typedef struct
 {
     void (*load)(settings_data_t * data);
     bool (*write)(settings_data_t * data, setting_id_t key, uint8_t value);
+    /* Asynchronous providers stage a draft, never report it as committed.
+     * flush schedules publication, poll delivers results on the UI thread. */
+    bool (*stage)(settings_data_t * data, setting_id_t key, uint8_t value);
+    void (*flush)(settings_data_t * data);
+    void (*refresh)(settings_data_t * data);
+    void (*close)(settings_data_t * data);
+    bool (*prepare_action)(settings_data_t * data, setting_id_t action);
     /* Optional: publish device changes (e.g. battery) without blocking. */
     bool (*poll)(settings_data_t * data, uint32_t elapsed_ms);
     const wifi_backend_t * wifi;
@@ -132,6 +167,13 @@ typedef struct
     /* The target is the device being configured, not necessarily the active input. */
     bool (*write_mic)(settings_data_t * data, int id, setting_id_t control, uint8_t value);
     const apps_backend_t * apps;
+    /* Optional: refresh the overview and detail from the same two filesystems. */
+    void (*read_partitions)(storage_partition_t partitions[PARTITION_COUNT]);
+    /* Optional, read-only. Never claim the UART or consume keyboard events. */
+    void (*read_keyboard)(keyboard_info_t * info);
+    /* Called only after confirmation. Start with *job == 0; a pending
+     * operation is polled with its token, never started a second time. */
+    system_result_t (*system_action)(settings_data_t * data, setting_id_t action, int * job);
 } settings_backend_t;
 
 extern const settings_backend_t settings_default_backend;

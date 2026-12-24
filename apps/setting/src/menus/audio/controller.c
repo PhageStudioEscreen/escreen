@@ -32,12 +32,14 @@ static bool select_item(settings_model_t * m, int index)
 bool audio_set_level(settings_model_t * m, unsigned value)
 {
     if(m->page == PAGE_MICROPHONE) return mic_set_gain(m, value);
-    if(m->page != PAGE_SOUND || audio_state(m)->picking || !select_item(m, AUDIO_LEVEL)) return false;
+    if(!settings_can_edit(m, KEY_SOUND_VOLUME) || m->page != PAGE_SOUND || audio_state(m)->picking ||
+       !select_item(m, AUDIO_LEVEL))
+        return false;
     settings_item_t item = settings_item(m, AUDIO_LEVEL);
     value                = settings_clamp_level(&item, value);
     value                = ((value + item.step / 2) / item.step) * item.step;
     /* Neither gain nor volume adjustment may silently clear mute. */
-    m->write_failed = value != settings_number(m, item.key) && !m->backend->write(&m->data, item.key, value);
+    m->write_failed = value != settings_number(m, item.key) && !settings_change(m, item.key, value);
     return !m->write_failed;
 }
 
@@ -65,7 +67,7 @@ static bool input(settings_model_t * m, settings_key_t key)
         audio_devices_open(m);
     } else if(key == NAV_ENTER && focus != AUDIO_LEVEL) {
         setting_id_t id = focus == AUDIO_MUTE ? KEY_SOUND_MUTE : settings_item(m, focus).key;
-        m->write_failed = !m->backend->write(&m->data, id, !settings_number(m, id));
+        m->write_failed = !settings_change(m, id, !settings_number(m, id));
     }
     return true;
 }

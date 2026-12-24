@@ -1,0 +1,48 @@
+# EScreen 开源路线图 · 已完成与证据
+
+[文档目录](../README.md) · [目标](goals.md) · **已完成** · [待办与并行分工](todo.md)
+
+**首次盘点：2026-12-24。** 公开基线为 [master · 5df418a](https://github.com/PhageStudioEscreen/escreen/tree/5df418afd6daa32733ebb5c75069753fc75784b3)，本地开发分支为 `feat/setting-device-management`，HEAD 为 `0dc6853`，另有未提交改动。这里记录已存在的成果及其验证范围，不表示一次完整发布。下列相对链接随当前检出变化，历史结论以所列快照和记录为准。
+
+## 1. 公开源码中已有的能力
+
+| 编号 | 已有成果 | 证据与边界 |
+| --- | --- | --- |
+| D01 | 桌面通过会话 D-Bus 协调独立应用进程，清单描述名称、图标、版本和依赖 | [架构](../architecture.md) · [内置应用](../apps.md)。进程分离不等于权限隔离 |
+| D02 | 完整 SDK 同级构建、按应用选择目标、按 LVGL 配置分组核心库 | [构建指南](../build.md) · [构建入口](../../CMakeLists.txt)。默认七项为 menu、helloworld、keyboard、setting、flappybird、sushi、nes；不含 template 和 benchmark |
+| D03 | Linux SDL2 模拟、Xvfb + noVNC 无屏预览、单应用启动与测试数据目录 | [模拟器指南](../../sim/README.md) · [输入与截图工具](../../sim/tools/vncio.py)。可不装 SDK；现有脚本不是并发会话管理器或安全沙箱 |
+| D04 | 有可复制的模板、构建声明、元数据和配置路径约定 | [应用模板](../../apps/template/) · [创建指南](../new-app.md)。现有模板只创建空容器，没有自动生成器；版本及操作步骤待 A3.1 修订 |
+| D05 | 应用包、精确版本库包、签名清单、软件源、缓存、离线安装与应用回滚 | [软件包指南](../packages.md) · [安装实现](../../tools/pgs_pkg/install.py)。回滚保留上一次替换的应用，不恢复用户数据；运行中应用需重开 |
+| D06 | 分支推送和 PR 触发 ARM 构建，按默认集合逐个检查库、应用与安装结果 | [构建脚本](../../tools/ci/build.py) · [公开基线 CI 成功记录](https://github.com/PhageStudioEscreen/escreen/actions/runs/50644102576)。不证明 Fork 可独立运行，也不覆盖本地新代码 |
+| D07 | 已实现标签发布流程、手动演练、产物校验和提交摘要 | [发布工作流](../../.github/workflows/release.yml) · [手动演练记录](https://github.com/PhageStudioEscreen/escreen/actions/runs/50600899692)。演练用临时密钥，不创建正式版本 |
+| D08 | 有中英文首页、构建、架构、包管理和维护说明 | [中文](../../README.md) · [English](../../README.en.md) · [CI 与发布](../ci.md)。已有工程文档不等于两类用户都已通过首次上手验收 |
+
+仓库侧已启用密钥扫描和推送保护；自托管 Runner 已有单任务注册、隔离命名空间和只读工具链方案，见[维护说明](../ci.md#维护工具链与-runner)。它们仍共享宿主机内核，不能据此向任意外部代码开放开发主机。
+
+## 2. 开发分支和工作树中的成果
+
+| 编号 | 已完成的部分 | 验证范围 |
+| --- | --- | --- |
+| D09 | `6d45d2a`：设置服务、偏好持久化、通知和异步重置 | [第一阶段验收](../setting-device/phase1/verification.md)。已有主机、ARM 和 1.91 偏好链路记录 |
+| D10 | `0dc6853`：显示调光、息屏唤醒和本机信息 | [第二阶段实测](../setting-device/phase2/evidence.md)。1.91 原版内核已验收，不外推到 2.29 |
+| D11 | 工作树：键盘查询、共享电池缓存、设置和键盘应用接入，完成 1.91 增量部署及部分验证 | [第三阶段记录](../setting-device/phase3/verification.md)。仅登记已实现部分；B3、B4、B5 仍待现场复测 |
+| D12 | 工作树：增加设置静态分析、无屏测试、私有总线与 sanitizer 检查配置 | [CI 配置](../../.github/workflows/cibuild.yml) · [服务测试](../../services/settingsd/tests/)。配置存在不代表本次工作树已通过远端 CI |
+| D13 | 工作树：八阶段实板文档已按主题和阶段整理 | [阶段索引](../setting-device/README.md) · [模块契约](../setting-device/contracts.md)。第四至第八阶段完成的是设计，不是实板功能 |
+
+## 3. 尚不能宣称的结果
+
+- **正式发布**：盘点时公开标签及 [Release](https://github.com/PhageStudioEscreen/escreen/releases) 均为零。不能用演练替代真实设备从官方源发现、下载、更新和回滚的证据。
+- **配套 SDK 可复现**：盘点时[公开清单](https://github.com/PhageStudioEscreen/manifest/blob/HEAD/default.xml)指向 Buildroot `6a33be9f`，而[第三阶段工作基线](../setting-device/phase3/README.md)为 `ecbf9bf2`。差异需要解释和复建，不直接判定二者不兼容。
+- **模板版本一致**：公开基线模板的应用与 core 均为 `0.1.0`；[工作树模板](../../apps/template/base/info.json)为应用 `0.1.0`、core `0.1.1`，[开发示例](../new-app.md)仍写 core `0.1.0`。按实际检出核对，不能全仓统一替换版本。
+- **全机型支持**：按[第三阶段补测清单](../setting-device/phase3/README.md#现场补测清单)分别核对充电切换、实体重插和实体 Monitor 唤醒；WLAN、USB、蓝牙、音频、语言时间与电源仍按各阶段验收。
+
+## 4. 后续如何登记
+
+本页是成果记录，不是每日聊天纪要。集成者在验收通过后追加一行，保留待办编号。后续从本地变为公开、从模拟变为实测时，补充对应证据，不追溯改写历史结论。
+
+| 任务 ID | 日期和基线 | 可复现的交付结果 | 证据与测试环境 | 不覆盖的范围 / 后续 ID |
+| --- | --- | --- | --- | --- |
+| 协作基线 | 2026-12-24 · 本地 `e5532f7` | 第三阶段代码和阶段文档已纳入共同检出；D11–D13 不再依赖未提交文件 | 主仓库检查及两个子模块锁定版本核对 | 不代表已推送、真机补测或通过远端 CI |
+| A4.1 / A4.2 部分 | 2026-12-24 · 本地 `c04a6d4` 及后续隔离修正 | [协作指南](../development/agents.md)、九个项目角色、全局指令、同级工作树和独立模拟入口 | Linux Copilot CLI 1.0.129 会话识别九个角色；[双工作树测试](../../tools/tests/test_agent_sessions.py)使用已有 core 0.1.1 PC 产物通过 | 未验证 Mac 客户端 UI、模型实际执行和新手全流程；通用 CLI、自动预览与业务开发仍按待办推进 |
+
+只有方案、没有实现，或只有实现、没有达到该任务验收条件时，保留在[待办](todo.md)。文档任务按文档范围验收，不把文档中描述的功能计为完成。

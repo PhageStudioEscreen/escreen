@@ -27,7 +27,7 @@ enum {
 };
 
 typedef enum { NAV_LEFT, NAV_RIGHT, NAV_UP, NAV_DOWN, NAV_ENTER, NAV_BACK, NAV_SCAN } settings_key_t;
-typedef enum { ITEM_INFO, ITEM_LINK, ITEM_TOGGLE, ITEM_CHOICE, ITEM_LEVEL, ITEM_DURATION } item_kind_t;
+typedef enum { ITEM_INFO, ITEM_LINK, ITEM_TOGGLE, ITEM_CHOICE, ITEM_LEVEL, ITEM_DURATION, ITEM_ACTION } item_kind_t;
 
 /* Keep a timer's label and effective delay in the same preset. The longer
  * lists live out of line, so ordinary menu items stay small. */
@@ -53,7 +53,7 @@ typedef struct
 
 typedef struct settings_model settings_model_t;
 /* Ordinary pages need no hooks. A custom controller owns its navigation,
- * and returns false on Back when the common router should show home.
+ * and returns false on Back to return to the parent menu or home.
  * init and tick are optional for pages backed by the ordinary data snapshot. */
 typedef struct
 {
@@ -62,12 +62,16 @@ typedef struct
     bool (*select)(settings_model_t *, int index);
     bool (*input)(settings_model_t *, settings_key_t key);
     bool (*tick)(settings_model_t *, uint32_t elapsed_ms);
+    /* Optional, for read-only rows whose identity changes between tabs. */
+    settings_item_t (*item)(const settings_model_t *, int index);
 } settings_controller_t;
 
 typedef struct
 {
     const char *title, *icon;
     const settings_item_t * items[TILE_COUNT];
+    /* Ordinary pages use the 2x2 grid unless they specify a vertical list. */
+    uint8_t list_rows;
     const char * (*summary)(const settings_model_t *, char scratch[SETTINGS_SUMMARY_SIZE]);
     const char * (*status)(const settings_model_t *, char scratch[SETTINGS_SUMMARY_SIZE]);
     void (*resolve)(const settings_model_t *, settings_item_t *);

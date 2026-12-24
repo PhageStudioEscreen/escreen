@@ -1,4 +1,5 @@
 {
+  "battery": { "warning_percent": 20, "saver": false },
   "display": { "brightness": 65, "dim_brightness": 20 },
   "sound": { "volume": 45, "muted": false, "key_tones": false, "prompt_tones": true }
 }

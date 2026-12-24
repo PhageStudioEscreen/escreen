@@ -22,7 +22,17 @@ pgs_app_src(
     src/keycode_params.c
     src/keycap_colors.c
     src/keyboard_hidraw.c
+    src/keyboard_batch.c
     src/pgs_anim.c
 )
 pgs_app_src_glob("src/widgets/*.c")
 pgs_app_src_glob("assets/*.c")
+if(STAGING_DIR AND NOT PC_SIM)
+    if(NOT TARGET pgs_settings)
+        add_subdirectory(../../modules/settings_client "${CMAKE_BINARY_DIR}/settings-client")
+    endif()
+    pgs_app_inc(../setting/src)
+    pgs_app_src(../setting/src/backend/common/uart_hid.c ../setting/src/backend/common/hid_reports.c
+                ../setting/src/backend/common/hid_transport.c)
+    target_link_libraries(pgs_keyboard pgs_settings)
+endif()

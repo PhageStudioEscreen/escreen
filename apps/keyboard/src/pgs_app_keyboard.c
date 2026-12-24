@@ -20,6 +20,8 @@ char keyboard_path_buffer[PATH_MAX];
 
 struct pgs_app_keyboard keyboard_inst;
 
+static void reset_widgets(void);
+
 static void key_event_cb(lv_event_t * event)
 {
     lv_event_code_t code = lv_event_get_code(event);
@@ -66,6 +68,7 @@ static void theme_event_cb(lv_event_t * event)
         lv_obj_set_style_text_opa(text, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
         lv_obj_set_style_text_font(text, base_font_16, LV_PART_MAIN | LV_STATE_DEFAULT);
         lv_label_set_long_mode(text, LV_LABEL_LONG_SCROLL_CIRCULAR);
+        keyboard_hidraw_close();
         pgs_cleanup_reboot();
         return;
     }
@@ -128,7 +131,7 @@ lv_obj_t * pgs_app_keyboard_init(lv_obj_t * obj, lv_group_t * group, void (*key_
     if(pgs_path_join(path, pgs_paths()->data, "themes")) theme_find(path);
     theme_find("/userdata/themes"); /* Existing external imports, never written or cleared. */
 
-    const char * config_json = pgs_load_selection(full_path);
+    const char * config_json        = pgs_load_selection(full_path);
     struct keyboard_params * params = keyboard_params_parse(config_json);
     if(!params) {
         lv_obj_t * label = lv_label_create(ui_container);
@@ -189,158 +192,69 @@ lv_obj_t * pgs_app_keyboard_init(lv_obj_t * obj, lv_group_t * group, void (*key_
     keyboard_inst.bat =
         pgs_widgets_bat_create(ui_container, params->base, keyboard_params_state_get(params, PGS_WIDGETS_TYPE_BAT));
 
-    pgs_widgets_macro_set_state(keyboard_inst.macro, PGS_WIDGETS_MACRO_STATE_PAUSE, false, false);
-    pgs_widgets_layer_set_current(keyboard_inst.layer, 0);
-    pgs_widgets_capslock_set_state(keyboard_inst.capslock, false);
-    pgs_widgets_numlock_set_state(keyboard_inst.numlock, false);
-    pgs_widgets_output_set_state(keyboard_inst.ble1, PGS_WIDGETS_OUTPUT_STATE_DISCONNECT, false);
-    pgs_widgets_output_set_state(keyboard_inst.ble2, PGS_WIDGETS_OUTPUT_STATE_DISCONNECT, false);
-    pgs_widgets_output_set_state(keyboard_inst.ble3, PGS_WIDGETS_OUTPUT_STATE_DISCONNECT, false);
-    pgs_widgets_output_set_state(keyboard_inst.g24, PGS_WIDGETS_OUTPUT_STATE_DISCONNECT, false);
-    pgs_widgets_output_set_state(keyboard_inst.usb, PGS_WIDGETS_OUTPUT_STATE_DISCONNECT, false);
-    pgs_widgets_output_set_state(keyboard_inst.scr, PGS_WIDGETS_OUTPUT_STATE_DISCONNECT, false);
-    pgs_widgets_bat_set_state(keyboard_inst.bat, PGS_WIDGETS_BAT_STATE_IDLE, 100);
-    pgs_widgets_wpmlabel_set_wpm(keyboard_inst.wpmlabel, 0);
-
+    reset_widgets();
+    keyboard_hidraw_init();
     return ui_container;
 }
 
-static void pgs_app_keyboard_hidraw_via_recv(void)
-{}
-
-static void pgs_app_keyboard_hidraw_escreen_recv(void)
+static void reset_widgets(void)
 {
-    uint8_t buffer[21];
-    uint8_t * command = &buffer[0];
-    uint8_t * data    = &buffer[1];
-
-    if(sizeof(buffer) == chry_ringbuffer_read(&hidraw_rxrb, buffer, sizeof(buffer))) {
-        switch(*command) {
-            case id_scr_get_protocol_version: {
-                printf("escreen hidraw protocol version 0x%04x\n", ((uint16_t)data[0] | ((uint16_t)data[1] << 8)));
-                break;
-            }
-
-            case id_scr_get_macro: {
-                pgs_widgets_macro_set_state(keyboard_inst.macro, data[0], data[1], data[2]);
-                break;
-            }
-
-            case id_scr_get_layer: {
-                pgs_widgets_layer_set_current(keyboard_inst.layer, data[0]);
-                break;
-            }
-
-            case id_scr_get_led: {
-                keyboard_led_t led;
-                led.raw = data[0];
-                pgs_widgets_capslock_set_state(keyboard_inst.capslock, led.caps_lock);
-                pgs_widgets_numlock_set_state(keyboard_inst.numlock, led.num_lock);
-                break;
-            }
-
-            case id_scr_get_output: {
-                bool select_usb  = data[1] == PGS_WIDGETS_OUTPUT_TARGET_USB;
-                bool select_scr  = data[1] == PGS_WIDGETS_OUTPUT_TARGET_SCR;
-                bool select_ble1 = data[1] == PGS_WIDGETS_OUTPUT_TARGET_BLE1;
-                bool select_ble2 = data[1] == PGS_WIDGETS_OUTPUT_TARGET_BLE2;
-                bool select_ble3 = data[1] == PGS_WIDGETS_OUTPUT_TARGET_BLE3;
-                bool select_g24  = data[1] == PGS_WIDGETS_OUTPUT_TARGET_2G4;
-                pgs_widgets_output_set_state(keyboard_inst.usb, data[2], select_usb);
-                pgs_widgets_output_set_state(keyboard_inst.scr, data[3], select_scr);
-                pgs_widgets_output_set_state(keyboard_inst.ble1, data[4], select_ble1);
-                pgs_widgets_output_set_state(keyboard_inst.ble2, data[5], select_ble2);
-                pgs_widgets_output_set_state(keyboard_inst.ble3, data[6], select_ble3);
-                pgs_widgets_output_set_state(keyboard_inst.g24, data[7], select_g24);
-                break;
-            }
-
-            case id_scr_get_bat: {
-                pgs_widgets_bat_set_state(keyboard_inst.bat, data[0], data[1]);
-                break;
-            }
-
-            case id_scr_get_wpm: {
-                pgs_widgets_wpmlabel_set_wpm(keyboard_inst.wpmlabel, data[0]);
-                break;
-            }
-
-            case id_scr_get_sleep: {
-                if(data[0] != ESCREEN_POWER_STATE_ACTIVE) {
-                    system("echo 0 > /sys/class/backlight/panel-backlight/brightness");
-                } else {
-                    system("echo 1 > /sys/class/backlight/panel-backlight/brightness");
-                }
-                break;
-            }
-        }
-    } else {
-        printf("pgs_app_keyboard_hidraw_escreen_recv error, reset read\n");
-        chry_ringbuffer_reset_read(&hidraw_rxrb);
-    }
+    pgs_widgets_macro_set_state(keyboard_inst.macro, PGS_WIDGETS_MACRO_STATE_UNKNOWN, false, false);
+    pgs_widgets_layer_set_current(keyboard_inst.layer, 0xff);
+    pgs_widgets_capslock_set_state(keyboard_inst.capslock, false);
+    pgs_widgets_numlock_set_state(keyboard_inst.numlock, false);
+    pgs_widgets_output_set_state(keyboard_inst.ble1, PGS_WIDGETS_OUTPUT_STATE_UNKNOWN, false);
+    pgs_widgets_output_set_state(keyboard_inst.ble2, PGS_WIDGETS_OUTPUT_STATE_UNKNOWN, false);
+    pgs_widgets_output_set_state(keyboard_inst.ble3, PGS_WIDGETS_OUTPUT_STATE_UNKNOWN, false);
+    pgs_widgets_output_set_state(keyboard_inst.g24, PGS_WIDGETS_OUTPUT_STATE_UNKNOWN, false);
+    pgs_widgets_output_set_state(keyboard_inst.usb, PGS_WIDGETS_OUTPUT_STATE_UNKNOWN, false);
+    pgs_widgets_output_set_state(keyboard_inst.scr, PGS_WIDGETS_OUTPUT_STATE_UNKNOWN, false);
+    pgs_widgets_bat_set_state(keyboard_inst.bat, PGS_WIDGETS_BAT_STATE_UNKNOWN, 0);
+    pgs_widgets_wpmlabel_set_wpm(keyboard_inst.wpmlabel, 0);
 }
 
-static void pgs_app_keyboard_hidraw_monitor_recv(void)
+static void apply_state(unsigned cmd, const uint8_t * data)
 {
-    struct __attribute__((__packed__))
-    {
-        uint8_t keycode;
-        uint8_t col;
-        uint8_t row;
-        uint8_t timel;
-        uint8_t timeh;
-        uint8_t type;
-        uint8_t pressed;
-    } key;
-
-    if(sizeof(key) == chry_ringbuffer_read(&hidraw_rxrb, &key, sizeof(key))) {
-        if(keyboard_inst.keyroll && keyboard_inst.keyroll->_keyroll->enable) {
-            if(key.pressed) {
-                pgs_widgets_keyroll_push(
-                    keyboard_inst.keyroll, key.keycode,
-                    keycap_color_random_with_coloration(keyboard_inst.keyroll->_keyroll->coloration)->index);
+    switch(cmd) {
+        case id_scr_get_macro:
+            pgs_widgets_macro_set_state(
+                keyboard_inst.macro, data[0] < PGS_WIDGETS_MACRO_STATE_MAX ? data[0] : PGS_WIDGETS_MACRO_STATE_UNKNOWN,
+                data[1] == 1, data[2] == 1);
+            break;
+        case id_scr_get_layer: pgs_widgets_layer_set_current(keyboard_inst.layer, data[0] < 8 ? data[0] : 0xff); break;
+        case id_scr_get_led:
+            pgs_widgets_capslock_set_state(keyboard_inst.capslock, (data[0] & 2) != 0);
+            pgs_widgets_numlock_set_state(keyboard_inst.numlock, (data[0] & 1) != 0);
+            break;
+        case id_scr_get_output: {
+            struct pgs_widgets_output * outputs[] = {keyboard_inst.usb,  keyboard_inst.scr,  keyboard_inst.ble1,
+                                                     keyboard_inst.ble2, keyboard_inst.ble3, keyboard_inst.g24};
+            for(unsigned i = 0; i < 6; i++) {
+                unsigned state = data[i + 2];
+                pgs_widgets_output_set_state(
+                    outputs[i], state < PGS_WIDGETS_OUTPUT_STATE_MAX ? state : PGS_WIDGETS_OUTPUT_STATE_UNKNOWN,
+                    data[0] < PGS_WIDGETS_OUTPUT_MODE_MAX && data[1] == PGS_WIDGETS_OUTPUT_TARGET_USB + i);
             }
+            break;
         }
-
-        if(keyboard_inst.keyanim && keyboard_inst.keyanim->_keyanim->enable) {
-            if(key.pressed) {
-                pgs_widgets_keyanim_push(keyboard_inst.keyanim, key.keycode);
-            }
-        }
-    } else {
-        printf("chry_ringbuffer_reset_read error, reset read\n");
-        chry_ringbuffer_reset_read(&hidraw_rxrb);
+        case id_scr_get_bat: pgs_widgets_bat_set_state(keyboard_inst.bat, data[0], data[1]); break;
+        case id_scr_get_wpm: pgs_widgets_wpmlabel_set_wpm(keyboard_inst.wpmlabel, data[0]); break;
     }
 }
 
 void pgs_app_keyboard_update(void)
 {
-    pthread_mutex_lock(&hidraw_mutex);
-next:
-    if(!chry_ringbuffer_check_empty(&hidraw_rxrb)) {
-        uint8_t report_id;
-        bool success = chry_ringbuffer_read_byte(&hidraw_rxrb, &report_id);
-        if(success) {
-            switch(report_id) {
-                case ESCREEN_REPORT_ID_KEYBOARD: chry_ringbuffer_drop(&hidraw_rxrb, 8); break;
-                case ESCREEN_REPORT_ID_MOUSE: chry_ringbuffer_drop(&hidraw_rxrb, 5); break;
-                case ESCREEN_REPORT_ID_SYSTEM_CTRL: chry_ringbuffer_drop(&hidraw_rxrb, 2); break;
-                case ESCREEN_REPORT_ID_CONSUMER_CTRL: chry_ringbuffer_drop(&hidraw_rxrb, 2); break;
-                case ESCREEN_REPORT_ID_PROGRAMMABLE_BUTTON: chry_ringbuffer_reset_read(&hidraw_rxrb); break;
-                case ESCREEN_REPORT_ID_NKRO: chry_ringbuffer_drop(&hidraw_rxrb, 20); break;
-                case ESCREEN_REPORT_ID_JOYSTICK: chry_ringbuffer_reset_read(&hidraw_rxrb); break;
-                case ESCREEN_REPORT_ID_DIGITIZER: chry_ringbuffer_reset_read(&hidraw_rxrb); break;
-                case ESCREEN_REPORT_ID_DIAL: chry_ringbuffer_reset_read(&hidraw_rxrb); break;
-                case ESCREEN_REPORT_ID_VIA_INPUT: pgs_app_keyboard_hidraw_via_recv(); break;
-                case ESCREEN_REPORT_ID_ESCREEN_INPUT: pgs_app_keyboard_hidraw_escreen_recv(); break;
-                case ESCREEN_REPORT_ID_MONITOR_INPUT: pgs_app_keyboard_hidraw_monitor_recv(); break;
-                default: chry_ringbuffer_reset_read(&hidraw_rxrb); break;
-            }
-        } else {
-            printf("pgs_app_keyboard_update error, reset read\n");
-            chry_ringbuffer_reset_read(&hidraw_rxrb);
-        }
-        goto next;
+    keyboard_batch_t batch;
+    keyboard_hidraw_take(&batch);
+    if(batch.reset) reset_widgets();
+    for(unsigned i = 0; i < 6; i++)
+        if(batch.updated & (1u << i)) apply_state(id_scr_get_macro + i, batch.fields[i]);
+    for(unsigned i = 0; i < batch.count; i++) {
+        if(keyboard_inst.keyroll && keyboard_inst.keyroll->_keyroll->enable)
+            pgs_widgets_keyroll_push(
+                keyboard_inst.keyroll, batch.keys[i],
+                keycap_color_random_with_coloration(keyboard_inst.keyroll->_keyroll->coloration)->index);
+        if(keyboard_inst.keyanim && keyboard_inst.keyanim->_keyanim->enable)
+            pgs_widgets_keyanim_push(keyboard_inst.keyanim, batch.keys[i]);
     }
-    pthread_mutex_unlock(&hidraw_mutex);
 }

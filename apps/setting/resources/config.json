@@ -1,4 +1,21 @@
 {
+  "display": {
+    "version": 1,
+    "profiles": [
+      {
+        "model": "PhageStudio EScreen 1.91",
+        "driver": "dcs",
+        "max_raw": 255,
+        "min_visible_raw": 64,
+        "rescue_raw": 128,
+        "readback": "cached",
+        "allow_dim": true,
+        "allow_off": true
+      }
+    ]
+  },
+  "keyboard": { "version": 1, "allow_queries": true },
+  "battery": { "type": "shared" },
   "microphone": {
     "excluded_inputs": [
       { "card": "rockchip-es8311", "device": 0 },

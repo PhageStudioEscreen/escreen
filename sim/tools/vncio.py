@@ -9,17 +9,16 @@ Usage:
   vncio.py key <down|up|left|right|return|escape> [...]
   vncio.py both <out.ppm> <key> [...]     # send keys, then grab a frame
 """
-import socket, struct, sys, time
+import os, socket, struct, sys, time
+from pathlib import Path
 
 HOST = "127.0.0.1"
-PORT = 5900
+IN_WORKTREE = (Path(__file__).resolve().parents[2] / ".git").is_file()
 
 KEYSYM = {
-    "down": 0xff54, "up": 0xff52, "left": 0xff53, "right": 0xff54 - 1,
+    "down": 0xff54, "up": 0xff52, "left": 0xff51, "right": 0xff53,
     "return": 0xff0d, "escape": 0xff1b, "space": 0x20, "tab": 0xff09,
 }
-KEYSYM["right"] = 0xff53 + 2  # right
-KEYSYM["left"] = 0xff53
 
 
 def recvn(s, n):
@@ -33,7 +32,10 @@ def recvn(s, n):
 
 
 def handshake():
-    s = socket.create_connection((HOST, PORT), timeout=8)
+    port = os.environ.get("PGS_SIM_VNC_PORT")
+    if IN_WORKTREE and not port:
+        raise SystemExit("set PGS_SIM_VNC_PORT for this worktree; refusing implicit port 5900")
+    s = socket.create_connection((HOST, int(port or "5900")), timeout=8)
     banner = recvn(s, 12)
     if not banner.startswith(b"RFB"):
         raise SystemExit("not an RFB server: %r" % banner)

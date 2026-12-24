@@ -16,9 +16,10 @@ static void resolve(const settings_model_t * m, settings_item_t * item)
 }
 
 const settings_page_def_t more_page = {
-    .title   = "更多设置",
-    .icon    = "general",
-    .summary = summary,
-    .resolve = resolve,
-    .items   = {&about_option, &language_option, &storage_option, &system_option},
+    .title     = "更多设置",
+    .icon      = "general",
+    .list_rows = TILE_COUNT,
+    .summary   = summary,
+    .resolve   = resolve,
+    .items     = {&about_option, &language_option, &storage_option, &system_option},
 };

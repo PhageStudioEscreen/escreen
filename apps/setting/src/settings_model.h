@@ -5,8 +5,11 @@
 #include "menus/wlan/wlan.h"
 #include "menus/bluetooth/bluetooth.h"
 #include "menus/usb/usb.h"
+#include "menus/keyboard/keyboard.h"
+#include "menus/more/system/system.h"
 #include "menus/sound/sound.h"
 #include "menus/microphone/microphone.h"
+#include "menus/battery/battery.h"
 #include "menus/apps/apps.h"
 
 struct settings_model
@@ -21,12 +24,19 @@ struct settings_model
     settings_wifi_t wifi;
     settings_bt_t bt;
     settings_usb_t usb;
+    settings_keyboard_t keyboard;
+    settings_system_t system;
     settings_audio_t sound, microphone;
     mic_filter_t mic_filter;
+    bool battery_internal;
     settings_apps_t apps;
 };
 
 void settings_init(settings_model_t * m);
+bool settings_can_edit(const settings_model_t * m, setting_id_t key);
+bool settings_change(settings_model_t * m, setting_id_t key, uint8_t value);
+void settings_flush(settings_model_t * m);
+void settings_refresh(settings_model_t * m);
 void settings_init_with_backend(settings_model_t * m, const settings_backend_t * backend);
 /* False requests the app's standard BACK / MENU overlay. */
 bool settings_input(settings_model_t * m, settings_key_t key);

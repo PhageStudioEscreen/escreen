@@ -9,6 +9,7 @@ EScreen is a multi-process desktop for the **Rockchip RK3506**, built on Buildro
 | --- | --- |
 | Develop for the device or build firmware | [RK3506 development](#rk3506-development): place the full matching SDK alongside this repository |
 | Preview the UI and test interactions | [PC simulator](#pc-simulator): run an SDL2 window on Linux without an SDK or board |
+| Check keyboard diagnostics, battery status or restart options | [Settings guide (Chinese)](docs/settings.md): screenshots and differences between the board and simulator |
 | Install apps on an existing device | [Installation and releases](#installation-and-releases): use a signed catalog or offline packages, no compiler required |
 
 ## Get the source
@@ -23,6 +24,8 @@ cd escreen
 After switching branches or updating an existing checkout, run `git submodule update --init --recursive`. The repository pins revisions of both submodules listed in [.gitmodules](.gitmodules): the [EScreen LVGL fork](https://github.com/PhageStudioEscreen/lvgl) and [CherryRB](https://github.com/cherry-embedded/CherryRB). A stock LVGL release lacks the project's DRM and video playback changes.
 
 ## RK3506 development
+
+> **[Kernel change requirements](docs/dev-handoff.md#内核改动硬性限制):** Verify the issue and establish why a kernel change is necessary before editing drivers, device trees, or kernel configuration. Explicitly call out the changes and verification results to the user.
 
 ### 1. Place the full SDK alongside the repository
 
@@ -118,7 +121,7 @@ make sim-web-detach PGS_APPS=setting
 make sim-status
 ```
 
-Open the printed noVNC URL (default: `http://<host>:6080/vnc.html`) in your local browser. Navigate with the arrow keys, Enter and Esc. Repeat the start command after edits and run `make sim-stop` to stop. Settings use a mock backend by default; verify hardware behavior on the board.
+Open the printed noVNC URL (default: `http://<host>:6080/vnc.html`) in your local browser. Navigate with the arrow keys, Enter and Esc. Repeat the start command after edits and run `make sim-stop` to stop. The simulator cannot reboot the host. Resetting preferences, clearing app data and managing packages can change files in the test directories.
 
 > **Security:** VNC has no password by default and the web connection is unencrypted. Use only on a trusted network and never enter real passwords. See the [simulator guide](sim/README.md) for ports, resource paths, keyboard focus and the package manager sandbox.
 
@@ -127,7 +130,7 @@ Open the printed noVNC URL (default: `http://<host>:6080/vnc.html`) in your loca
 The top-level [CMake configuration](CMakeLists.txt) uses `PGS_APPS` to select the default apps: `menu`, `helloworld`, `keyboard`, `setting`, `flappybird`, `sushi` and `nes`. The `benchmark` and [template](apps/template/) targets are opt-in, so default CI and releases exclude them. See [creating an app](docs/new-app.md) to get started.
 
 - **On the device:** DRM/KMS drives the display. libinput and xkbcommon handle input and keyboard mapping. Buildroot supplies the ARM dependencies, including D-Bus, FreeType, PNG, JPEG, cJSON, ALSA and FFmpeg. When adding a system library, update both the development files in `staging/` and the runtime libraries in the firmware.
-- **Shared core:** each app pins `dependencies.pgs_core.version` in its [manifest](apps/setting/base/info.json). The default apps currently share `pgs_core 0.1.0`. Apps reuse a library only when the version and LVGL profile match. Multiple versions can coexist. App and core versions are independent.
+- **Shared core:** each app pins `dependencies.pgs_core.version` in its [manifest](apps/setting/base/info.json). The default apps currently share `pgs_core 0.1.1`. Apps reuse a library only when the version and LVGL profile match. Multiple versions can coexist. App and core versions are independent.
 - **Layout:** apps live in `/usr/lib/pgs/apps/<id>/`, libraries in `/usr/lib/pgs/libs/pgs_core/<version>/` and user settings and saves in `/userdata/pgs/apps/<id>/`. Read the [migration guide](docs/build.md#单应用升级与旧数据迁移) before upgrading older devices.
 
 ## Installation and releases
@@ -138,7 +141,7 @@ Local packaging requires Python 3.10+ and OpenSSL 3. Use your own test key and p
 
 | Trigger in the official repository | Result |
 | --- | --- |
-| Branch push, PR or manual [CI Build](.github/workflows/cibuild.yml) | A self-hosted runner mounts the Buildroot toolchain read-only, builds each default library and app in a fresh checkout, verifies the install tree and runs package manager tests |
+| Branch push, PR or manual [CI Build](.github/workflows/cibuild.yml) | A self-hosted runner cross-compiles each default library and app, checks the install tree and tests package management. A GitHub-hosted runner runs static analysis and headless Settings tests in parallel |
 | Manual [Release](https://github.com/PhageStudioEscreen/escreen/actions/workflows/release.yml) | Rebuilds and verifies packages with a disposable key. Does not create a tag or publish |
 | Administrator pushes a release tag | A self-hosted runner rebuilds the ARM binaries. A GitHub-hosted job signs packages with the official key and prepares the catalog, checksums and recent commits. It downloads and verifies the draft assets before [publishing](https://github.com/PhageStudioEscreen/escreen/releases) |
 
@@ -146,11 +149,13 @@ Developers do not need the official private key. **Do not push test tags**; use 
 
 ## Source and documentation
 
-The detailed guides linked below are in Chinese.
+The [documentation index](docs/README.md) and detailed guides below are in Chinese.
 
 | Location | Contents |
 | --- | --- |
 | [apps/](apps/) · [Bundled apps](docs/apps.md) | Entry points, manifests, icons and resources; [settings architecture](docs/setting-architecture.md) |
+| [Device settings roadmap](docs/setting-device/README.md) | [1 Service and preferences](docs/setting-device/phase1/README.md) · [2 Display and device info](docs/setting-device/phase2/README.md) · [3 Keyboard and shared battery](docs/setting-device/phase3/README.md) ([remaining board tests](docs/setting-device/phase3/README.md#现场补测清单)) |
+| Proposed device integrations (not implemented) | [4 WLAN](docs/setting-device/phase4/README.md) · [5 USB](docs/setting-device/phase5/README.md) · [6 Bluetooth](docs/setting-device/phase6/README.md) · [7 Audio and microphones](docs/setting-device/phase7/README.md) · [8 Language, time and power](docs/setting-device/phase8/README.md) |
 | [modules/](modules/) · [utils/](utils/) | D-Bus, back panel, image decoding, paths and transitions; [process and runtime architecture](docs/architecture.md) |
 | [cmake/](cmake/) · [Makefile](Makefile) | Build declarations, runtime profiles and install rules; [build guide](docs/build.md) |
 | [sim/](sim/) · [tools/](tools/) | Simulator, tests, packaging and release tools; [development notes](docs/dev-handoff.md) |

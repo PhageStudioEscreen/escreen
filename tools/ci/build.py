@@ -37,7 +37,7 @@ def configure():
     run(cc, "--version")
     run(cmake, "--version")
     run("make", "configure", f"BUILD_DIR={build}", f"CMAKE={cmake}", f"CC={cc}",
-        f"STAGING_DIR={sdk / 'staging'}", "PREFIX=/usr", "PGS_APPS=",
+        f"STAGING_DIR={sdk / 'staging'}", "PREFIX=/usr", "PGS_APPS=", "PGS_BUILD_SETTINGSD=ON",
         "CFLAGS=-ffile-prefix-map=" + str(root) + "=.")
     reply = api / "reply"
 
@@ -51,7 +51,10 @@ def configure():
     apps = [t for t in targets if t["type"] == "EXECUTABLE" and t["name"].startswith("pgs_")]
     if not apps:
         sys.exit("CMake did not configure any default apps")
-    return libs, apps
+    services = [t for t in targets if t["name"] == "pgs-settingsd" and t["type"] == "EXECUTABLE"]
+    if len(services) != 1:
+        sys.exit("Missing settings service target")
+    return libs, apps, services
 
 
 def compile_all(targets):
@@ -75,16 +78,65 @@ def compile_all(targets):
         sys.exit("Failed targets: " + ", ".join(failures))
 
 
+def check_display_readers(names):
+    # The UART keyboard also carries POWER. A build without the LVGL
+    # dequeue filter or with a game bypassing it must not ship as wake-safe.
+    share = stage / "usr/lib/pgs"
+    checked = set()
+
+    def symbols(path):
+        return subprocess.check_output([tools / "arm-linux-readelf", "-W", "--dyn-syms", path],
+                                       env=dict(os.environ, LC_ALL="C"), text=True)
+
+    for name in names:
+        app = share / "apps" / name
+        dependency = json.loads((app / "info.json").read_text())["dependencies"]["pgs_core"]
+        core = share / "libs/pgs_core" / dependency["version"] / dependency["soname"]
+        if core not in checked:
+            table = symbols(core)
+            if ("__wrap_libinput_get_event" not in table or "__real_libinput_get_event" in table
+                    or "pgs_wake_foreground" not in table):
+                sys.exit(f"Missing input protection in {core.name}")
+            checked.add(core)
+        if name in ("nes", "sushi") and "pgs_input_next_key" not in symbols(app / ("pgs_" + name)):
+            sys.exit(f"{name} does not use the wake-aware key reader")
+
+
 def main():
-    libs, apps = configure()
+    libs, apps, services = configure()
     report("### RK3506 Linux ARMHF")
     report("Buildroot config SHA-256: " + os.getenv("ESCREEN_BR_CONFIG_SHA256", "unavailable"))
-    compile_all(libs + apps)
+    compile_all(libs + apps + services)
     run(cmake, "--install", build, "--strip", env=dict(os.environ, DESTDIR=str(stage)))
+    daemon = stage / "usr/sbin/pgs-settingsd"
+    for path in ("etc/pgs/defaults.json", "etc/pgs/hardware.json", "etc/dbus-1/system.d/com.pgs.Settings1.conf",
+                 "etc/init.d/S31pgs-settingsd"):
+        if not (stage / path).is_file():
+            sys.exit(f"Missing settings component: {path}")
+    binaries = [daemon]
+    hardware = json.loads((stage / "etc/pgs/hardware.json").read_text())
+    if hardware.get("keyboard") != {"version": 1, "allow_queries": True}:
+        sys.exit("Release image lacks the keyboard query policy")
+    if (stage / "etc/dbus-1/system.d/com.pgs.Settings1.conf").read_bytes() != (
+            root / "services/settingsd/dbus/com.pgs.Settings1.conf").read_bytes():
+        sys.exit("Installed settings bus policy is out of date")
+    for app in ("setting", "keyboard"):
+        if any(t["name"] == "pgs_" + app for t in apps):
+            binaries.append(stage / "usr/lib/pgs/apps" / app / ("pgs_" + app))
+    for binary in binaries:
+        elf = subprocess.check_output([tools / "arm-linux-readelf", "-hd", binary],
+                                      env=dict(os.environ, LC_ALL="C"), text=True)
+        if "ARM" not in elf or "libgio-2.0.so" not in elf:
+            sys.exit(f"Wrong architecture or no GIO: {binary}")
+        if b"PGS_TEST_" in binary.read_bytes():
+            sys.exit(f"Test hooks in release settings component: {binary}")
+        if binary == daemon and ("libcjson.so" not in elf or any(x in elf for x in ("libpgs_core", "libdrm", "liblvgl"))):
+            sys.exit("Unexpected daemon dependencies")
     names = [t["name"].removeprefix("pgs_") for t in apps]
     if set(names) != {p.name for p in (stage / "usr/lib/pgs/apps").iterdir()}:
         sys.exit("Installed app set differs from CMake defaults")
     run(sys.executable, "sim/tools/test_pgs_install.py", stage, *names)
+    check_display_readers(names)
     if "setting" in names:  # the package-manager fixtures use the installed settings bundle
         for test in ("packages", "local", "versions"):
             run(sys.executable, f"sim/tools/test_pgs_{test}.py", stage)

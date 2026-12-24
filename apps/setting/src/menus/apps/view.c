@@ -120,7 +120,10 @@ static void list_show(void)
     const settings_apps_t * s  = &m->apps;
     const int count            = apps_list_count(s);
     lv_label_set_text(setting_ui.title, s->browsing_new ? "应用  /  未安装应用" : "应用  /  已安装应用");
-    if(!s->browsing_new && s->updates)
+    if(s->source_notice) {
+        lv_obj_set_style_text_color(setting_ui.status, lv_color_hex(0xff928f), 0);
+        lv_label_set_text(setting_ui.status, s->source_notice);
+    } else if(!s->browsing_new && s->updates)
         lv_label_set_text_fmt(setting_ui.status, "%d 个应用 · %d 个可更新", count, s->updates);
     else
         lv_label_set_text_fmt(setting_ui.status, "%d 个应用", count);
@@ -362,7 +365,7 @@ static void show(void)
 {
     const settings_apps_t * s = &setting_ui.model.apps;
     const app_record_t * app  = apps_selected(s);
-    if(s->job != PKG_IDLE && s->job != PKG_INSTALL && s->job != PKG_DOWNLOAD) {
+    if(s->job != PKG_IDLE && s->job != PKG_INSTALL && s->job != PKG_DOWNLOAD && s->job != PKG_ROLLBACK) {
         operation_show(s);
         return;
     }
@@ -403,7 +406,8 @@ static bool input(settings_key_t key)
 {
     const settings_apps_t * s = &setting_ui.model.apps;
     if(s->job == PKG_CLEAN || s->job == PKG_CACHE_SCAN || s->job == PKG_RENAME || s->job == PKG_REMOVE ||
-       s->job == PKG_INSTALL || s->job == PKG_TOGGLE || s->job == PKG_LOCAL_INSTALL || s->job == PKG_GITHUB_ADD)
+       s->job == PKG_INSTALL || s->job == PKG_ROLLBACK || s->job == PKG_TOGGLE || s->job == PKG_LOCAL_INSTALL ||
+       s->job == PKG_GITHUB_ADD)
         return true;
     if(s->job != PKG_IDLE || s->screen == APPS_RUNNING) return key != NAV_BACK;
     if((s->screen == APPS_GITHUB || s->screen == APPS_RENAME) && key == NAV_ENTER && setting_ui.text_input) {

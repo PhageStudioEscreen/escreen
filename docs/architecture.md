@@ -24,24 +24,18 @@
 
 ### D-Bus 协调协议
 
+此处是 **Session D-Bus** 的进程交接协议。独立的[系统偏好服务](setting-device/phase1/dbus.md#总线接口与权限)走 **System D-Bus**，不会随前台进程退出。[空闲计时和唤醒](setting-device/phase2/wake.md#空闲与唤醒)也不能依赖桌面进程常驻。
+
 | 常量 | 值 |
 |---|---|
 | 服务名前缀 | `com.pgsapp.`(`PGS_DBUS_NAME_PREFIX`) |
 | 对象路径前缀 | `/com/pgsapp/`(`PGS_DBUS_PATH_PREFIX`) |
 | 方法参数 | `(state, pid)`;`state=1` resume(前台),`0` suspend(后台) |
 
-流程:
-
-1. 应用进程内的 `pgs_dbus_handler` 监听收到的方法调用;收到 `resume`/`suspend`
-   时分别触发 `pgs_lvgl_resume()` / `pgs_lvgl_suspend()`(恢复/暂停 LVGL 渲染
-   循环,并同步 DRM 显示)。
-2. 非 menu 应用**以背景态启动**:`pgs_lvgl_init()` 内通过
-   `pgs_wait_become_foreground()` 同步等待桌面的前台指派,避免与既有前台应用
-   争抢 DRM master。
-3. 前台状态由 `dbus_dispatch` 模块维护(`PGS_LVGL_FOREGROUND/BACKGROUND`,
-   `pgs_get_lvgl_foreground()`),用于 UI 层决定何时真正刷屏。
-
-一个应用崩溃只影响它自己的进程;桌面与其它应用不受影响,随时可以重新拉起。
+1. [接收线程](../modules/dbus_handler/pgs_dbus_handler.c)处理 `States`，经[状态机](../modules/dbus_dispatch/pgs_dbus_dispatch.c)更新前后台状态、唤醒等待线程；非零 pid 用于结束交接方进程。回调本身并不直接创建或销毁 DRM 显示。
+2. 非桌面应用以后台态启动，[初始化入口](../utils/pgs_lvgl_base.c)等待前台指派后才获取显示资源。[桌面](../apps/menu/src/menu.c)启动应用前主动释放 DRM，再请求目标进入前台。正常返回菜单时，应用请求桌面恢复并退出。
+3. 前台程序交接时会更换进程和显示对象。不能假设桌面始终存活，也不能假设应用崩溃时桌面一定自动恢复。显示策略服务不接管 DRM，面板重新使能后需要独立核对亮度。同节点短暂未准备好不会重置空闲时钟。
+4. 设备端 core 0.1.1 通过[前台输入保护](../utils/pgs_wake.c)和[公共读入器](../utils/pgs_input.c)配合设置服务过滤唤醒手势，保留系统电源事件。旧应用无前台声明时不自动熄光。该协议不改变 Session D-Bus，也不依赖某个应用常驻。
 
 ## 应用元数据
 
@@ -57,7 +51,7 @@
   "author": "egahp",
   "version": "0.1.0",
   "package": "com.pgsapp.keyboard.service",
-  "dependencies": { "pgs_core": { "version": "0.1.0" } },
+  "dependencies": { "pgs_core": { "version": "0.1.1" } },
   "paths": {
     "executable": "pgs_keyboard",
     "config": "current",
@@ -72,7 +66,7 @@
 | --- | --- | --- |
 | `paths.executable` | 应用包 | 可执行文件，与自动生成的 D-Bus 描述匹配 |
 | `paths.defaults` | 应用包 | 只读出厂配置模板，与用户配置格式一致。主题和 ROM 只用文本引用，不复制资源本体 |
-| `paths.hardware`（可选） | 应用包 | 只读硬件策略。例如设置应用的麦克风排除表，独立于用户配置 |
+| `paths.hardware`（可选） | 应用包 | 只读硬件策略。例如设置应用的[电池类型及机型限制](setting-architecture.md#电池共享与内置)和麦克风排除表，独立于用户配置 |
 | `paths.config` | 私有数据目录 | 主配置或选择记录，可包含子目录。无自定义选项的应用使用空 JSON 对象作为模板 |
 
 包根为 `$PGS_SHARE_DIR/apps/<id>`，可写根为 `$PGS_DATA_DIR/apps/<id>`，板端分别默认在 `/usr/lib/pgs` 和 `/userdata/pgs` 下。拒绝绝对配置路径、空段和 `.`、`..` 段。扫描清单和查看详情只读。应用启动时，如果用户配置缺失，才从本包的出厂模板创建独立文件；已有配置在升级和重启时保持原样。初始化用独占原子发布，普通保存用原子替换。用户分区未挂载时不向系统分区回写。公共字体、共享 core 和 D-Bus 注册链接都不计入单个应用的大小。

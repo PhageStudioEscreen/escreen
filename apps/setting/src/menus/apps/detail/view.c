@@ -1,6 +1,7 @@
 #include "menus/apps/view.h"
 
 #include <stdio.h>
+#include <string.h>
 
 void apps_size_text(char text[24], uint64_t kib)
 {
@@ -59,7 +60,9 @@ static void confirm_dialog(const settings_apps_t * s, const app_record_t * app)
     lv_obj_t * title    = ui_center(panel, "", base_font_18, WHITE, 0, -43);
     lv_obj_set_style_max_width(title, 366, 0);
     lv_label_set_long_mode(title, LV_LABEL_LONG_SCROLL_CIRCULAR);
-    if(s->action == APP_CLEAR_DATA)
+    if(s->action == APP_ROLLBACK)
+        lv_label_set_text_fmt(title, "回滚「%s」至 v%s？", app->name, app->rollback_version);
+    else if(s->action == APP_CLEAR_DATA)
         lv_label_set_text_fmt(title, "清除「%s」的用户配置？", app->name);
     else
         lv_label_set_text_fmt(title, "%s「%s」？", action, app->name);
@@ -68,8 +71,12 @@ static void confirm_dialog(const settings_apps_t * s, const app_record_t * app)
     lv_label_set_long_mode(note, LV_LABEL_LONG_SCROLL_CIRCULAR);
     if(s->action == APP_UPDATE)
         lv_label_set_text_fmt(note, "将更新至 v%s，保留用户数据。", app->update_version);
+    else if(s->action == APP_ROLLBACK)
+        lv_label_set_text_fmt(note, "当前 v%s，保留用户数据，旧版可能不兼容。", app->version);
     else if(s->action == APP_CLEAR_DATA)
-        lv_label_set_text(note, "下次启动时恢复出厂配置，保留存档和其他文件。");
+        lv_label_set_text(note, setting_ui.model.backend->stage && !strcmp(app->id, "setting")
+                                    ? "只清除应用配置，不重置系统偏好或删除存档。"
+                                    : "下次启动时恢复出厂配置，保留存档和其他文件。");
     else if(s->catalog.root)
         lv_label_set_text(note, "仅预览卸载流程，不会删除应用和用户数据。");
     else if(app->size_unknown || app->data_unknown)
@@ -83,7 +90,7 @@ static void confirm_dialog(const settings_apps_t * s, const app_record_t * app)
         int id            = i ? APP_PROCEED : APP_CANCEL;
         lv_obj_t * button = ui_box(panel, 15 + i * 188, 91, 180, 39, 10, PANEL);
         if(s->confirm == id) ui_radio_focus(button, 10);
-        uint32_t color   = !i ? WHITE : s->action == APP_UPDATE ? CONNECTED : 0xff928f;
+        uint32_t color   = !i ? WHITE : (s->action == APP_UPDATE || s->action == APP_ROLLBACK) ? CONNECTED : 0xff928f;
         lv_obj_t * label = ui_center(button, "取消", base_font_16, color, 0, 0);
         if(i) lv_label_set_text_fmt(label, "确认%s", action);
         ui_clickable(button, ui_click_item, id);
@@ -109,9 +116,14 @@ void apps_detail_show(void)
         lv_label_set_text_fmt(setting_ui.status, "来源：%s%s", origin, app->offline ? " · 本地安装" : "");
     }
     storage(app);
+    bool rollback = apps_action_enabled(m, APP_ROLLBACK);
+    int width     = rollback ? 96 : 130;
+    int x         = 122;
     for(int i = 0; i < APP_ACTION_COUNT; i++) {
+        if(i == APP_ROLLBACK && !rollback) continue;
         bool enabled      = apps_action_enabled(m, i);
-        lv_obj_t * button = ui_box(setting_ui.body, 122 + 136 * i, 132, 130, 39, 10, PANEL);
+        lv_obj_t * button = ui_box(setting_ui.body, x, 132, width, 39, 10, PANEL);
+        x += width + 6;
         if(enabled && s->action == (app_action_t)i) ui_radio_focus(button, 10);
         if(enabled)
             ui_clickable(button, ui_click_item, i);

@@ -10,6 +10,7 @@ EScreen 是面向 **Rockchip RK3506** 的多进程嵌入式桌面，基于 Build
 | --- | --- |
 | 为 RK3506 编译应用或固件 | [RK3506 开发](#rk3506-开发)：将完整的配套 SDK 与本仓库放在同一级目录 |
 | 先看界面、调试交互 | [PC 模拟器](#pc-模拟器)：用 Linux 主机运行 SDL2 窗口，不需要 SDK 或开发板 |
+| 诊断键盘、查看电池或重启设备 | [设置使用指南](docs/settings.md)：对照截图操作，区分实板和模拟器行为 |
 | 给已有设备安装应用 | [安装与发布](#安装与发布)：使用签名软件源或离线安装包，不需要编译器 |
 
 ## 获取源码
@@ -24,6 +25,8 @@ cd escreen
 已有仓库在切换分支或更新后，执行 `git submodule update --init --recursive`。请使用 [.gitmodules](.gitmodules) 中的 [EScreen 版 LVGL](https://github.com/PhageStudioEscreen/lvgl) 和 [CherryRB](https://github.com/cherry-embedded/CherryRB)，按主仓库记录的提交检出；通用 LVGL 发行版不包含本项目的 DRM 和视频播放修改。
 
 ## RK3506 开发
+
+> **[内核改动硬性限制](docs/dev-handoff.md#内核改动硬性限制)**：修改内核（含设备树和内核配置）前，必须有明确的验证结论并证明必要性；改动内容和复测结果必须单独向用户强调。
 
 ### 1. 放置完整 SDK
 
@@ -119,7 +122,7 @@ make sim-web-detach PGS_APPS=setting
 make sim-status
 ```
 
-用本机浏览器打开输出的 noVNC 地址（默认 `http://<开发机地址>:6080/vnc.html`），用方向键、Enter 和 Esc 操作。修改代码后重新执行启动命令；结束时运行 `make sim-stop`。设置页默认使用模拟后端，不能代替实板硬件验证。
+用本机浏览器打开输出的 noVNC 地址（默认 `http://<开发机地址>:6080/vnc.html`），用方向键、Enter 和 Esc 操作。修改代码后重新执行启动命令；结束时运行 `make sim-stop`。模拟器不会重启主机，但重置设置、清除数据和包管理操作可实际改写测试目录。
 
 > **安全提示**：默认 VNC 无密码，网页连接未加密。仅在可信网络中使用，不要输入真实密码。端口、资源目录、键盘焦点和包管理测试环境见 [模拟器指南](sim/README.md)。
 
@@ -128,7 +131,7 @@ make sim-status
 [顶层构建配置](CMakeLists.txt) 的 `PGS_APPS` 决定默认应用集。当前 7 个应用为 `menu`、`helloworld`、`keyboard`、`setting`、`flappybird`、`sushi` 和 `nes`。`benchmark` 和 [template](apps/template/) 仅在显式选择时构建，不进入默认 CI 和发布。新增应用请从 [开发指南](docs/new-app.md) 开始。
 
 - **设备端**：DRM/KMS 负责显示，libinput 和 xkbcommon 处理输入和键盘映射。ARM 依赖由 Buildroot 提供，包括 D-Bus、FreeType、PNG、JPEG、cJSON、ALSA 和 FFmpeg。新增系统库时，既要更新编译用的 `staging/`，也要让设备固件提供运行库。
-- **共享库**：应用在 [info.json](apps/setting/base/info.json) 中指定 `dependencies.pgs_core.version`。当前默认应用共用 `pgs_core 0.1.0`。版本与 LVGL 配置都相同才复用同一个库；不同版本可并存。应用版本和核心库版本独立维护。
+- **共享库**：应用在 [info.json](apps/setting/base/info.json) 中指定 `dependencies.pgs_core.version`。当前默认应用共用 `pgs_core 0.1.1`。版本与 LVGL 配置都相同才复用同一个库；不同版本可并存。应用版本和核心库版本独立维护。
 - **安装布局**：应用位于 `/usr/lib/pgs/apps/<id>/`，核心库位于 `/usr/lib/pgs/libs/pgs_core/<版本>/`，配置和存档位于 `/userdata/pgs/apps/<id>/`。旧版设备首次升级请先阅读[迁移说明](docs/build.md#单应用升级与旧数据迁移)。
 
 ## 安装与发布
@@ -139,7 +142,7 @@ make sim-status
 
 | 官方仓库触发方式 | 执行内容 |
 | --- | --- |
-| 分支推送、PR 或手动运行 [CI Build](.github/workflows/cibuild.yml) | 自建 Runner 只读挂载 Buildroot 工具链，在全新检出中逐个编译默认库和应用，检查安装树并执行包管理回归测试 |
+| 分支推送、PR 或手动运行 [CI Build](.github/workflows/cibuild.yml) | 自建 Runner 逐个交叉编译默认库和应用，检查安装树及包管理；GitHub 托管 Runner 并行执行设置模块静态分析和无屏测试 |
 | 手动运行 [Release](https://github.com/PhageStudioEscreen/escreen/actions/workflows/release.yml) | 重新编译，用临时密钥打包和验签，不创建标签，不发布 |
 | 管理员推送发布标签 | 自建 Runner 重编 ARM 产物，GitHub 托管任务使用官方密钥签名，生成安装包、清单、校验文件和近期提交说明。下载并验证草稿中的文件后才正式[发布](https://github.com/PhageStudioEscreen/escreen/releases) |
 
@@ -147,9 +150,13 @@ make sim-status
 
 ## 代码与文档
 
+[文档目录](docs/README.md) · [实板设置八阶段索引](docs/setting-device/README.md#2-八个阶段与验收目标)
+
 | 位置 | 内容 |
 | --- | --- |
 | [apps/](apps/) · [内置应用](docs/apps.md) | 应用入口、清单、图标和资源；[设置应用架构](docs/setting-architecture.md) |
+| [实板设置后端开发计划](docs/setting-device/README.md) | [1 服务与偏好](docs/setting-device/phase1/README.md) · [2 显示与本机信息](docs/setting-device/phase2/README.md) · [3 键盘与共享电池](docs/setting-device/phase3/README.md)（[待补实测](docs/setting-device/phase3/README.md#现场补测清单)） |
+| 后续实板设计（尚未接通） | [4 WLAN](docs/setting-device/phase4/README.md) · [5 USB](docs/setting-device/phase5/README.md) · [6 蓝牙](docs/setting-device/phase6/README.md) · [7 音频与麦克风](docs/setting-device/phase7/README.md) · [8 语言、时间与电源](docs/setting-device/phase8/README.md) |
 | [modules/](modules/) · [utils/](utils/) | D-Bus、返回面板、图片解码、路径和转场；[进程与运行库架构](docs/architecture.md) |
 | [cmake/](cmake/) · [Makefile](Makefile) | 构建声明、运行库分组和安装规则；[构建指南](docs/build.md) |
 | [sim/](sim/) · [tools/](tools/) | 模拟器、测试、打包和发布工具；[开发交接备忘](docs/dev-handoff.md) |

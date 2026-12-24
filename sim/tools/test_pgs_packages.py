@@ -18,8 +18,8 @@ sys.path.insert(0, str(TOOLS))
 from pgs_pkg.formats import openssl, sha256, signing_bytes, verify
 
 
-def run(*cmd, good=True):
-    result = subprocess.run(cmd, text=True, capture_output=True, timeout=40)
+def run(*cmd, good=True, env=None):
+    result = subprocess.run(cmd, text=True, capture_output=True, timeout=40, env=env)
     assert (result.returncode == 0) == good, (cmd, result.stdout, result.stderr)
     if not good:
         assert "Traceback" not in result.stderr, result.stderr
@@ -41,8 +41,9 @@ def check(root, tmp):
     key = tmp / "sign.key"
     openssl("genpkey", "-algorithm", "Ed25519", "-out", key)
 
-    def pkg(*args, good=True):
-        return run(TOOLS / "pgs-pkg", "--root", device, *args, good=good)
+    def pkg(*args, good=True, expected=None):
+        env = {**os.environ, "PGS_ROLLBACK_EXPECT": expected} if expected is not None else None
+        return run(TOOLS / "pgs-pkg", "--root", device, *args, good=good, env=env)
 
     def pack(dest, number, revision, *args, source="stable", good=True):
         manifest = stage / "info.json"
@@ -79,6 +80,8 @@ def check(root, tmp):
     stable.rename(tmp / "offline")
     pkg("install", "setting", "--offline", "--allow-unofficial")
     assert current() == "0.1.2" and sha256(config) == before
+    previous = packages / ".previous-setting"
+    assert not previous.exists()
     service = device / "usr/share/dbus-1/services/com.pgsapp.setting.service"
     assert service.is_symlink() and service.resolve() == installed / service.name
     assert not (installed / "resources/defaults.json").stat().st_mode & 0o222
@@ -90,8 +93,22 @@ def check(root, tmp):
     pkg("upgrade", "setting", "--allow-unofficial")
     assert current() == "0.1.10" and sha256(config) == before
     pkg("upgrade", "setting", "--allow-unofficial", good=False)
-    pkg("rollback", "setting")
+    pkg("clean")  # Rolling back must not need a cached archive or a network request.
+    assert json.loads((previous / "info.json").read_text())["version"] == "0.1.2"
+    backup = previous / "pgs_setting"
+    binary = backup.read_bytes()
+    backup.write_bytes(b"broken")
+    pkg("rollback", "setting", good=False)
+    assert current() == "0.1.10" and sha256(config) == before
+    backup.write_bytes(binary)
+    for stale in ("setting:0.1.9:0.1.2", "setting:0.1.10:0.1.1", "other:0.1.10:0.1.2"):
+        pkg("rollback", "setting", good=False, expected=stale)
+        assert current() == "0.1.10" and sha256(config) == before
+    pkg("rollback", "setting", expected="setting:0.1.10:0.1.2")
     assert current() == "0.1.2" and sha256(config) == before
+    assert json.loads((previous / "info.json").read_text())["version"] == "0.1.10"
+    assert service.resolve() == installed / service.name
+    assert json.loads(pkg("list", "--updates"))[0]["available"] == "0.1.10"
     original = (beta / "index.json").read_bytes()
     index = json.loads(original)
     index["revision"] = 1000

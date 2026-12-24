@@ -2,6 +2,9 @@
 """Strict A/B test: grab a frame, inject keys over the SAME connection,
 grab again, and report whether the SDL window region changed."""
 import hashlib
+import os
+import tempfile
+from pathlib import Path
 import struct
 import time
 
@@ -54,8 +57,10 @@ s.close()
 
 print("REGION CHANGED:", region_hash(px1, w) != region_hash(px2, w))
 # also save both for visual check
+output = Path(os.environ.get("PGS_SIM_CAPTURE_DIR") or tempfile.mkdtemp(prefix="pgs-ab-"))
+print("screenshots:", output)
 for tag, px in (("a", px1), ("b", px2)):
-    with open("/tmp/ab_%s.ppm" % tag, "wb") as f:
+    with (output / ("ab_%s.ppm" % tag)).open("wb") as f:
         f.write(("P6\n%d %d\n255\n" % (w, h)).encode())
         for i in range(0, len(px), 4):
             f.write(px[i:i + 3])

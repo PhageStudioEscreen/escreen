@@ -10,6 +10,7 @@
 #include "cJSON.h"
 #include "pgs_modules.h"
 #include "pgs_utils.h"
+#include "pgs_input.h"
 
 static const char * getenv_default(const char * name, const char * dflt)
 {
@@ -141,6 +142,49 @@ static bool lv_linux_disp_init(void)
 static lv_indev_t * indev_keyboard;
 static lv_indev_t * indev_mouse;
 
+#if !defined(PC_SIM) || !PC_SIM
+#include <sys/stat.h>
+
+static ino_t keyboard_inode, mouse_inode;
+static lv_obj_t * pointer_cursor;
+
+/* Never delete an indev from its own read callback. Retry on a low-rate
+ * LVGL timer, retaining the selected keyboard group across re-enumeration. */
+static void rebind_input(lv_indev_t ** slot, ino_t * inode, lv_indev_type_t type, const char * path)
+{
+    struct stat st;
+    ino_t current = !stat(path, &st) && S_ISCHR(st.st_mode) ? st.st_ino : 0;
+    if(*slot && current == *inode) return;
+    pgs_input_foreground(false);
+    lv_group_t * group = *slot ? lv_indev_get_group(*slot) : NULL;
+    if(*slot) {
+        lv_indev_reset(*slot, NULL);
+        if(*inode) lv_libinput_delete(*slot);
+        else lv_indev_delete(*slot);
+    }
+    *slot = current ? lv_libinput_create(type, path) : NULL;
+    *inode = *slot ? current : 0;
+    if(!*slot) {
+        /* Keep the group writable while the device is missing. */
+        *slot = lv_indev_create();
+        if(!*slot) return;
+        lv_indev_set_type(*slot, type);
+        lv_indev_enable(*slot, false);
+    }
+    if(type == LV_INDEV_TYPE_KEYPAD) lv_indev_set_group(*slot, group);
+    else if(pointer_cursor) lv_indev_set_cursor(*slot, pointer_cursor);
+}
+
+static void refresh_input(lv_timer_t * timer)
+{
+    (void)timer;
+    if(!display) return;
+    rebind_input(&indev_keyboard, &keyboard_inode, LV_INDEV_TYPE_KEYPAD, pgs_input_keyboard_path());
+    rebind_input(&indev_mouse, &mouse_inode, LV_INDEV_TYPE_POINTER, pgs_input_mouse_path());
+    pgs_input_foreground(keyboard_inode && mouse_inode);
+}
+#endif
+
 static void lv_linux_input_init(void)
 {
     lv_group_t * g = lv_group_create();
@@ -169,23 +213,13 @@ static void lv_linux_input_init(void)
     (void)indev_wheel;
     return;
 #else
-    const char * indev_keyboard_path = getenv_default("PGS_KEYBOARD", "/dev/input/event3");
-    const char * indev_mouse_path    = getenv_default("PGS_MOUSE", "/dev/input/event4");
-
-    indev_keyboard = lv_libinput_create(LV_INDEV_TYPE_KEYPAD, indev_keyboard_path);
-    if(!indev_keyboard) {
-        printf("Unable to open device for keyboard on %s\n", indev_keyboard_path);
-    }
-
-    indev_mouse = lv_libinput_create(LV_INDEV_TYPE_POINTER, indev_mouse_path);
-    if(!indev_mouse) {
-        printf("Unable to open device for mouse on %s\n", indev_mouse_path);
-    } else {
-        LV_IMG_DECLARE(mouse_cursor_icon);
-        lv_obj_t * cursor_obj = lv_image_create(lv_screen_active());
-        lv_image_set_src(cursor_obj, &mouse_cursor_icon);
-        lv_indev_set_cursor(indev_mouse, cursor_obj);
-    }
+    pgs_input_init();
+    LV_IMG_DECLARE(mouse_cursor_icon);
+    pointer_cursor = lv_image_create(lv_screen_active());
+    lv_image_set_src(pointer_cursor, &mouse_cursor_icon);
+    lv_obj_null_on_delete(&pointer_cursor);
+    refresh_input(NULL);
+    lv_timer_create(refresh_input, 1000, NULL);
 #endif
 }
 
@@ -311,6 +345,7 @@ void pgs_cleanup(void)
  * is restored even if that message is lost or menu is slow. */
 static void pgs_exit_to_menu(void)
 {
+    pgs_input_foreground(false);
     /* Tell menu to come back to the foreground and kill this process.
      * getpid() makes menu SIGKILL us right after resuming. */
     pgs_dbus_method_call(PGS_DBUS_MENU_NAME, PGS_DBUS_MENU_PATH, 1, getpid());
@@ -421,6 +456,9 @@ void pgs_lvgl_resume(void)
     }
 
     lv_linux_disp_init();
+#if !defined(PC_SIM) || !PC_SIM
+    refresh_input(NULL);
+#endif
 }
 
 void pgs_lvgl_suspend(void)
@@ -429,6 +467,7 @@ void pgs_lvgl_suspend(void)
         return;
     }
 
+    pgs_input_foreground(false);
     /* Let pending timers/flushes run once so in-flight frames complete
      * before the device below is torn down. */
     lv_timer_handler();

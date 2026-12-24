@@ -49,5 +49,5 @@ const char * mic_input_name(const settings_model_t * m, int id)
 bool mic_use_input(settings_model_t * m, int id)
 {
     if(!mic_input_available(m, id)) return false;
-    return mic_current_input(m) == id || m->backend->write(&m->data, KEY_MIC_INPUT, id);
+    return mic_current_input(m) == id || settings_change(m, KEY_MIC_INPUT, id);
 }

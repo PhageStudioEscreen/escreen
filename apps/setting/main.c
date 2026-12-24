@@ -4,9 +4,38 @@
 #include "pgs_utils.h"
 #include "pgs_transition.h"
 #include "pgs_app_setting.h"
+#include "ui/view.h"
 
 static lv_group_t * gmain;
 static lv_group_t * gback;
+
+static bool exiting, exit_anyway;
+static uint32_t exit_start;
+
+static void menu_click(lv_event_t * event)
+{
+    (void)event;
+    settings_model_t * m = &setting_ui.model;
+    settings_flush(m);
+    exiting    = true;
+    exit_start = lv_tick_get();
+}
+
+static void check_exit(void)
+{
+    if(!exiting) return;
+    settings_model_t * m = &setting_ui.model;
+    if(!exit_anyway && (m->data.preferences.busy || m->data.preferences.failed)) {
+        if(m->data.preferences.busy && lv_tick_elaps(exit_start) < 3000) return;
+        exiting     = false;
+        exit_anyway = true;
+        lv_label_set_text(setting_ui.status, "结果待确认 · 返回核对或再选 MENU 退出");
+        return;
+    }
+    pgs_transition_fade_out(PGS_TRANSITION_MS);
+    if(m->backend->close) m->backend->close(&m->data);
+    pgs_cleanup();
+}
 
 static void main_key_cb(uint32_t keycode)
 {
@@ -38,7 +67,9 @@ int main(void)
     lv_obj_set_style_text_color(lv_screen_active(), lv_color_hex(0xffffff), LV_PART_MAIN);
     lv_obj_set_style_bg_color(lv_screen_active(), lv_color_hex(0x000000), LV_PART_MAIN);
 
-    pgs_backlist_init(lv_layer_top(), gback, back_key_cb);
+    pgs_backlist_init_nomenu(lv_layer_top(), gback, back_key_cb);
+    LV_IMG_DECLARE(icont_menu);
+    pgs_backlist_add_item("MENU", &icont_menu, menu_click, NULL);
     pgs_app_setting_init(lv_screen_active(), gmain, main_key_cb);
 
     lv_indev_set_group(pgs_get_keyboard(), gmain);
@@ -46,8 +77,17 @@ int main(void)
 
     pgs_transition_fade_in(PGS_TRANSITION_MS);
 
+    int foreground = pgs_get_lvgl_foreground();
     while(1) {
+        int active = pgs_get_lvgl_foreground();
+        if(active && !foreground) settings_refresh(&setting_ui.model);
+        foreground = active;
+        if(setting_ui.model.page != PAGE_HOME) {
+            exiting     = false;
+            exit_anyway = false;
+        }
         pgs_app_setting_update();
+        check_exit();
         usleep(1000 * lv_timer_handler());
     }
 

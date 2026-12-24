@@ -1,6 +1,0 @@
-#pragma once
-#include "backend/apps_backend.h"
-
-bool packages_load(app_catalog_t * catalog, const char * share);
-bool packages_start(app_catalog_t * catalog, package_job_t job, int index);
-int packages_poll(app_catalog_t * catalog, bool cancel);
