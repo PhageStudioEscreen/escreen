@@ -9,17 +9,15 @@ Usage:
   vncio.py key <down|up|left|right|return|escape> [...]
   vncio.py both <out.ppm> <key> [...]     # send keys, then grab a frame
 """
-import socket, struct, sys, time
+import os, socket, struct, sys, time
 
 HOST = "127.0.0.1"
-PORT = 5900
+PORT = int(os.environ.get("PGS_SIM_VNC_PORT", "5900"))
 
 KEYSYM = {
-    "down": 0xff54, "up": 0xff52, "left": 0xff53, "right": 0xff54 - 1,
+    "down": 0xff54, "up": 0xff52, "left": 0xff51, "right": 0xff53,
     "return": 0xff0d, "escape": 0xff1b, "space": 0x20, "tab": 0xff09,
 }
-KEYSYM["right"] = 0xff53 + 2  # right
-KEYSYM["left"] = 0xff53
 
 
 def recvn(s, n):

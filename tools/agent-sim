@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Run one prebuilt PC application on a private X display, in the foreground."""
+import argparse
+import contextlib
+import os
+from pathlib import Path
+import re
+import secrets
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def stop(child):
+    if child.poll() is None:
+        child.terminate()
+        try:
+            child.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
+
+
+def wait_ready(child, probe):
+    for _ in range(100):
+        if child.poll() is not None:
+            raise RuntimeError(f"{child.args[0]} exited ({child.returncode})")
+        if probe():
+            return
+        time.sleep(0.1)
+    raise RuntimeError(f"timeout starting {child.args[0]}")
+
+
+def listening(port):
+    with socket.socket() as sock:
+        sock.settimeout(0.2)
+        return sock.connect_ex(("127.0.0.1", port)) == 0
+
+
+def run(args):
+    if not re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", args.app):
+        raise ValueError("invalid app ID")
+    binary = args.build_dir.resolve() / "bin" / ("pgs_" + args.app)
+    if not os.access(binary, os.X_OK):
+        raise ValueError(f"build the simulator target first: {binary.name}")
+
+    number = 200 + args.slot
+    display = f":{number}"
+    vnc, web = 15900 + args.slot, 16000 + args.slot
+    xsock = Path(f"/tmp/.X11-unix/X{number}")
+    if xsock.exists() or Path(f"/tmp/.X{number}-lock").exists():
+        raise ValueError(f"{display} busy; choose another slot")
+    if args.web:
+        for port in (vnc, web):
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", port))
+        if not Path("/usr/share/novnc/vnc.html").is_file():
+            raise ValueError("install noVNC for --web")
+
+    parent = ROOT / ".sim-run/agents"
+    parent.mkdir(parents=True, exist_ok=True)
+    run_dir = Path(tempfile.mkdtemp(prefix=f"{args.slot}-", dir=parent))
+    data = run_dir / "data"
+    data.mkdir()
+    print(f"session={run_dir} display={display}", flush=True)
+    # Do not inherit a real package root, SDK catalog, SSH agent or session bus.
+    env = {"PATH": os.defpath, "HOME": str(run_dir), "TMPDIR": str(run_dir),
+           "LANG": "C.UTF-8", "DISPLAY": display, "SDL_VIDEODRIVER": "x11",
+           "PGS_SHARE_DIR": str(ROOT), "PGS_DATA_DIR": str(data),
+           "PGS_SIM_BIN_DIR": str(binary.parent), "SDL_AUDIODRIVER": "dummy"}
+    with contextlib.ExitStack() as stack:
+        auth = run_dir / "Xauthority"
+        auth.touch(mode=0o600)
+        stack.callback(auth.unlink, missing_ok=True)
+        env["XAUTHORITY"] = str(auth)
+        subprocess.run(["xauth", "source", "-"], env=env, text=True, check=True,
+                       input=f"add {display} . {secrets.token_hex(16)}\n")
+        children = []
+
+        def launch(*command):
+            log = stack.enter_context((run_dir / (Path(command[0]).name + ".log")).open("w"))
+            child = subprocess.Popen(command, cwd=ROOT, env=env, stdout=log,
+                                     stderr=subprocess.STDOUT, start_new_session=True)
+            stack.callback(stop, child)
+            children.append(child)
+            return child
+
+        xvfb = launch("Xvfb", display, "-screen", "0", "1024x600x24", "-nolisten",
+                      "tcp", "-auth", auth)
+        wait_ready(xvfb, xsock.exists)
+        app = launch(binary)
+        focus = run_dir / "xfocus"
+        subprocess.run(["cc", ROOT / "sim/tools/xfocus.c", "-o", focus, "-lX11"],
+                       check=True, env=env)
+        # A stale core often causes an immediate exit. Show the actual startup
+        # error rather than waiting ten seconds for a window that cannot open.
+        def focused():
+            if app.poll() is not None:
+                raise RuntimeError(f"check bundle/core versions and {run_dir / (binary.name + '.log')}")
+            return subprocess.run([focus, display, "LVGL"], env=env,
+                                  stderr=subprocess.DEVNULL).returncode == 0
+
+        wait_ready(xvfb, focused)
+        focus.unlink()
+        if args.web:
+            server = launch("x11vnc", "-display", display, "-rfbport", str(vnc),
+                            "-listen", "127.0.0.1", "-no6", "-localhost", "-nopw",
+                            "-shared", "-forever", "-noshm", "-noxdamage")
+            wait_ready(server, lambda: listening(vnc))
+            bridge = launch("websockify", "--web", "/usr/share/novnc",
+                            f"127.0.0.1:{web}", f"127.0.0.1:{vnc}")
+            wait_ready(bridge, lambda: listening(web))
+            print(f"http://127.0.0.1:{web}/vnc.html?autoconnect=true&resize=scale "
+                  f"PGS_SIM_VNC_PORT={vnc}", flush=True)
+        print(f"ready: {binary.name} on {display}", flush=True)
+        start = time.monotonic()
+        while True:
+            for child in children:
+                if child.poll() is not None:
+                    if child is app and not args.seconds and child.returncode == 0:
+                        return
+                    raise RuntimeError(f"{child.args[0]} exited ({child.returncode})")
+            if args.seconds and time.monotonic() - start >= args.seconds:
+                return
+            time.sleep(0.1)
+
+
+def interrupt(signum, frame):
+    raise KeyboardInterrupt
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("app")
+    parser.add_argument("--build-dir", type=Path, default=ROOT / "build-sim")
+    parser.add_argument("--slot", type=int, required=True, metavar="1..99")
+    parser.add_argument("--seconds", type=int, default=0, help="stop after N seconds of readiness")
+    parser.add_argument("--web", action="store_true", help="loopback-only VNC and noVNC")
+    opts = parser.parse_args()
+    if not 1 <= opts.slot <= 99 or opts.seconds < 0:
+        parser.error("use slot 1..99 and non-negative seconds")
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, interrupt)
+    try:
+        run(opts)
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as exc:
+        sys.exit(f"agent-sim: {exc}")
