@@ -17,12 +17,16 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def stop(child):
+    # websockify can fork a worker per browser. Each launch creates a private
+    # session, so never target a process by name, PID file or listening port.
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(child.pid, signal.SIGTERM)
     if child.poll() is None:
-        child.terminate()
         try:
             child.wait(timeout=3)
         except subprocess.TimeoutExpired:
-            child.kill()
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(child.pid, signal.SIGKILL)
             child.wait()
 
 
