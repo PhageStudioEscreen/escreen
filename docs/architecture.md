@@ -24,7 +24,7 @@
 
 ### D-Bus 协调协议
 
-此处是 **Session D-Bus** 的进程交接协议。独立的[系统偏好服务](setting-device-phase1.md#总线接口与权限)走 **System D-Bus**，不会随前台进程退出。[空闲计时和唤醒](setting-device-phase2.md#空闲与唤醒)也不能依赖桌面进程常驻。
+此处是 **Session D-Bus** 的进程交接协议。独立的[系统偏好服务](setting-device/phase1/dbus.md#总线接口与权限)走 **System D-Bus**，不会随前台进程退出。[空闲计时和唤醒](setting-device/phase2/wake.md#空闲与唤醒)也不能依赖桌面进程常驻。
 
 | 常量 | 值 |
 |---|---|

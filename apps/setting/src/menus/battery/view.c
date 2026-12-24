@@ -9,7 +9,9 @@ static void status(const settings_model_t * m)
 {
     lv_obj_t * label = setting_ui.status;
     if(!m->battery_internal) {
-        lv_label_set_text(label, battery_level(m) < 0 ? "等待键盘上报电量" : "电量由键盘估算，仅供参考");
+        lv_label_set_text(label, m->data.battery_notice ? m->data.battery_notice
+                                 : battery_level(m) < 0 ? "等待键盘上报电量"
+                                                        : "电量由键盘估算，仅供参考");
     } else if(m->write_failed || battery_warning_active(m)) {
         lv_obj_set_style_text_color(label, lv_color_hex(LOW), 0);
         lv_label_set_text(label, m->write_failed ? "设置未保存，请重试" : "电量偏低，请及时充电");

@@ -114,13 +114,22 @@ def main():
         if not (stage / path).is_file():
             sys.exit(f"Missing settings component: {path}")
     binaries = [daemon]
-    if any(t["name"] == "pgs_setting" for t in apps):
-        binaries.append(stage / "usr/lib/pgs/apps/setting/pgs_setting")
+    hardware = json.loads((stage / "etc/pgs/hardware.json").read_text())
+    if hardware.get("keyboard") != {"version": 1, "allow_queries": True}:
+        sys.exit("Release image lacks the keyboard query policy")
+    if (stage / "etc/dbus-1/system.d/com.pgs.Settings1.conf").read_bytes() != (
+            root / "services/settingsd/dbus/com.pgs.Settings1.conf").read_bytes():
+        sys.exit("Installed settings bus policy is out of date")
+    for app in ("setting", "keyboard"):
+        if any(t["name"] == "pgs_" + app for t in apps):
+            binaries.append(stage / "usr/lib/pgs/apps" / app / ("pgs_" + app))
     for binary in binaries:
         elf = subprocess.check_output([tools / "arm-linux-readelf", "-hd", binary],
                                       env=dict(os.environ, LC_ALL="C"), text=True)
         if "ARM" not in elf or "libgio-2.0.so" not in elf:
             sys.exit(f"Wrong architecture or no GIO: {binary}")
+        if b"PGS_TEST_" in binary.read_bytes():
+            sys.exit(f"Test hooks in release settings component: {binary}")
         if binary == daemon and ("libcjson.so" not in elf or any(x in elf for x in ("libpgs_core", "libdrm", "liblvgl"))):
             sys.exit("Unexpected daemon dependencies")
     names = [t["name"].removeprefix("pgs_") for t in apps]

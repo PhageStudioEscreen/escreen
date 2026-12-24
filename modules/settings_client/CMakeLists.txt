@@ -1,4 +1,4 @@
-add_library(pgs_settings_wire STATIC preferences.c wire.c)
+add_library(pgs_settings_wire STATIC preferences.c wire.c keyboard_wire.c)
 target_include_directories(pgs_settings_wire PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 if(STAGING_DIR)
     target_include_directories(pgs_settings_wire SYSTEM PUBLIC

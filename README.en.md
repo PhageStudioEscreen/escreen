@@ -149,12 +149,13 @@ Developers do not need the official private key. **Do not push test tags**; use 
 
 ## Source and documentation
 
-The detailed guides linked below are in Chinese.
+The [documentation index](docs/README.md) and detailed guides below are in Chinese.
 
 | Location | Contents |
 | --- | --- |
 | [apps/](apps/) · [Bundled apps](docs/apps.md) | Entry points, manifests, icons and resources; [settings architecture](docs/setting-architecture.md) |
-| [Device settings backend roadmap](docs/setting-device-plan.md) | System service, hardware dependencies and preference storage; [phase 1 implementation and acceptance criteria](docs/setting-device-phase1.md) · [phase 2 display and device information design](docs/setting-device-phase2.md) |
+| [Device settings roadmap](docs/setting-device/README.md) | [1 Service and preferences](docs/setting-device/phase1/README.md) · [2 Display and device info](docs/setting-device/phase2/README.md) · [3 Keyboard and shared battery](docs/setting-device/phase3/README.md) ([remaining board tests](docs/setting-device/phase3/README.md#现场补测清单)) |
+| Proposed device integrations (not implemented) | [4 WLAN](docs/setting-device/phase4/README.md) · [5 USB](docs/setting-device/phase5/README.md) · [6 Bluetooth](docs/setting-device/phase6/README.md) · [7 Audio and microphones](docs/setting-device/phase7/README.md) · [8 Language, time and power](docs/setting-device/phase8/README.md) |
 | [modules/](modules/) · [utils/](utils/) | D-Bus, back panel, image decoding, paths and transitions; [process and runtime architecture](docs/architecture.md) |
 | [cmake/](cmake/) · [Makefile](Makefile) | Build declarations, runtime profiles and install rules; [build guide](docs/build.md) |
 | [sim/](sim/) · [tools/](tools/) | Simulator, tests, packaging and release tools; [development notes](docs/dev-handoff.md) |

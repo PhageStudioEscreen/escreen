@@ -33,6 +33,12 @@ typedef struct
     GThread * info_reader;
     gint info_ready;
     unsigned elapsed;
+    GThread * keyboard_reader;
+    gint keyboard_ready;
+    keyboard_info_t pending_keyboard, local_keyboard;
+    uint64_t binding, reader_binding;
+    gint64 next_scan, next_battery, next_cache;
+    bool watched, visible;
 } device_t;
 
 static uint8_t from_wire(int field, uint32_t value)
@@ -47,7 +53,8 @@ static const char * display_notice(const pgs_display_t * s)
     if(!s->valid || !strcmp(s->status, "PreferencesOnly")) return "仅保存偏好 · 未控制屏幕";
     if(!strcmp(s->status, "Waiting")) return !strcmp(s->reason, "NotPrepared") ? "等待屏幕就绪" : "未找到匹配的屏幕";
     if(!strcmp(s->status, "Failed")) return "屏幕状态待核对";
-    if(!strcmp(s->reason, "NoWakeSource") || !strcmp(s->reason, "NoGuard") || !strcmp(s->reason, "NoForeground")) return "暂不能自动息屏";
+    if(!strcmp(s->reason, "NoWakeSource") || !strcmp(s->reason, "NoGuard") || !strcmp(s->reason, "NoForeground"))
+        return "暂不能自动息屏";
     if(!strcmp(s->reason, "SameLevel")) return "主亮度与变暗亮度同档";
     if(!s->can_dim && !s->can_off) return "仅控制主亮度 · 自动调节未启用";
     if(!s->can_off) return "自动息屏未启用";
@@ -140,6 +147,7 @@ static void close_device(settings_data_t * data)
     if(!d) return;
     pgs_settings_close(d->client);
     if(d->info_reader) g_thread_join(d->info_reader);
+    if(d->keyboard_reader) g_thread_join(d->keyboard_reader);
     free(d);
     data->preferences.context = NULL;
 }
@@ -229,12 +237,17 @@ static void receive(settings_data_t * data, const pgs_settings_event_t * e)
     pgs_settings_result_t result = e->result;
     if(!e->job && !external && result == PGS_SETTINGS_OK && d->committed.writable == s->writable &&
        d->committed.can_reset == s->can_reset && !strcmp(s->state, d->committed.state) &&
-       !strcmp(s->reason, d->committed.reason) &&
-       (d->committed.display.sequence != s->display.sequence ||
-        !pgs_display_equal(&d->committed.display, &s->display))) {
-        d->committed.display  = s->display;
-        data->display_notice  = display_notice(&s->display);
-        data->display_changed = true;
+       !strcmp(s->reason, d->committed.reason) && s->internal == d->committed.internal &&
+       !pref_diff(&d->committed.prefs, &s->prefs)) {
+        /* Runtime-only updates are not acknowledgements. In particular a
+         * coalesced display + keyboard change must update BOTH modules. */
+        if(!pgs_display_equal(&d->committed.display, &s->display)) {
+            data->display_notice  = display_notice(&s->display);
+            data->display_changed = true;
+        }
+        d->committed.display = s->display;
+        if(d->committed.keyboard.generation != s->keyboard.generation) d->binding++;
+        d->committed.keyboard = s->keyboard;
         return;
     }
     data->preferences_changed = true;
@@ -264,13 +277,122 @@ static void receive(settings_data_t * data, const pgs_settings_event_t * e)
     if(reset || new_epoch || (result != PGS_SETTINGS_OK && result != PGS_SETTINGS_INVALID) ||
        (external && (pref_diff(&d->committed.prefs, &s->prefs) & PREF_LEVELS)))
         data->dim_ratio = (display_dim_ratio_t){s->prefs.value[PREF_BRIGHTNESS], s->prefs.value[PREF_DIM]};
-    d->inflight  = 0;
+    d->inflight = 0;
+    if(new_epoch || d->committed.keyboard.generation != s->keyboard.generation) d->binding++;
     d->committed = *s;
     for(int i = 0; i < PREF_COUNT; i++)
         if(!(d->dirty & PREF_BIT(i))) d->draft.value[i] = s->prefs.value[i];
     data->preferences.notice = d->dirty && !data->preferences.failed ? "正在保存偏好…" : notice(s, result);
     if(data->preferences.failed && !data->preferences.notice) data->preferences.notice = "请核对当前偏好";
     project(data);
+}
+
+static gpointer read_keyboard_info(gpointer context)
+{
+    device_t * d = context;
+#ifdef SETTINGS_TEST
+    const char * root = g_getenv("PGS_TEST_ROOT");
+    if(root && *root) {
+        g_autofree char * sys = g_build_filename(root, "sys", NULL);
+        uart_hid_read(&d->pending_keyboard, sys);
+    }
+#else
+    uart_hid_read(&d->pending_keyboard, "/sys");
+#endif
+    g_atomic_int_set(&d->keyboard_ready, 1);
+    return NULL;
+}
+
+static const char * battery_status(const pgs_keyboard_t * k)
+{
+    if(!k->valid) return "暂无键盘数据";
+    if(!strcmp(k->link, "Absent") || !strcmp(k->link, "Waiting")) return "键盘未连接";
+    if(!strcmp(k->link, "Disabled")) return "键盘查询未启用";
+    if(!strcmp(k->link, "Unsupported")) return "键盘协议不支持";
+    if(!strcmp(k->link, "Ambiguous")) return "检测到多个键盘接口";
+    if(!strcmp(k->link, "Unavailable")) return "键盘暂不可用";
+    if(!strcmp(k->sample, "Stale")) return "电量数据已过期";
+    if(!strcmp(k->reason, "Timeout") || !strcmp(k->reason, "WriteError"))
+        return k->has_level ? "上次读数 · 查询超时" : "键盘查询超时";
+    return k->has_level ? NULL : "等待键盘上报电量";
+}
+
+static void poll_keyboard(settings_data_t * data, device_t * d)
+{
+    const pgs_snapshot_t * s = &d->committed;
+    const pgs_keyboard_t * k = &s->keyboard;
+    gint64 now               = g_get_monotonic_time();
+    bool recent              = *s->epoch && pgs_settings_recent(d->client);
+    bool visible             = data->battery_visible || data->keyboard_watched;
+    if(visible && (!d->visible || now >= d->next_cache)) {
+        d->next_cache = now + 5 * G_USEC_PER_SEC;
+        pgs_settings_refresh(d->client);
+    }
+    d->visible = visible;
+    if(!data->battery_watched)
+        d->next_battery = 0;
+    else if(!s->internal && recent && k->valid && now >= d->next_battery) {
+        pgs_settings_keyboard_refresh(d->client, s, PGS_KBD_BATTERY);
+        d->next_battery = now + 5 * G_USEC_PER_SEC;
+    }
+    bool fresh          = recent && k->valid && !s->internal && !strcmp(k->sample, "Fresh");
+    bool reported       = fresh && k->has_level;
+    unsigned level      = reported ? k->level : 0;
+    unsigned charge     = !fresh                           ? CHARGE_UNKNOWN
+                          : k->charge == PGS_CHARGE_ACTIVE ? CHARGE_ACTIVE
+                          : k->charge == PGS_CHARGE_IDLE   ? CHARGE_IDLE
+                                                           : CHARGE_UNKNOWN;
+    const char * notice = s->internal ? NULL : !recent ? "设置服务不可用" : battery_status(k);
+    if(data->battery.level_reported != reported || data->values[KEY_BATTERY_LEVEL].number != level ||
+       data->values[KEY_BATTERY_CHARGING].number != charge || data->battery_notice != notice) {
+        data->battery.level_reported              = reported;
+        data->values[KEY_BATTERY_LEVEL].number    = level;
+        data->values[KEY_BATTERY_CHARGING].number = charge;
+        data->battery_notice                      = notice;
+        data->battery_changed                     = true;
+    }
+
+    if(d->watched != data->keyboard_watched || (d->watched && d->reader_binding != d->binding)) {
+        if(d->watched != data->keyboard_watched) d->binding++;
+        d->watched             = data->keyboard_watched;
+        d->next_scan           = 0;
+        d->local_keyboard      = (keyboard_info_t){0};
+        data->keyboard_changed = true;
+    }
+    if(d->keyboard_reader && g_atomic_int_get(&d->keyboard_ready)) {
+        g_thread_join(d->keyboard_reader);
+        d->keyboard_reader = NULL;
+        g_atomic_int_set(&d->keyboard_ready, 0);
+        if(d->watched && d->reader_binding == d->binding) {
+            d->local_keyboard      = d->pending_keyboard;
+            data->keyboard_changed = true;
+        }
+    }
+    if(!d->watched) {
+        data->request_keyboard = false;
+        data->keyboard_info    = (keyboard_info_t){0};
+        return;
+    }
+    if(data->request_keyboard) {
+        pgs_settings_keyboard_refresh(d->client, s, PGS_KBD_DETAILS);
+        data->request_keyboard = false;
+        d->next_scan           = 0;
+    }
+    if(!d->keyboard_reader && now >= d->next_scan) {
+        d->reader_binding  = d->binding;
+        d->next_scan       = now + G_USEC_PER_SEC;
+        d->keyboard_reader = g_thread_new("keyboard-info", read_keyboard_info, d);
+    }
+    keyboard_info_t info = d->local_keyboard;
+    if(recent && k->valid && k->has_protocol && info.state == KBD_ENUMERATED && !strcmp(info.port, k->port) &&
+       !strcmp(info.instance, k->instance)) {
+        info.has_escreen_version = true;
+        info.escreen_version     = k->protocol;
+    }
+    if(data->keyboard_info.has_escreen_version != info.has_escreen_version ||
+       data->keyboard_info.escreen_version != info.escreen_version)
+        data->keyboard_changed = true;
+    data->keyboard_info = info;
 }
 
 static bool poll_device(settings_data_t * data, uint32_t elapsed)
@@ -282,13 +404,15 @@ static bool poll_device(settings_data_t * data, uint32_t elapsed)
     while(pgs_settings_poll(d->client, &e)) {
         receive(data, &e);
     }
+    poll_keyboard(data, d);
     if(d->dirty && !data->preferences.failed) {
         if(d->delay > elapsed)
             d->delay -= elapsed;
         else
             flush(data);
     }
-    return data->preferences_changed || data->display_changed || data->info_changed;
+    return data->preferences_changed || data->display_changed || data->info_changed || data->battery_changed ||
+           data->keyboard_changed;
 }
 
 static bool prepare_action(settings_data_t * data, setting_id_t action)
@@ -326,7 +450,6 @@ const settings_backend_t settings_default_backend = {
     .close          = close_device,
     .poll           = poll_device,
     .apps           = &platform_apps_backend,
-    .read_keyboard  = platform_read_keyboard,
     .prepare_action = prepare_action,
     .system_action  = system_action,
 };

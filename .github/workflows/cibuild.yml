@@ -28,9 +28,9 @@ jobs:
       - name: Analyze settings models and device backends without running them
         working-directory: apps/setting
         run: |
-          find src ../../utils/pgs_mount.c ../../utils/pgs_wake.c ../../modules/settings_client ../../services/settingsd/config ../../services/settingsd/display -name '*.c' ! -path 'src/ui/*' ! -name view.c ! -name pgs_app_setting.c -print0 |
+          find src ../keyboard/src/keyboard_batch.c ../keyboard/src/keyboard_hidraw.c ../../utils/pgs_mount.c ../../utils/pgs_wake.c ../../modules/settings_client ../../services/settingsd/config ../../services/settingsd/display ../../services/settingsd/keyboard -name '*.c' ! -path 'src/ui/*' ! -name view.c ! -name pgs_app_setting.c -print0 |
             xargs -0 -n 1 -P 4 gcc -std=gnu99 -Isrc -I../../utils -I../../modules/cjson \
-              -I../../modules/settings_client -I../../services/settingsd/config -I../../services/settingsd/display $(pkg-config --cflags gio-2.0) \
+              -I../../modules/settings_client -I../../services/settingsd/config -I../../services/settingsd/display -I../../services/settingsd/keyboard $(pkg-config --cflags gio-2.0) \
               -DPGS_SETTING_DEVICE_POWER=1 -Wall -Wextra -Werror -fanalyzer -c -o /dev/null
       - name: Check settings controllers and package fixtures with sanitizers
         run: |
@@ -46,7 +46,7 @@ jobs:
             -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer" \
             -DCMAKE_EXE_LINKER_FLAGS="-no-pie"
           gcc -std=gnu99 -Iutils -Iapps/setting/src -Imodules/cjson -Imodules/settings_client \
-            -Iservices/settingsd/config -Iservices/settingsd/display -I"$RUNNER_TEMP/settingsd" $(pkg-config --cflags gio-2.0) \
+            -Iservices/settingsd/config -Iservices/settingsd/display -Iservices/settingsd/keyboard -I"$RUNNER_TEMP/settingsd" $(pkg-config --cflags gio-2.0) \
             -Wall -Wextra -Werror -fanalyzer -c services/settingsd/dbus/server.c -o /dev/null
           cmake --build "$RUNNER_TEMP/settingsd" --parallel 4
           ctest --test-dir "$RUNNER_TEMP/settingsd" --output-on-failure --no-tests=error

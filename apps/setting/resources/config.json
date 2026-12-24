@@ -14,6 +14,7 @@
       }
     ]
   },
+  "keyboard": { "version": 1, "allow_queries": true },
   "battery": { "type": "shared" },
   "microphone": {
     "excluded_inputs": [

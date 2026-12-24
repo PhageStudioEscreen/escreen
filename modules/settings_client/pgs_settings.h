@@ -2,6 +2,7 @@
 
 #include "pgs_preferences.h"
 #include "pgs_display.h"
+#include "pgs_keyboard.h"
 
 /* Owned, trivially copyable snapshots/events. All I/O runs on a private
  * worker; a UI may poll from a thread with no GLib event loop. */
@@ -11,6 +12,7 @@ typedef struct
     char epoch[64];
     preferences_t prefs;
     pgs_display_t display;
+    pgs_keyboard_t keyboard;
     char state[24], source[16], reason[64];
     unsigned writable;
     bool can_reset, internal, has_values, policy_valid;
@@ -52,3 +54,7 @@ unsigned pgs_settings_apply(pgs_settings_t * client, const pgs_snapshot_t * base
                             unsigned fields);
 unsigned pgs_settings_reset(pgs_settings_t * client, const pgs_snapshot_t * base);
 void pgs_settings_close(pgs_settings_t * client);
+bool pgs_settings_recent(pgs_settings_t * client);
+/* Coalesced refresh hint, not a preference transaction. Only the latest
+ * snapshot of the same device/owner can authorize it. */
+void pgs_settings_keyboard_refresh(pgs_settings_t * client, const pgs_snapshot_t * base, pgs_keyboard_scope_t scope);

@@ -1,4 +1,5 @@
 #include "pgs_settings.h"
+#include "wire.h"
 #include "settings_model.h"
 #include "menus/display/display.h"
 #include "menus/display/dim/option.h"
@@ -70,7 +71,7 @@ static void exercise(void)
     pgs_settings_t * observer  = pgs_settings_open();
     pgs_settings_event_t event = next_event(observer);
     assert(event.snapshot.prefs.revision == 1);
-    assert(event.snapshot.display.valid && !strcmp(event.snapshot.display.status,"PreferencesOnly"));
+    assert(event.snapshot.display.valid && !strcmp(event.snapshot.display.status, "PreferencesOnly"));
     open_page(PAGE_DISPLAY);
     check_levels(65, 20);
     for(int i = 0; i < 3; i++) assert(settings_input(&m, NAV_LEFT));
@@ -151,11 +152,122 @@ static void exercise(void)
     m.backend->close(&m.data);
 }
 
+static void battery_during_edit(void)
+{
+    settings_init(&m);
+    wait_idle();
+    open_page(PAGE_DISPLAY);
+    check_levels(65, 20);
+    assert(display_set_level(&m, DISPLAY_BRIGHTNESS, 50));
+    check_levels(50, 15);
+    /* Pause the debounce clock while the independent hardware clock
+     * crosses a dim deadline and a different battery sample arrives. */
+    puts("draft");
+    fflush(stdout);
+    for(int i = 0; i < 1000 && settings_number(&m, KEY_BATTERY_LEVEL) != 72; i++) {
+        settings_tick(&m, 0);
+        usleep(5000);
+    }
+    assert(m.data.battery.level_reported && settings_number(&m, KEY_BATTERY_LEVEL) == 72);
+    assert(m.data.preferences.busy && !m.data.preferences.failed);
+    check_levels(50, 15);
+    settings_flush(&m);
+    wait_idle();
+    assert(!m.data.preferences.failed);
+    check_levels(50, 15);
+    assert(settings_input(&m, NAV_BACK));
+    open_page(PAGE_MORE);
+    assert(settings_select(&m, 3) && settings_input(&m, NAV_ENTER) && m.page == PAGE_SYSTEM);
+    assert(settings_input(&m, NAV_ENTER) && m.system.confirm == SYSTEM_CANCEL);
+    puts("confirm");
+    fflush(stdout);
+    for(int i = 0; i < 1000 && settings_number(&m, KEY_BATTERY_LEVEL) != 81; i++) {
+        settings_tick(&m, 5);
+        usleep(5000);
+    }
+    assert(settings_number(&m, KEY_BATTERY_LEVEL) == 81 && m.system.confirm == SYSTEM_CANCEL);
+    assert(settings_input(&m, NAV_RIGHT) && settings_input(&m, NAV_ENTER));
+    wait_idle();
+    assert(m.system.result == SYSTEM_DONE);
+    check_levels(65, 20);
+    assert(settings_number(&m, KEY_BATTERY_LEVEL) == 81);
+    m.backend->close(&m.data);
+}
+
+static void battery_projection(void)
+{
+    settings_init(&m);
+    wait_idle();
+    open_page(PAGE_BATTERY);
+    for(int i = 0; i < 600 && !m.data.battery.level_reported; i++) {
+        settings_tick(&m, 5);
+        usleep(5000);
+    }
+    char text[SETTINGS_SUMMARY_SIZE];
+    assert(!m.battery_internal && m.data.battery.level_reported);
+    assert(!strcmp(settings_summary(&m, text), "共享 · 约 80% · 状态未知"));
+    assert(!settings_can_edit(&m, KEY_BATTERY_SAVER));
+    settings_tick(&m, 5);
+    puts("battery ready");
+    fflush(stdout);
+    for(int i = 0; i < 600 && settings_number(&m, KEY_BATTERY_LEVEL) != 95; i++) {
+        settings_tick(&m, 5);
+        usleep(5000);
+    }
+    assert(!strcmp(settings_summary(&m, text), "共享 · 90% 以上 · 充电中"));
+    assert(settings_input(&m, NAV_BACK));
+    open_page(PAGE_KEYBOARD);
+    assert(settings_input(&m, NAV_ENTER));
+    for(int i = 0; i < 600 && !m.keyboard.info.has_escreen_version; i++) {
+        settings_tick(&m, 5);
+        usleep(5000);
+    }
+    assert(m.keyboard.info.has_escreen_version && m.keyboard.info.escreen_version == 1);
+    assert(settings_input(&m, NAV_RIGHT));
+    puts("battery updated");
+    fflush(stdout);
+    for(int i = 0; i < 600 && (m.data.battery.level_reported || m.keyboard.info.has_escreen_version); i++) {
+        settings_tick(&m, 5);
+        usleep(5000);
+    }
+    assert(!m.data.battery.level_reported && !m.keyboard.info.has_escreen_version);
+    assert(m.keyboard.page == KEYBOARD_LINK && !m.data.preferences.failed);
+    m.backend->close(&m.data);
+}
+
+static void burst(const char * epoch, uint64_t generation)
+{
+    g_autoptr(GDBusConnection) bus = settings_connect(NULL);
+    assert(bus);
+    unsigned sent = 0, denied = 0;
+    for(int i = 0; i < 24; i++) {
+        g_autoptr(GError) error = NULL;
+        g_autoptr(GVariant) reply =
+            g_dbus_connection_call_sync(bus, SETTINGS_BUS, SETTINGS_OBJECT, SETTINGS_BUS, "RequestKeyboardRefresh",
+                                        g_variant_new("(sts)", epoch, generation, "details"), G_VARIANT_TYPE("()"),
+                                        G_DBUS_CALL_FLAGS_NONE, 2000, NULL, &error);
+        if(reply)
+            sent++;
+        else {
+            g_autofree char * name = g_dbus_error_get_remote_error(error);
+            assert(name && !strcmp(name, SETTINGS_ERROR "NotReady"));
+            denied++;
+        }
+    }
+    assert(sent && denied);
+}
+
 int main(int argc, char ** argv)
 {
     assert(getenv("PGS_TEST_BUS_ADDRESS"));
     if(argc == 1)
         exercise();
+    else if(argc == 4 && !strcmp(argv[1], "burst"))
+        burst(argv[2], g_ascii_strtoull(argv[3], NULL, 10));
+    else if(!strcmp(argv[1], "mixed"))
+        battery_during_edit();
+    else if(!strcmp(argv[1], "battery"))
+        battery_projection();
     else if(!strcmp(argv[1], "restart")) {
         pgs_settings_t * c         = pgs_settings_open();
         pgs_settings_event_t first = next_event(c);

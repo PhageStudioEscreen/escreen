@@ -26,6 +26,7 @@ bool uart_hid_reports(keyboard_reports_t * reports, const uint8_t * data, size_t
     unsigned depth = 0, sp = 0, monitor_bits = 0;
     uint16_t bits[KBD_DIRECTIONS][256] = {0};
     unsigned via[KBD_DIRECTIONS] = {0}, screen[KBD_DIRECTIONS] = {0};
+    bool exact[KBD_DIRECTIONS] = {0};
     for(size_t i = 0; i < len;) {
         uint8_t tag = data[i++];
         unsigned n  = tag & 3;
@@ -98,8 +99,10 @@ bool uart_hid_reports(keyboard_reports_t * reports, const uint8_t * data, size_t
                    g.id == (dir == KBD_RX ? VIA_IN : VIA_OUT))
                     via[dir] = app.collection;
                 if(app.usage == 0xffa000a1 && usage == (dir == KBD_RX ? 0xffa000a2 : 0xffa000a3) &&
-                   g.id == (dir == KBD_RX ? ESCREEN_IN : ESCREEN_OUT) && g.count >= (dir == KBD_RX ? 3u : 1u))
+                   g.id == (dir == KBD_RX ? ESCREEN_IN : ESCREEN_OUT) && g.count >= (dir == KBD_RX ? 3u : 1u)) {
                     screen[dir] = app.collection;
+                    exact[dir]  = g.count == (dir == KBD_RX ? 32u : 22u) && value == 2;
+                }
                 break;
             }
         }
@@ -118,8 +121,10 @@ bool uart_hid_reports(keyboard_reports_t * reports, const uint8_t * data, size_t
     if(!out.bytes[KBD_RX]) return false;
     out.supported[KBD_VIA]     = via[KBD_RX] && via[KBD_RX] == via[KBD_TX];
     out.supported[KBD_ESCREEN] = screen[KBD_RX] && screen[KBD_RX] == screen[KBD_TX];
-    out.monitor_input          = monitor_bits && bits[KBD_RX][ESCREEN_REPORT_ID_MONITOR_INPUT] == monitor_bits;
-    out.known                  = true;
-    *reports                   = out;
+    out.query_v1 = out.supported[KBD_ESCREEN] && exact[KBD_RX] && exact[KBD_TX] && bits[KBD_RX][ESCREEN_IN] == 32 * 8 &&
+                   bits[KBD_TX][ESCREEN_OUT] == 22 * 8;
+    out.monitor_input = monitor_bits && bits[KBD_RX][ESCREEN_REPORT_ID_MONITOR_INPUT] == monitor_bits;
+    out.known         = true;
+    *reports          = out;
     return true;
 }

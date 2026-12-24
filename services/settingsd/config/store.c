@@ -186,6 +186,10 @@ static void hardware(store_t * s, int dir)
     if(read_file(dir, "hardware.json", &text) != VALID) return;
     cJSON * root = config_json(text);
     if(root) {
+        const cJSON * keyboard = cJSON_GetObjectItemCaseSensitive(root, "keyboard");
+        const cJSON * version  = cJSON_GetObjectItemCaseSensitive(keyboard, "version");
+        s->keyboard_queries    = cJSON_IsObject(keyboard) && cJSON_IsNumber(version) && version->valuedouble == 1 &&
+                              cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(keyboard, "allow_queries"));
         s->panel    = panel_rule(root, model);
         s->internal = battery_internal_config(text, model);
         mic_filter_parse(&s->mic, text, model);

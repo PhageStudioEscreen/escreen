@@ -16,7 +16,11 @@ struct pgs_settings
     GCancellable * cancel;
     GAsyncQueue *requests, *events;
     unsigned serial, pending;
-    gint refresh;
+    gint refresh, last_success;
+    GMutex hint_lock;
+    unsigned hints;
+    uint64_t hint_generation;
+    char hint_epoch[64], unsupported_epoch[64];
     /* Worker only */
     GDBusConnection * bus;
     char * owner;
@@ -70,6 +74,7 @@ static bool parse_snapshot(GVariant * reply, pgs_snapshot_t * out)
     out->internal     = internal;
     out->policy_valid = policy;
     display_unpack(caps, &out->display);
+    keyboard_unpack(caps, &out->keyboard);
     return true;
 }
 
@@ -117,11 +122,18 @@ static pgs_settings_result_t read_snapshot(pgs_settings_t * c, pgs_snapshot_t * 
     g_autofree char * current = owner(c);
     if(g_strcmp0(current, c->owner)) return PGS_SETTINGS_OFFLINE;
     if(!parse_snapshot(reply, snapshot)) return PGS_SETTINGS_INCOMPATIBLE;
+    /* A successful, unchanged read is not a notification, but is proof
+     * of reachability independent of the battery sample deadline. */
+    g_atomic_int_set(&c->last_success, (gint)(g_get_monotonic_time() / 1000));
     if(!strcmp(c->last.epoch, snapshot->epoch)) {
-        if(snapshot->prefs.revision < c->last.prefs.revision)
-            *snapshot = c->last;
-        else if(snapshot->display.valid && snapshot->display.sequence < c->last.display.sequence)
-            snapshot->display = c->last.display;
+        pgs_display_t display   = snapshot->display;
+        pgs_keyboard_t keyboard = snapshot->keyboard;
+        if(snapshot->prefs.revision < c->last.prefs.revision) *snapshot = c->last;
+        snapshot->display  = display.valid && display.sequence < c->last.display.sequence ? c->last.display : display;
+        snapshot->keyboard = keyboard.valid && (keyboard.sequence < c->last.keyboard.sequence ||
+                                                keyboard.generation < c->last.keyboard.generation)
+                                 ? c->last.keyboard
+                                 : keyboard;
     }
     return PGS_SETTINGS_OK;
 }
@@ -146,6 +158,7 @@ static bool same_snapshot(const pgs_snapshot_t * a, const pgs_snapshot_t * b)
        strcmp(a->reason, b->reason) || a->prefs.revision != b->prefs.revision || pref_diff(&a->prefs, &b->prefs) ||
        a->writable != b->writable || a->can_reset != b->can_reset || a->internal != b->internal ||
        a->has_values != b->has_values || a->policy_valid != b->policy_valid || a->excluded_count != b->excluded_count ||
+       a->keyboard.sequence != b->keyboard.sequence || !pgs_keyboard_equal(&a->keyboard, &b->keyboard) ||
        a->display.sequence != b->display.sequence || !pgs_display_equal(&a->display, &b->display))
         return false;
     for(unsigned i = 0; i < a->excluded_count; i++)
@@ -194,6 +207,46 @@ static gboolean retry(gpointer data)
     return G_SOURCE_CONTINUE;
 }
 
+void pgs_settings_keyboard_refresh(pgs_settings_t * c, const pgs_snapshot_t * base, pgs_keyboard_scope_t scope)
+{
+    if(!c || !base || !base->keyboard.valid || !keyboard_scope_name(scope)) return;
+    g_mutex_lock(&c->hint_lock);
+    if(strcmp(c->hint_epoch, base->epoch) || c->hint_generation != base->keyboard.generation) {
+        c->hints = 0;
+        g_strlcpy(c->hint_epoch, base->epoch, sizeof(c->hint_epoch));
+        c->hint_generation = base->keyboard.generation;
+    }
+    c->hints |= 1u << scope;
+    g_mutex_unlock(&c->hint_lock);
+    g_main_context_wakeup(c->context);
+}
+
+/* Never turn an optional hint into a preference job or an offline event. */
+static bool send_hint(pgs_settings_t * c)
+{
+    g_mutex_lock(&c->hint_lock);
+    if(!c->bus || !c->owner || !c->last.keyboard.valid || strcmp(c->last.epoch, c->hint_epoch) ||
+       !strcmp(c->unsupported_epoch, c->hint_epoch) || c->last.keyboard.generation != c->hint_generation)
+        c->hints = 0;
+    if(!c->hints) {
+        g_mutex_unlock(&c->hint_lock);
+        return false;
+    }
+    unsigned i = 0;
+    while(!(c->hints & (1u << i))) i++;
+    c->hints &= ~(1u << i);
+    bool more = c->hints != 0;
+    g_mutex_unlock(&c->hint_lock);
+    g_autoptr(GError) error    = NULL;
+    g_autoptr(GVariant) result = g_dbus_connection_call_sync(
+        c->bus, c->owner, SETTINGS_OBJECT, SETTINGS_BUS, "RequestKeyboardRefresh",
+        g_variant_new("(sts)", c->last.epoch, c->last.keyboard.generation, keyboard_scope_name(i)),
+        G_VARIANT_TYPE("()"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 500, c->cancel, &error);
+    if(!result && g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD))
+        g_strlcpy(c->unsupported_epoch, c->last.epoch, sizeof(c->unsupported_epoch));
+    return more;
+}
+
 static gpointer worker(gpointer data)
 {
     pgs_settings_t * c = data;
@@ -215,6 +268,8 @@ static gpointer worker(gpointer data)
         }
         request_t * r = g_async_queue_try_pop(c->requests);
         if(g_atomic_int_compare_and_exchange(&c->refresh, 1, 0) || r) update(c, r);
+        /* Writes always take priority. Drain pending hints before sleeping. */
+        bool more = r != NULL || send_hint(c);
         g_free(r);
         if(c->bus && g_dbus_connection_is_closed(c->bus)) {
             g_dbus_connection_signal_unsubscribe(c->bus, names);
@@ -224,7 +279,8 @@ static gpointer worker(gpointer data)
             g_atomic_int_set(&c->refresh, 1);
         }
         if(!g_cancellable_is_cancelled(c->cancel))
-            g_main_context_iteration(c->context, !g_atomic_int_get(&c->refresh) && !g_async_queue_length(c->requests));
+            g_main_context_iteration(c->context,
+                                     !more && !g_atomic_int_get(&c->refresh) && !g_async_queue_length(c->requests));
     }
     if(c->bus) {
         g_dbus_connection_signal_unsubscribe(c->bus, names);
@@ -243,13 +299,19 @@ static gpointer worker(gpointer data)
 pgs_settings_t * pgs_settings_open(void)
 {
     pgs_settings_t * c = g_new0(pgs_settings_t, 1);
-    c->context         = g_main_context_new();
-    c->requests        = g_async_queue_new_full(g_free);
-    c->events          = g_async_queue_new_full(g_free);
-    c->cancel          = g_cancellable_new();
-    c->refresh         = 1;
-    c->thread          = g_thread_new("settings", worker, c);
+    g_mutex_init(&c->hint_lock);
+    c->context  = g_main_context_new();
+    c->requests = g_async_queue_new_full(g_free);
+    c->events   = g_async_queue_new_full(g_free);
+    c->cancel   = g_cancellable_new();
+    c->refresh  = 1;
+    c->thread   = g_thread_new("settings", worker, c);
     return c;
+}
+
+bool pgs_settings_recent(pgs_settings_t * c)
+{
+    return c && (guint)(g_get_monotonic_time() / 1000) - (guint)g_atomic_int_get(&c->last_success) < 10000;
 }
 
 void pgs_settings_refresh(pgs_settings_t * c)
@@ -303,5 +365,6 @@ void pgs_settings_close(pgs_settings_t * c)
     g_async_queue_unref(c->requests);
     g_async_queue_unref(c->events);
     g_main_context_unref(c->context);
+    g_mutex_clear(&c->hint_lock);
     g_free(c);
 }

@@ -3,7 +3,9 @@
 本文汇总近期迭代(菜单 UI、网络状态角标、PC 模拟器调试)中踩过的坑与已验证的
 工作流。**新开发任务开始时先读完本页**，区分已验证结论和待验证假设。
 
-> 实板设置后端：[八阶段开发计划](setting-device-plan.md) · [第一阶段实现和验收记录](setting-device-phase1.md#验收记录)。单独升级应用不会安装系统服务。
+> 实板设置后端：[八阶段开发计划](setting-device/README.md) · [第一阶段偏好服务](setting-device/phase1/verification.md#验收记录) · [第二阶段显示与本机信息验收](setting-device/phase2/evidence.md#第二阶段验收复核) · [第三阶段键盘与共享电池实现及验证](setting-device/phase3/README.md)。单独升级应用不会安装系统服务。
+>
+> 接续开发：先核对[第三阶段剩余现场项](setting-device/phase3/README.md#现场补测清单)，再按[后续共用契约](setting-device/contracts.md#6-后续阶段共用契约)分别查看 [WLAN](setting-device/phase4/README.md)、[USB](setting-device/phase5/README.md)、[蓝牙](setting-device/phase6/README.md)、[音频](setting-device/phase7/README.md)、[语言、时间与电源](setting-device/phase8/README.md)。这五篇是开发设计，不是板端操作说明。
 
 ## 内核改动硬性限制
 
@@ -13,7 +15,7 @@
 2. **先说明必要性。** 给出问题定位和现有接口或用户态方案不能满足要求的原因。原版已满足需求或证据不足时，保留原状；不得为验证猜想顺手改驱动、改初始化表或加私有接口。
 3. **改前明确提示，改后逐项交代。** 用 **【内核改动】** 单列涉及的文件、机型、行为变化、依据、风险、验证和回退办法，不混在应用更新里。只改必要范围；按相同条件复测，列明结果、未验证项和保留或撤回的结论。分别说明源码差异、产物重建和是否刷写，不把本地构建说成板端生效。回退时核对原有差异，不能覆盖无关工作。
 
-示例：[设置第一、二阶段内核复核](setting-device-phase2.md#内核改动复核)。通过既有 sysfs 接口进行受控验证，不等于修改内核。
+示例：[设置第一、二阶段内核复核](setting-device/phase2/hardware.md#内核改动复核)。通过既有 sysfs 接口进行受控验证，不等于修改内核。
 
 ## 1. 构建与模拟器(最常见的坑)
 

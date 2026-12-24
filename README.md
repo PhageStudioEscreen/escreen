@@ -150,10 +150,13 @@ make sim-status
 
 ## 代码与文档
 
+[文档目录](docs/README.md) · [实板设置八阶段索引](docs/setting-device/README.md#2-八个阶段与验收目标)
+
 | 位置 | 内容 |
 | --- | --- |
 | [apps/](apps/) · [内置应用](docs/apps.md) | 应用入口、清单、图标和资源；[设置应用架构](docs/setting-architecture.md) |
-| [实板设置后端开发计划](docs/setting-device-plan.md) | 系统服务、硬件依赖和配置归属；[第一阶段实施与验收](docs/setting-device-phase1.md) · [第二阶段显示与本机信息设计](docs/setting-device-phase2.md) |
+| [实板设置后端开发计划](docs/setting-device/README.md) | [1 服务与偏好](docs/setting-device/phase1/README.md) · [2 显示与本机信息](docs/setting-device/phase2/README.md) · [3 键盘与共享电池](docs/setting-device/phase3/README.md)（[待补实测](docs/setting-device/phase3/README.md#现场补测清单)） |
+| 后续实板设计（尚未接通） | [4 WLAN](docs/setting-device/phase4/README.md) · [5 USB](docs/setting-device/phase5/README.md) · [6 蓝牙](docs/setting-device/phase6/README.md) · [7 音频与麦克风](docs/setting-device/phase7/README.md) · [8 语言、时间与电源](docs/setting-device/phase8/README.md) |
 | [modules/](modules/) · [utils/](utils/) | D-Bus、返回面板、图片解码、路径和转场；[进程与运行库架构](docs/architecture.md) |
 | [cmake/](cmake/) · [Makefile](Makefile) | 构建声明、运行库分组和安装规则；[构建指南](docs/build.md) |
 | [sim/](sim/) · [tools/](tools/) | 模拟器、测试、打包和发布工具；[开发交接备忘](docs/dev-handoff.md) |

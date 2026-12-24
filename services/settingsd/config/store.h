@@ -11,7 +11,7 @@ typedef struct
     preferences_t current;
     store_state_t state;
     const char *source, *reason;
-    bool internal, readonly;
+    bool internal, readonly, keyboard_queries;
     mic_filter_t mic;
     panel_rule_t panel;
     uint64_t mount;
