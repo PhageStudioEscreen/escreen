@@ -34,6 +34,21 @@ tools/escreen device status "${TARGET[@]}" --json
 
 成功时检查 `result.station`、`system`、`board`、`program_id`、`scope` 与 `adb=online`。仅在确实需要且 `can_query_version=true` 时运行 `tools/escreen device version "${TARGET[@]}" --json`。它会消耗一次授权，即使超时也不要自动重试。
 
+## 键盘屏幕单次截图
+
+开发版 CLI 0.2.0：在接板端批准独立的 `screen` 程序申请，再为每张图核对一次。前面的 `TARGET` 必须来自这条授权，`device status` 需返回 `can_request_screen=true`。已有 `read`、`version` 或 `files` 授权都不能截图。缺少交叉编译 SDK 不影响运行截图命令。
+
+- **只在 BoardDuet 网页预览**：独立账户在本工程保持运行 `rkctl-remote web serve --program "$HANDLE" --board="$BOARD" --project EScreen`。网页检查设备后再申请一张，接板人确认图片去向。网页保留会话使用 `--inline`，不自动写文件或发送给 AI。
+- **明确授权编译程序 / Agent 保存**：在编译账户下执行以下命令，请接板人核对请求号。最长等待 120 秒。不要打印像素数据、改用通用 Shell 或复用旧图。
+
+```bash
+REQUEST_ID=$(python3 -c 'import uuid; print(uuid.uuid4().hex)')
+tools/escreen device screenshot "${TARGET[@]}" --request-id "$REQUEST_ID" \
+  --out "./screen-$REQUEST_ID.png" --json
+```
+
+两种方式都由同一编译账户处理原始像素。接板端用固定 ADB 操作读取当前活动 DRM 单层全屏帧，需要板上已有 Python 3 和读取该帧的权限。CLI 核对申请、接收方、长度、摘要、像素格式及行跨度。[显示初始化](../../utils/pgs_lvgl_base.c)使用 `LV_DISPLAY_ROTATION_270`，实际扫描坐标为 `(239 - y, x)`。[截图转换](../../tools/escreen_cli/screenshot.py)从 240 × 536 线性 XR24 或 RG16 生成正向 536 × 240 RGB PNG。命令行仅在全部检查成功后创建新文件，不覆盖；结果见 `result.screenshot` 和 `artifacts`。不代表面板亮度或光学输出正常。
+
 ## 单应用构建与暂存
 
 在**可信构建环境**中，用已有的独立测试源密钥签名。不要使用正式密钥做测试，也不要把签名私钥交给受限程序账户。
@@ -68,7 +83,10 @@ tools/escreen device fetch result.bin --out ./received.bin "${TARGET[@]}" \
 | `WORKSTATION_INCOMPATIBLE` / `BAD_REPLY` | 核对两端版本及回执，不降级到其他入口 |
 | `WRONG_STATION` / `WRONG_BOARD` / `WRONG_GRANT` | 核对原申请的站点、别名和接收账户 |
 | `ADB_OFFLINE` / `NOT_BOUND` | 在接板端检查键盘连接、USB HUB 与绑定 |
+| `SCREEN_REJECTED` / `SCREEN_EXPIRED` | 本次请求结束，不自动重试 |
+| `FRAME_BUSY` / `FRAME_LAYERS` | 等待显示切换结束，确认仅有一个全屏图层 |
+| `FRAME_PERMISSION` / `FRAME_UNAVAILABLE` | 核对固件、显示状态和设备读取权限，不提权 |
 | `BAD_PACKAGE` / `OUTPUT_EXISTS` | 核对签名来源或另选新输出，不覆盖原文件 |
 | `RESULT_UNKNOWN` / `TIMEOUT` | 保留原请求号，查回执和实物，不自动重放 |
 
-本仓库离线测试：`python3 -B -m unittest -v tools.tests.test_escreen_cli`。跨仓联调见配套 BoardDuet 的贡献指南。当前未实现网页业务调度、截图采集或远程安装。
+本仓库离线测试：`python3 -B -m unittest -v tools.tests.test_escreen_cli tools.tests.test_screenshot`。跨仓联调见配套 BoardDuet 的贡献指南。单次截图已通过合成帧测试，仍需配套固件和实板验收；未实现远程安装。

@@ -8,11 +8,18 @@ import sys
 import tempfile
 
 from pgs_pkg import formats
-from . import CommandError, check
+from . import CommandError, check, screenshot
 from .project import host_env, snapshot
 
 
 HINTS = {
+    "SCREEN_REJECTED": "接板人拒绝了本次截图，未取帧",
+    "SCREEN_EXPIRED": "本次截图已过期，请重新申请",
+    "FRAME_PERMISSION": "设备不允许读取当前显示帧，请核对固件和设备权限",
+    "FRAME_BUSY": "画面正在切换，等画面稳定后再申请",
+    "FRAME_LAYERS": "检测到多图层，未返回不完整的截图",
+    "FRAME_MODE": "显示模式或像素格式暂不支持",
+    "FRAME_UNAVAILABLE": "设备未提供可读的 DRM 显示帧，请核对屏幕和固件",
     "PENDING_APPROVAL": "请在接键盘的电脑核对程序申请",
     "GRANT_EXPIRED": "入口已失效，请核对连接后重新申请，不能改用原配对",
     "WRONG_ACCOUNT": "请在接板人批准的独立 Linux 账户下运行",
@@ -49,6 +56,11 @@ class Device:
                   "BAD_REQUEST_ID", "请提供 1–128 位的唯一请求号")
         if hasattr(args, "timeout"):
             check(1 <= args.timeout <= 300, "BAD_TIMEOUT", "等待时间应为 1–300 秒")
+        if args.operation == "screenshot":
+            check(args.timeout <= 120, "BAD_TIMEOUT", "截图确认最长等待 120 秒")
+            web = re.fullmatch(r"pgsweb-[0-9a-f]{32}", session)
+            check(bool(web) == args.inline and (not web or session == "pgsweb-" + args.request_id),
+                  "BAD_TARGET", "网页回传仅限对应的工作台请求，程序截图请指定 --out")
         script = os.environ.get("PGS_RKCTL_REMOTE")
         if script is None:
             script = shutil.which("rkctl-remote") or str(Path.home()/".local/bin/rkctl-remote")
@@ -103,7 +115,7 @@ class Device:
               and profile.get("storage") == "eMMC", "UNSUPPORTED_PROFILE", "当前仅支持 ESCREEN 1.91‘ eMMC 设备档案")
         allowed = info.get("capabilities")
         protocol(isinstance(allowed, list) and all(isinstance(item, str) for item in allowed)
-                 and "devices.list" in allowed and grant.get("scope") in ("read", "version", "propose", "files"))
+                 and "devices.list" in allowed and grant.get("scope") in ("read", "version", "propose", "files", "screen"))
         self.target = workspace.get("adb")
         check(isinstance(self.target, str) and self.target, "NOT_BOUND", "请在接板电脑上绑定 ADB 设备")
         self.allowed = set(allowed)
@@ -117,6 +129,8 @@ class Device:
         return dict(station=self.args.station, system=info["system"], board=self.args.board,
                     model=profile["model"], scope=grant["scope"], session=self.session, program_id=self.grant,
                     can_query_version=grant["scope"] == "version" and not self.used and "adb.version" in allowed,
+                    can_request_screen=caps.get("screen") == 1 and grant["scope"] == "screen"
+                    and {"screen.request", "screen.take"} <= self.allowed,
                     can_request_files=self.files)
 
     def online(self):
@@ -198,6 +212,8 @@ class Device:
         result["adb"] = "online"
         if args.operation == "status":
             return result, []
+        if args.operation == "screenshot":
+            return screenshot.capture(self, result)
         if args.operation == "version":
             check(not self.used, "ALREADY_USED", HINTS["ALREADY_USED"])
             check(result["can_query_version"], "DENIED", "需要未使用的单次版本授权，不会改用 Shell")

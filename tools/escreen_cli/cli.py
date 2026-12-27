@@ -46,6 +46,7 @@ def parse(argv):
     device = commands.add_parser("device", help="检查设备、查询版本、传输文件及核对回执")
     actions = device.add_subparsers(dest="operation", required=True)
     for name, help_text in (("status", "只读核对目标和在线状态"), ("version", "消耗一次内核版本授权"),
+                            ("screenshot", "申请单次实机截图，接板人批准后生成正向 PNG"),
                             ("stage", "验签并暂存一个应用包，不安装"), ("fetch", "取回交换目录中的一个文件"),
                             ("receipt", "只查询原文件请求，不执行写入")):
         op = actions.add_parser(name, help=help_text)
@@ -53,8 +54,13 @@ def parse(argv):
         op.add_argument("--board", required=True, action=Once, help="接板端保存的板卡别名")
         op.add_argument("--program", required=True, action=Once, help="已批准的程序入口 UID:ID")
         op.add_argument("--session", action=Once, help="固定的业务会话名，默认 pgs")
-        if name in ("stage", "fetch", "receipt"):
+        if name in ("stage", "fetch", "receipt", "screenshot"):
             op.add_argument("--request-id", required=True, action=Once)
+        if name == "screenshot":
+            dest = op.add_mutually_exclusive_group(required=True)
+            dest.add_argument("--out", type=Path, action=Once, help="编译端新 PNG 文件，不覆盖")
+            dest.add_argument("--inline", action="store_true", help="仅供已批准的网页会话回传 PNG")
+            op.add_argument("--timeout", type=int, default=120, help="等待单次批准的秒数，1–120")
         if name in ("stage", "fetch"):
             op.add_argument("--submit-only", action="store_true", help="只交付申请，不等待确认或传输")
             op.add_argument("--timeout", type=int, default=120, help="等待秒数，1–300")
@@ -66,6 +72,8 @@ def parse(argv):
             op.add_argument("--out", type=Path, required=True, action=Once, help="本地新文件，不覆盖")
             op.add_argument("--max-bytes", type=int, default=16*1024**2)
     args = parser.parse_args(argv)
+    if getattr(args, "inline", False) and not args.json:
+        parser.error("网页回传需要 JSON")
     if bool(args.version) == bool(args.command):
         parser.error("请选择一个操作")
     return args
@@ -76,7 +84,7 @@ def execute(args):
         return {"version": VERSION}, []
     if args.command == "capabilities":
         return dict(target=TARGET, commands=["doctor --device", "package", "device status", "device version",
-                                             "device stage", "device fetch", "device receipt"],
+                                             "device stage", "device fetch", "device receipt", "device screenshot"],
                     transport="boardduet.program.v1", package_manager="pgs-pkg"), []
     if args.command == "doctor":
         return doctor(), []
@@ -101,6 +109,8 @@ def show(result, args):
             print(f"ADB 在线 · 预期型号 {result['model']} · 授权范围 {result['scope']}")
         elif args.operation == "version":
             print("设备内核：" + result["kernel"])
+        elif args.operation == "screenshot":
+            print("实机截图 536 × 240 · " + result["screenshot"]["sha256"])
         else:
             row = result["transfer"]
             print(f"文件请求 {row['request_id']} · {row['state']} · 未执行安装")
