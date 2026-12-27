@@ -184,7 +184,7 @@ class Packages:
             sync_dir(self.apps)
             sync_dir(self.services)
 
-    def rollback(self, app, *, expected=None):
+    def rollback_info(self, app, *, expected=None):
         current = self.installed(app)
         require(current, "not installed")
         previous = self.apps / (".previous-" + app)
@@ -197,7 +197,11 @@ class Packages:
             require(expected == f"{app}:{current['version']}:{info['version']}", "rollback versions changed")
         check_bundle(previous, info, legacy_id=app)
         require(self.has_runtime(info["dependencies"]["pgs_core"]), "missing rollback dependency")
+        return info
+
+    def rollback(self, app, *, expected=None):
+        info = self.rollback_info(app, expected=expected)
         self.register(app)
-        exchange(previous, self.apps / app)
+        exchange(self.apps / (".previous-" + app), self.apps / app)
         sync_dir(self.apps)
         return info["version"]

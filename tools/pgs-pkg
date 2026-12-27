@@ -20,6 +20,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path("/"), help="test rootfs (default: live EScreen)")
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("deploy", help="one bounded offline deployment request on stdin")
     sources = commands.add_parser("source", help="manage trusted publishers").add_subparsers(dest="action", required=True)
     sources.add_parser("list")
     add = sources.add_parser("add")
@@ -92,6 +93,9 @@ def main():
             parser.error("--key is only valid with a local .pgsapp file")
     if args.root.resolve() == Path("/"):
         os.environ["PATH"] = "/usr/bin:/bin"
+    if args.command == "deploy":
+        from pgs_pkg.deployment import main as deploy
+        return deploy(args.root)
     if args.command in ("refresh", "download", "scan-local") or getattr(args,"action",None) == "inspect-github":
         # Let the context managers discard partial downloads before exiting.
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(130))

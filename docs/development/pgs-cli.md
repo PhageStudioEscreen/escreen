@@ -73,6 +73,28 @@ tools/escreen device fetch result.bin --out ./received.bin "${TARGET[@]}" \
 - `fetch` 只取回 `/tmp/boardduet/` 中已有的单个文件，不采集屏幕。只填写文件名。结果经过长度和 SHA-256 校验才发布到新的本机文件。文件交换不覆盖已有目标。
 - 两者都由接板人逐笔确认。默认等待 120 秒，可用 `--timeout 1…300` 调整。只提交申请加 `--submit-only`；接板人批准后，使用完全相同的参数及请求号去掉此选项开始传输。未收到写入结果时，只查 `receipt`，不要更换请求号或重发。授权失效后由接板人按原号查询。
 
+## 单应用部署
+
+开发版 CLI 0.3.0。需要支持 `deploy=1` 的独立程序客户端、两端新版工作台、提供 `pgs-pkg deploy` 的设备固件。启动还需配套菜单。仅更新工作台并不会升级固件。安装时请先用单独的 `files` 授权暂存应用；设备需要但尚未安装或缓存的配套运行库也应单独获准传输，文件名要与签名清单一致。不要让接板人自动信任随包附带的公钥。
+
+用已获准的 **deploy** 入口重设 `TARGET`。用户只在网页操作时保持项目接入，由网页提交；用户要求程序代为提交时，按下面的顺序执行。
+
+```bash
+TARGET=(--station "$STATION" --program "$HANDLE" --board "$BOARD" --session build-a)
+tools/escreen device deploy-list "${TARGET[@]}" --json
+# 选择 result.deployment.items 中的一项，把完整 pick 原样保存在 PICK
+tools/escreen device deploy-plan "${TARGET[@]}" --pick "$PICK" --json
+REQUEST_ID=$(python3 -c 'import uuid; print(uuid.uuid4().hex)')
+tools/escreen device deploy "${TARGET[@]}" --pick "$PICK" --request-id "$REQUEST_ID" --json
+tools/escreen device deploy-receipt "${TARGET[@]}" --request-id "$REQUEST_ID" --json
+```
+
+- `install:<sha256>` 只处理设备交换目录内同摘要的内嵌签名包。使用设备已启用的软件源和应用范围，检查平台、精确运行库、空间及版本。相同版本不同内容拒绝覆盖。设备锁内重新核对方案，复用现有[安装器](../../tools/pgs_pkg/install.py)进行解包、ELF 校验、原子切换与备份，安装后不自动启动。
+- `rollback:<应用 ID>` 仅切换回设备上的上一个版本。核对回滚目录、当前目录和运行库。降级或覆盖回滚备份需要明确确认；不会回滚用户数据。
+- `launch:<应用 ID>` 只对已安装的应用发起前台交接，不支持菜单自身。由[设备菜单](../../apps/menu/src/launch.c)的本机 Unix 套接字接收限时请求，核对本机身份和已安装的可执行文件，再通过已有会话 D-Bus 激活应用。没有配套菜单时停止，不直接在 ADB 会话执行应用。[设备端](../../tools/pgs_pkg/launch.py)核对进程可执行文件与显示设备，`running` 不是像素、亮度或长期稳定性证明。
+
+列表和预检不提交申请。`deploy` 只提交方案，由接板人逐次确认；`result.deployment.state` 为 `pending` 时不能判断成功。只有 `succeeded` 才可核对 `verified=installed` 或 `running`。查询仍使用原授权和会话；中断、超时或 `unknown` 只查原请求，不换号重发。不要用文件回执推断安装结果。
+
 ## 机器接口与错误
 
 加 `--json` 时标准输出为单个对象，包含 `v=1`、`cli=escreen`、`version`、`status`、`errors`、`result`、`artifacts`。成功退出 0，输入、环境、授权或协议错误退出 2，用户中断退出 130。失败时查看 `errors[0].code` 和 `hint`。查询或提交成功不等于传输成功，须核对 `result.transfer.state`；`succeeded` 也不代表应用已安装。
@@ -87,6 +109,9 @@ tools/escreen device fetch result.bin --out ./received.bin "${TARGET[@]}" \
 | `FRAME_BUSY` / `FRAME_LAYERS` | 等待显示切换结束，确认仅有一个全屏图层 |
 | `FRAME_PERMISSION` / `FRAME_UNAVAILABLE` | 核对固件、显示状态和设备读取权限，不提权 |
 | `BAD_PACKAGE` / `OUTPUT_EXISTS` | 核对签名来源或另选新输出，不覆盖原文件 |
+| `PKG_UNAVAILABLE` / `MENU_REQUIRED` | 核对设备包管理器及桌面版本，启动前返回桌面 |
+| `UNTRUSTED_SOURCE` / `MISSING_RUNTIME` | 核对设备已有来源及签名绑定的精确运行库，不传新密钥 |
+| `VERSION_CONFLICT` / `PLAN_CHANGED` | 核对版本及实际目录，重新预检，不用旧批准 |
 | `RESULT_UNKNOWN` / `TIMEOUT` | 保留原请求号，查回执和实物，不自动重放 |
 
-本仓库离线测试：`python3 -B -m unittest -v tools.tests.test_escreen_cli tools.tests.test_screenshot`。跨仓联调见配套 BoardDuet 的贡献指南。单次截图已通过合成帧测试，仍需配套固件和实板验收；未实现远程安装。
+本仓库离线测试：`python3 -B -m unittest -v tools.tests.test_escreen_cli tools.tests.test_screenshot tools.tests.test_deployment`。跨仓联调见配套 BoardDuet 的贡献指南。单次截图与单应用部署已用合成帧和隔离目录测试，仍需配套固件和实板验收。

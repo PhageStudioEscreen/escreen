@@ -13,6 +13,18 @@ from .project import host_env, snapshot
 
 
 HINTS = {
+    "PKG_UNAVAILABLE": "请核对板端 pgs-pkg 是否提供 deploy，不回退到 Shell",
+    "UNTRUSTED_SOURCE": "请在设备上独立核对来源和指纹，不自动信任公钥",
+    "BAD_PACKAGE": "核对设备上的包签名、目标平台及内容",
+    "MISSING_RUNTIME": "请先备齐签名清单指定的精确版本运行库",
+    "NO_SPACE": "设备安装空间不足",
+    "ALREADY_INSTALLED": "设备已经安装相同的软件包",
+    "VERSION_CONFLICT": "同版本内容或来源不一致，请更改版本并重新打包",
+    "MENU_REQUIRED": "请返回支持单应用启动的设备桌面",
+    "APP_RUNNING": "该应用进程已经在运行，未发起第二次启动",
+    "NO_ROLLBACK": "没有可用的上一版本",
+    "DEPLOY_BUSY": "请先处理上一次部署申请",
+    "PLAN_CHANGED": "设备或候选内容已改变，请重新预检",
     "SCREEN_REJECTED": "接板人拒绝了本次截图，未取帧",
     "SCREEN_EXPIRED": "本次截图已过期，请重新申请",
     "FRAME_PERMISSION": "设备不允许读取当前显示帧，请核对固件和设备权限",
@@ -115,7 +127,7 @@ class Device:
               and profile.get("storage") == "eMMC", "UNSUPPORTED_PROFILE", "当前仅支持 ESCREEN 1.91‘ eMMC 设备档案")
         allowed = info.get("capabilities")
         protocol(isinstance(allowed, list) and all(isinstance(item, str) for item in allowed)
-                 and "devices.list" in allowed and grant.get("scope") in ("read", "version", "propose", "files", "screen"))
+                 and "devices.list" in allowed and grant.get("scope") in ("read", "version", "propose", "files", "screen", "deploy"))
         self.target = workspace.get("adb")
         check(isinstance(self.target, str) and self.target, "NOT_BOUND", "请在接板电脑上绑定 ADB 设备")
         self.allowed = set(allowed)
@@ -131,6 +143,8 @@ class Device:
                     can_query_version=grant["scope"] == "version" and not self.used and "adb.version" in allowed,
                     can_request_screen=caps.get("screen") == 1 and grant["scope"] == "screen"
                     and {"screen.request", "screen.take"} <= self.allowed,
+                    can_deploy=caps.get("deploy") == 1 and grant["scope"] == "deploy"
+                    and {"deploy.list", "deploy.plan", "deploy.submit", "deploy.receipt"} <= self.allowed,
                     can_request_files=self.files)
 
     def online(self):
@@ -202,9 +216,42 @@ class Device:
             os.link(copy, args.out)
             return receipt, [dict(file=args.out.name, bytes=receipt["size"], sha256=receipt["sha256"])]
 
+    def deployment(self, result):
+        args = self.args
+        check(result["can_deploy"], "DENIED", "需要单独的 deploy 程序授权和配套客户端")
+        operation = {"deploy-list": "list", "deploy-plan": "plan", "deploy": "submit",
+                     "deploy-receipt": "receipt"}[args.operation]
+        flags = []
+        if operation in ("plan", "submit"):
+            check(re.fullmatch(r"install:[a-f0-9]{64}|(?:rollback|launch):[A-Za-z_][A-Za-z0-9_]{0,99}", args.pick),
+                  "BAD_SELECTION", "请使用 deploy-list 返回的完整选项标识")
+            flags.append("--pick="+args.pick)
+        if operation in ("submit", "receipt"):
+            flags.append("--request-id="+args.request_id)
+        if operation != "receipt":
+            self.online()
+            result["adb"] = "online"
+        row = self.call("deploy", operation, *flags)
+        if operation == "list":
+            protocol(isinstance(row.get("items"), list))
+        else:
+            if operation in ("submit", "receipt"):
+                protocol(row.get("request_id") == args.request_id and row.get("state") in
+                         ("pending", "writing", "rejected", "expired", "invalidated", "succeeded", "failed", "unknown"))
+            plan = row if operation == "plan" else row.get("plan")
+            protocol(isinstance(plan, dict) and isinstance(plan.get("token"), str)
+                     and re.fullmatch("[a-f0-9]{64}", plan["token"]))
+            if operation != "receipt":
+                protocol(plan.get("pick") == args.pick)
+            if row.get("state") == "succeeded":
+                protocol(row.get("verified") == ("running" if plan["pick"].startswith("launch:") else "installed"))
+        return dict(result, deployment=row), []
+
     def execute(self):
         args = self.args
         result = self.identify()
+        if args.operation.startswith("deploy"):
+            return self.deployment(result)
         if args.operation == "receipt":
             check(self.files and "job.find" in self.allowed, "DENIED", HINTS["DENIED"])
             return dict(result, transfer=self.receipt(self.call("job", "find", "--request-id="+args.request_id))), []

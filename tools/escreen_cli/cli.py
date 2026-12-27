@@ -43,9 +43,12 @@ def parse(argv):
     pack.add_argument("--out", type=Path, required=True, action=Once)
     pack.add_argument("--revision", type=int)
 
-    device = commands.add_parser("device", help="检查设备、查询版本、传输文件及核对回执")
+    device = commands.add_parser("device", help="设备状态、文件、截图和单应用部署")
     actions = device.add_subparsers(dest="operation", required=True)
     for name, help_text in (("status", "只读核对目标和在线状态"), ("version", "消耗一次内核版本授权"),
+                            ("deploy-list", "列出板端暂存包和可选的应用操作"),
+                            ("deploy-plan", "只读预检，不提交申请"), ("deploy", "预检并提交单应用方案，等待接板人确认"),
+                            ("deploy-receipt", "只查原申请，不重放安装、回滚或启动"),
                             ("screenshot", "申请单次实机截图，接板人批准后生成正向 PNG"),
                             ("stage", "验签并暂存一个应用包，不安装"), ("fetch", "取回交换目录中的一个文件"),
                             ("receipt", "只查询原文件请求，不执行写入")):
@@ -54,7 +57,9 @@ def parse(argv):
         op.add_argument("--board", required=True, action=Once, help="接板端保存的板卡别名")
         op.add_argument("--program", required=True, action=Once, help="已批准的程序入口 UID:ID")
         op.add_argument("--session", action=Once, help="固定的业务会话名，默认 pgs")
-        if name in ("stage", "fetch", "receipt", "screenshot"):
+        if name in ("deploy", "deploy-plan"):
+            op.add_argument("--pick", action=Once, required=True, help="deploy-list 返回的完整选项标识")
+        if name in ("stage", "fetch", "receipt", "screenshot", "deploy", "deploy-receipt"):
             op.add_argument("--request-id", required=True, action=Once)
         if name == "screenshot":
             dest = op.add_mutually_exclusive_group(required=True)
@@ -84,7 +89,8 @@ def execute(args):
         return {"version": VERSION}, []
     if args.command == "capabilities":
         return dict(target=TARGET, commands=["doctor --device", "package", "device status", "device version",
-                                             "device stage", "device fetch", "device receipt", "device screenshot"],
+                                             "device stage", "device fetch", "device receipt", "device screenshot",
+                                             "device deploy-list", "device deploy-plan", "device deploy", "device deploy-receipt"],
                     transport="boardduet.program.v1", package_manager="pgs-pkg"), []
     if args.command == "doctor":
         return doctor(), []
@@ -111,6 +117,8 @@ def show(result, args):
             print("设备内核：" + result["kernel"])
         elif args.operation == "screenshot":
             print("实机截图 536 × 240 · " + result["screenshot"]["sha256"])
+        elif args.operation.startswith("deploy"):
+            print(json.dumps(result["deployment"], indent=2, ensure_ascii=False))
         else:
             row = result["transfer"]
             print(f"文件请求 {row['request_id']} · {row['state']} · 未执行安装")
