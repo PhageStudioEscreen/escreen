@@ -38,14 +38,17 @@ if settings.get("bad") == op:
     print("PRIVATE_DIAGNOSTIC")
     sys.exit(0)
 if op == "capabilities":
-    result = dict(program=settings.get("program",1), files=1)
+    result = dict(program=settings.get("program",1), files=1, deploy=1)
 elif op == "doctor":
     scope = settings.get("scope","version")
     result = dict(board="same", system=settings.get("system","win32"),
                   program=dict(id=settings.get("id","b"*32), scope=scope, directory="/tmp/boardduet", max_bytes=67108864),
                   profile=dict(model="ESCREEN 1.91‘", soc=settings.get("soc","RK3506"), storage="eMMC"),
                   workspace=dict(board="same",adb="PRIVATE_DEVICE"), capabilities=["devices.list","adb.version",
-                        "adb.pull","adb.push","transfer.request","job.find"], secret="PRIVATE_DIAGNOSTIC")
+                        "adb.pull","adb.push","transfer.request","job.find","deploy.list",
+                        "deploy.plan","deploy.submit","deploy.receipt"], secret="PRIVATE_DIAGNOSTIC")
+elif op.startswith("deploy."):
+    result = settings["deployment"]
 elif op == "devices.list":
     result = {"adb": settings.get("rows",[dict(id="PRIVATE_DEVICE",state="device")])}
 elif op == "adb.version":
@@ -174,6 +177,30 @@ class HostCommands(unittest.TestCase):
                             ([row, row], "TARGET_MISMATCH"), ([dict(row, id="unexpected")], "TARGET_MISMATCH")]:
             self.configure(rows=rows)
             self.run_cli("device", "status", *TARGET, error=error)
+
+    def test_deployment_rejects_incomplete_or_contradictory_receipts(self):
+        args = ["device", "deploy-receipt", *TARGET, "--request-id", "test-01"]
+        plan = dict(pick="launch:clock", app="clock", name="Clock", version="1.0.0", current="1.0.0",
+                    source="builtin", token="a"*64, sha256="b"*64, publisher="", required=0,
+                    core="libpgs_core_0123456789abcdef.so.0.1.1", install_runtime=False, risks=[])
+        row = dict(plan=plan, job_id="c"*32, request_id="test-01", state="succeeded", verified="running",
+                   expires=1234, project="")
+        for changes in [dict(plan={"token": "a"*64}), dict(plan=dict(plan, pick="launch:another")),
+                        dict(plan=dict(plan, version="")), dict(state="rejected"), dict(job_id=""),
+                        dict(verified="installed"), dict(plan=dict(plan, pick="install:"+"f"*64), verified="installed")]:
+            with self.subTest(changes=changes):
+                self.configure(scope="deploy", deployment=dict(row, **changes))
+                self.run_cli(*args, error="BAD_REPLY")
+                self.assertNotIn("devices.list", self.calls())
+        self.configure(scope="deploy", deployment=dict(row, internal="PRIVATE_DIAGNOSTIC"))
+        self.assertEqual(self.run_cli(*args)["result"]["deployment"], row)
+
+    def test_deployment_list_filters_internal_fields_and_checks_each_item(self):
+        item = dict(pick="launch:clock", app="clock", name="Clock", version="1.0.0", source="builtin")
+        self.configure(scope="deploy", deployment=dict(items=[dict(item, app="other")], skipped=0))
+        self.run_cli("device", "deploy-list", *TARGET, error="BAD_REPLY")
+        self.configure(scope="deploy", deployment=dict(items=[dict(item, internal="PRIVATE_DIAGNOSTIC")], skipped=0))
+        self.assertEqual(self.run_cli("device", "deploy-list", *TARGET)["result"]["deployment"]["items"], [item])
 
     def test_fetch_publishes_only_confirmed_bytes(self):
         args = ["device", "fetch", *TARGET, "--out", "frame data", "--request-id", "test-01"]

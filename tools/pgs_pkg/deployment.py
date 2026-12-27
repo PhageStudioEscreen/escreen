@@ -6,10 +6,13 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import struct
 import sys
 from types import SimpleNamespace
+import zipfile
+import zlib
 
-from . import formats, local
+from . import formats, install, local
 from .client import Client
 from .sources import fingerprint, label
 
@@ -129,11 +132,23 @@ def plan(client, pick):
         src = next(s for s in client.sources if s["id"] == source and s["enabled"])
         publisher = fingerprint(src["public_key"])
         size = entry["asset"]["unpacked_bytes"] + (1 << 20)
-        if runtime is not None:
-            need(formats.sha256(runtime) == lib["asset"]["sha256"], "MISSING_RUNTIME")
-            extra_runtime = True
+        extra_runtime = runtime is not None
+        if extra_runtime:
             size += lib["asset"]["unpacked_bytes"]
         need(shutil.disk_usage(pkg.apps).free >= size, "NO_SPACE")
+        # The signed comment authenticates bytes, not whether those bytes
+        # contain the claimed executable, service entry or runtime SONAME.
+        errors = (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError,
+                  struct.error, zipfile.BadZipFile, zlib.error, EOFError)
+        try:
+            install.preflight(path, entry["asset"], info=info)
+        except errors as exc:
+            raise Refused("BAD_PACKAGE") from exc
+        if extra_runtime:
+            try:
+                install.preflight(runtime, lib["asset"], core=lib)
+            except errors as exc:
+                raise Refused("MISSING_RUNTIME") from exc
         payload = (entry, path, lib, runtime, dict(source=source, label=label(src), method="offline"))
         sha = key
     else:

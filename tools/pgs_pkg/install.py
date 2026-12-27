@@ -1,4 +1,5 @@
 """Unpack verified PGS payloads beside their destination; never unpack into a live tree."""
+import contextlib
 import ctypes
 import json
 import os
@@ -37,40 +38,63 @@ def exchange(left, right):
         raise OSError(ctypes.get_errno(), "atomic package switch failed")
 
 
-def unpack(archive, asset, dest, *, info=None, soname=None):
-    require(shutil.disk_usage(dest).free >= asset["unpacked_bytes"] + (1 << 20), "insufficient install space")
+@contextlib.contextmanager
+def verified_archive(archive, asset):
     # Hold the same descriptor between verification and decompression.
     with os.fdopen(os.open(archive, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as fp:
         st = os.fstat(fp.fileno())
         require(stat.S_ISREG(st.st_mode) and st.st_size == asset["bytes"] and stream_hash(fp) == asset["sha256"],
                 "package changed after download")
-        extract(fp, asset, dest, info, soname)
+        with zipfile.ZipFile(fp) as package:
+            yield package
 
 
-def extract(fp, asset, dest, info, soname):
-    with zipfile.ZipFile(fp) as package:
-        entries = package.infolist()
-        require(0 < len(entries) <= FILE_LIMIT, "invalid ZIP entry count")
-        require(sum(e.file_size for e in entries) == asset["unpacked_bytes"], "unpacked size mismatch")
-        names = set()
-        for entry in entries:
-            name = relative(entry.filename)
-            require(name == entry.orig_filename and name not in names, "duplicate or ambiguous archive path")
-            names.add(name)
-            require(stat.S_ISREG(entry.external_attr >> 16) and not entry.flag_bits & 1
-                    and entry.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED), "invalid archive member")
-            mode = 0o644
-            if info:
-                paths = info["paths"]
-                require(name in ("icon.png", "info.json", info["package"], paths["executable"])
-                        or name.startswith("resources/"), f"unexpected entry: {name}")
-                if name == paths["executable"]:
-                    mode = 0o755
-                elif name in (paths["defaults"], paths.get("hardware")):
-                    mode = 0o444
-            else:
-                require(name == soname, "unexpected library file")
-            file = dest / name
+def checked_members(package, asset, info, soname):
+    entries = package.infolist()
+    require(0 < len(entries) <= FILE_LIMIT, "invalid ZIP entry count")
+    require(sum(e.file_size for e in entries) == asset["unpacked_bytes"], "unpacked size mismatch")
+    names = set()
+    files = []
+    for entry in entries:
+        name = relative(entry.filename)
+        require(name == entry.orig_filename and name not in names, "duplicate or ambiguous archive path")
+        names.add(name)
+        require(stat.S_ISREG(entry.external_attr >> 16) and not entry.flag_bits & 1
+                and entry.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED), "invalid archive member")
+        mode = 0o644
+        if info:
+            paths = info["paths"]
+            require(name in ("icon.png", "info.json", info["package"], paths["executable"])
+                    or name.startswith("resources/"), f"unexpected entry: {name}")
+            if name == paths["executable"]:
+                mode = 0o755
+            elif name in (paths["defaults"], paths.get("hardware")):
+                mode = 0o444
+        else:
+            require(name == soname, "unexpected library file")
+        files.append((entry, mode))
+    for name in names:
+        require(all(str(parent) not in names for parent in Path(name).parents), "file used as directory")
+    return files
+
+
+def preflight(archive, asset, *, info=None, core=None):
+    """Check the same bundle and ELF contract as installation, without extracting."""
+    with verified_archive(archive, asset) as package:
+        soname = core_key(core) if core else None
+        checked_members(package, asset, info, soname)
+        root = zipfile.Path(package)
+        if info:
+            check_bundle(root, info)
+        else:
+            check_library(root / soname, core)
+
+
+def unpack(archive, asset, dest, *, info=None, soname=None):
+    require(shutil.disk_usage(dest).free >= asset["unpacked_bytes"] + (1 << 20), "insufficient install space")
+    with verified_archive(archive, asset) as package:
+        for entry, mode in checked_members(package, asset, info, soname):
+            file = dest / entry.filename
             file.parent.mkdir(parents=True, exist_ok=True)
             with package.open(entry) as src, file.open("xb") as dst:
                 shutil.copyfileobj(src, dst, BLOCK)

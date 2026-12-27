@@ -52,7 +52,7 @@ class Deployment(unittest.TestCase):
         asset = archive(self.runtime, {SONAME: library}, "")
         self.lib = dict(id="pgs_core", version="0.1.1", soname=SONAME, asset=asset)
 
-    def package(self, version, extra=b""):
+    def package(self, version, extra=b"", replace=None):
         base = self.work/"clock"
         (base/"resources").mkdir(parents=True, exist_ok=True)
         info = dict(id="clock", name={"en":"Clock","zh-cn":"时钟"}, version=version, index=2, author="test",
@@ -63,6 +63,9 @@ class Deployment(unittest.TestCase):
         (base/"icon.png").write_bytes(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"+struct.pack(">II",96,96))
         (base/"resources/defaults.json").write_text("{}")
         (base/info["package"]).write_text("[D-BUS Service]\nName=com.pgsapp.clock\nExec=/usr/lib/pgs/apps/clock/pgs_clock\n")
+        if replace:
+            for name, data in replace.items():
+                (base/name).write_bytes(data)
         path = self.work/"test.pgsapp"
         result = archive(path, members(base, info), "", offline=dict(info=info, source="lab", library=self.lib, key=self.key))
         path.rename(self.inbox/(result["sha256"]+".pgsapp"))
@@ -90,6 +93,29 @@ class Deployment(unittest.TestCase):
         with self.assertRaisesRegex(deployment.Refused, "VERSION_CONFLICT"):
             self.plan(self.package("1.0.0", b"other"))
         self.assertFalse((self.apps/".previous-clock").exists())
+
+    def test_preflight_rejects_signed_but_invalid_payload_before_approval(self):
+        for name, data in (("pgs_clock", b"not an ARM application"),
+                           ("pgs_clock", elf(False).replace(b"pgs_core", b"bad_core")),
+                           ("com.pgsapp.clock.service", b"wrong activation entry"),
+                           ("info.json", b"{}"), ("resources/defaults.json", b"not json")):
+            with self.subTest(file=name):
+                pick = self.package("1.0.0", replace={name:data})
+                before = deployment.tree_id(self.root)
+                with self.assertRaisesRegex(deployment.Refused, "BAD_PACKAGE"):
+                    self.plan(pick)
+                self.assertEqual(deployment.tree_id(self.root), before)
+                self.assertFalse((self.root/"userdata").exists())
+
+    def test_preflight_checks_the_actual_runtime_in_the_signed_archive(self):
+        library = self.work/SONAME
+        library.write_bytes(elf(True).replace(b"pgs_core", b"bad_core"))
+        self.runtime.unlink()
+        self.lib["asset"] = archive(self.runtime, {SONAME:library}, "")
+        pick = self.package("1.0.0")
+        with self.assertRaisesRegex(deployment.Refused, "MISSING_RUNTIME"):
+            self.plan(pick)
+        self.assertFalse((self.root/"userdata").exists())
 
     def test_stale_slot_rollback_and_downgrade(self):
         self.apply(self.plan(self.package("1.0.0")))

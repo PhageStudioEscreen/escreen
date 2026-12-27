@@ -1,4 +1,5 @@
 """Bounded PGS operations over BoardDuet's standalone, restricted client."""
+import math
 import os
 from pathlib import Path
 import re
@@ -7,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-from pgs_pkg import formats
+from pgs_pkg import deployment, formats
 from . import CommandError, check, screenshot
 from .project import host_env, snapshot
 
@@ -53,6 +54,63 @@ FILE_STATES = {"pending", "approved", "uploading", "writing", "reading", "downlo
 
 def protocol(condition):
     check(condition, "BAD_REPLY", "设备客户端返回了无法核对的数据，请检查配套版本")
+
+
+def deployment_result(row, operation, args):
+    """Verify the operation, selection and receipt before publishing any device fields."""
+    def item(value):
+        protocol(isinstance(value, dict) and isinstance(value.get("pick"), str))
+        kind, key = deployment.selection(value["pick"])
+        app = formats.identifier(value["app"])
+        protocol(app != "menu" and (kind == "install" or key == app))
+        formats.version(value["version"])
+        formats.source_id(value["source"])
+        protocol(isinstance(value["name"], str) and value["name"].isprintable() and 0 < len(value["name"]) <= 128)
+        return {k: value[k] for k in ("pick", "app", "name", "source", "version")}
+
+    try:
+        if operation == "list":
+            protocol(isinstance(row["items"], list) and len(row["items"]) <= 96
+                     and type(row["skipped"]) is int and row["skipped"] >= 0)
+            return dict(items=[item(v) for v in row["items"]], skipped=row["skipped"])
+        plan = row if operation == "plan" else row["plan"]
+        result = item(plan)
+        if operation != "receipt":
+            protocol(plan["pick"] == args.pick)
+        if plan["current"] != "":
+            formats.version(plan["current"])
+        for field in ("sha256", "token"):
+            protocol(re.fullmatch("[a-f0-9]{64}", plan[field]))
+        if plan["pick"].startswith("install:"):
+            protocol(plan["pick"] == "install:" + plan["sha256"] and re.fullmatch("[a-f0-9]{64}", plan["publisher"]))
+        else:
+            protocol(plan["publisher"] == "" and plan["current"])
+        formats.core_key(dict(soname=plan["core"], version=plan["core"].split(".so.")[-1]))
+        protocol(type(plan["install_runtime"]) is bool and type(plan["required"]) is int and plan["required"] >= 0
+                 and isinstance(plan["risks"], list) and len(set(plan["risks"])) == len(plan["risks"])
+                 and set(plan["risks"]) <= {"unofficial", "downgrade", "replace_previous"})
+        result.update({k: plan[k] for k in ("current", "sha256", "token", "publisher", "core", "install_runtime",
+                                            "required", "risks")})
+        if operation == "plan":
+            return result
+        protocol(row["request_id"] == args.request_id and re.fullmatch("[a-f0-9]{32}", row["job_id"])
+                 and row["state"] in ("pending", "writing", "rejected", "expired", "invalidated", "succeeded",
+                                      "failed", "unknown")
+                 and type(row["expires"]) in (int, float) and math.isfinite(row["expires"])
+                 and re.fullmatch(r"[\w.-]{0,48}", row["project"]))
+        if row["state"] == "succeeded":
+            expected = "running" if plan["pick"].startswith("launch:") else "installed"
+            protocol(row.get("verified") == expected and "code" not in row)
+        else:
+            protocol("verified" not in row)
+        if "code" in row:
+            protocol(row["state"] in ("unknown", "failed") and re.fullmatch("[A-Z][A-Z0-9_]{0,63}", row["code"]))
+        if "project_id" in row:
+            protocol(row["project_id"] == "" or re.fullmatch("[a-f0-9]{24}", row["project_id"]))
+        return dict(plan=result, **{k: row[k] for k in ("state", "job_id", "request_id", "expires", "project",
+                                                       "project_id", "verified", "code") if k in row})
+    except (KeyError, TypeError, AttributeError, ValueError, OverflowError, deployment.Refused) as exc:
+        raise CommandError("BAD_REPLY", "无法核对设备返回的应用方案或执行回执") from exc
 
 
 class Device:
@@ -232,20 +290,7 @@ class Device:
             self.online()
             result["adb"] = "online"
         row = self.call("deploy", operation, *flags)
-        if operation == "list":
-            protocol(isinstance(row.get("items"), list))
-        else:
-            if operation in ("submit", "receipt"):
-                protocol(row.get("request_id") == args.request_id and row.get("state") in
-                         ("pending", "writing", "rejected", "expired", "invalidated", "succeeded", "failed", "unknown"))
-            plan = row if operation == "plan" else row.get("plan")
-            protocol(isinstance(plan, dict) and isinstance(plan.get("token"), str)
-                     and re.fullmatch("[a-f0-9]{64}", plan["token"]))
-            if operation != "receipt":
-                protocol(plan.get("pick") == args.pick)
-            if row.get("state") == "succeeded":
-                protocol(row.get("verified") == ("running" if plan["pick"].startswith("launch:") else "installed"))
-        return dict(result, deployment=row), []
+        return dict(result, deployment=deployment_result(row, operation, args)), []
 
     def execute(self):
         args = self.args
