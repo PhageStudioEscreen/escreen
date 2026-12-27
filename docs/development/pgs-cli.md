@@ -1,0 +1,74 @@
+# 编译端 PGS CLI：从构建到核对接板设备
+
+[命令入口](../../tools/escreen) · [交叉环境](../../env.sh) · [构建](../build.md) · [应用包](../packages.md)
+
+这是 Linux 编译端的开发工具，不是板端安装程序。使用 Python 3.10+。在 EScreen 工程目录直接运行 `tools/escreen`；已执行 `source env.sh` 时，可把下文的 `tools/escreen` 换成 `pgs`。原有 `pgs <应用>`、`pgs clean <应用>` 和 `pgs install DESTDIR=…` 仍走 Make。**本机的 install 不是向远端屏幕安装应用。**
+
+## 先分清三种检查
+
+```bash
+tools/escreen --version
+tools/escreen capabilities --json
+tools/escreen doctor --device --json
+```
+
+- `capabilities` 是离线接口声明，版本独立于应用和 core。只运行设备诊断不需要本地 USB，也不需要构建完整 SDK。
+- `doctor --device` 只检查编译主机：相邻 Buildroot SDK、ARM hard-float 编译器、sysroot、CMake 及项目依赖。它不安装依赖、不探测实板。没有 SDK 时返回 `SDK_MISSING`，不影响使用已有客户端核对设备。
+- `device status` 验证一次已批准的设备入口、接板电脑和 ADB 绑定。不会取文件、打开 Shell 或消耗内核版本查询。型号是预期档案，不是对实物的鉴定。
+
+## 使用本机或 Windows 的键盘
+
+1. 在接键盘的电脑开启 VIA 的 USB HUB，检测并绑定 ESCREEN 1.91‘。Windows 接板时，先连 Linux 工作台，再在「本机程序授权」开启受限通道；不要为这一步开放高权限工作台共享。Linux 同时接板和编译时无需 SSH。
+2. 在接板端批准独立 Linux 程序账户的申请。使用「复制给 AI」提供的站点、入口和板卡别名。程序账户不能读取工作台管理凭据，也不应直接访问 USB、串口或 ADB 服务。仅切换系统账户不会隔离本机回环网络。
+3. 在该账户使用新版 BoardDuet 单文件客户端。默认依次查找 PATH 和 `~/.local/bin/rkctl-remote`。若版本不兼容，可从授权窗口下载新版脚本，设置 `PGS_RKCTL_REMOTE` 为可信 Python 文件的绝对路径，不覆盖原配对。
+
+```bash
+read -r -p '编译端看到的完整站点 ID：' STATION
+read -r -p '程序入口 UID:ID：' HANDLE
+read -r -p '接板端的板卡别名：' BOARD
+TARGET=(--station "$STATION" --program "$HANDLE" --board "$BOARD" --session build-a)
+tools/escreen device status "${TARGET[@]}" --json
+```
+
+`--station` 是核对条件，不是转发指令。在编译端，`local` 表示 Linux 自己；Windows 上的「本机」对应 Linux 看到的完整 `program-…`，已开放工作台共享时也可能为 `shared-…`。不要用电脑名或相同的板卡别名推断目标。编译端管理员可运行 BoardDuet 的 `program targets` 核对。**不要给 rkctl-remote 传 --station。**
+
+成功时检查 `result.station`、`system`、`board`、`program_id`、`scope` 与 `adb=online`。仅在确实需要且 `can_query_version=true` 时运行 `tools/escreen device version "${TARGET[@]}" --json`。它会消耗一次授权，即使超时也不要自动重试。
+
+## 单应用构建与暂存
+
+在**可信构建环境**中，用已有的独立测试源密钥签名。不要使用正式密钥做测试，也不要把签名私钥交给受限程序账户。
+
+```bash
+tools/escreen package template --source lab --key "$LAB_KEY" --out dist/template-test --json
+```
+
+默认复用[单应用构建和打包脚本](../../tools/package-release.sh)，使用临时构建和安装目录，不写 SDK 的 target 或现有增量构建目录。已有 ARM 安装树时加 `--root "$STAGE"`，直接复用 [pgs_pack.py](../../tools/pgs_pack.py)。只接受新目录或空目录，返回单应用、对应运行库、索引和公钥的文件名、长度与摘要。此命令不发布、不安装。
+
+在**独立程序账户**中，使用 `files` 授权和**独立核对过**的公钥。不要自动信任随包附带的公钥。示例请求号仅供演示，每笔新操作都要换成新的唯一值，并保留原值用于查询：
+
+```bash
+tools/escreen device stage "$APP_FILE" --public-key "$TRUSTED_PUB" "${TARGET[@]}" \
+  --request-id test-stage-01 --json
+tools/escreen device receipt "${TARGET[@]}" --request-id test-stage-01 --json
+tools/escreen device fetch result.bin --out ./received.bin "${TARGET[@]}" \
+  --request-id test-read-01 --max-bytes 2097152 --json
+```
+
+- `stage` 使用[板端包管理器的离线检查逻辑](../../tools/pgs_pkg/local.py)，只对私有快照验签并发送同一份字节。只暂存一个带内嵌签名的应用包到设备交换目录，文件名为 `<sha256>.pgsapp`。不传运行库、不改变信任根、不调用设备安装；运行库可用性及设备侧策略仍须由真正的 `pgs-pkg` 核对。
+- `fetch` 只取回 `/tmp/boardduet/` 中已有的单个文件，不采集屏幕。只填写文件名。结果经过长度和 SHA-256 校验才发布到新的本机文件。文件交换不覆盖已有目标。
+- 两者都由接板人逐笔确认。默认等待 120 秒，可用 `--timeout 1…300` 调整。只提交申请加 `--submit-only`；接板人批准后，使用完全相同的参数及请求号去掉此选项开始传输。未收到写入结果时，只查 `receipt`，不要更换请求号或重发。授权失效后由接板人按原号查询。
+
+## 机器接口与错误
+
+加 `--json` 时标准输出为单个对象，包含 `v=1`、`cli=escreen`、`version`、`status`、`errors`、`result`、`artifacts`。成功退出 0，输入、环境、授权或协议错误退出 2，用户中断退出 130。失败时查看 `errors[0].code` 和 `hint`。查询或提交成功不等于传输成功，须核对 `result.transfer.state`；`succeeded` 也不代表应用已安装。
+
+| 情况 | 下一步 |
+| --- | --- |
+| `CLIENT_MISSING` / `CLIENT_INCOMPATIBLE` | 检查指定的单文件脚本及离线能力，不重配 |
+| `WORKSTATION_INCOMPATIBLE` / `BAD_REPLY` | 核对两端版本及回执，不降级到其他入口 |
+| `WRONG_STATION` / `WRONG_BOARD` / `WRONG_GRANT` | 核对原申请的站点、别名和接收账户 |
+| `ADB_OFFLINE` / `NOT_BOUND` | 在接板端检查键盘连接、USB HUB 与绑定 |
+| `BAD_PACKAGE` / `OUTPUT_EXISTS` | 核对签名来源或另选新输出，不覆盖原文件 |
+| `RESULT_UNKNOWN` / `TIMEOUT` | 保留原请求号，查回执和实物，不自动重放 |
+
+本仓库离线测试：`python3 -B -m unittest -v tools.tests.test_escreen_cli`。跨仓联调见配套 BoardDuet 的贡献指南。当前未实现网页业务调度、截图采集或远程安装。
