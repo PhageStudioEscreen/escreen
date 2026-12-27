@@ -18,6 +18,8 @@ tools/escreen doctor --device --json
 
 ## 使用本机或 Windows 的键盘
 
+**CLI 0.4.0 起支持 BoardDuet 组合授权。** 新申请默认选中 `full`（完全接管），须先由接板人批准。`full` 和 `ask`（每次询问）可用同一 `TARGET` 查询版本、收发文件、截图、部署应用，不必重复申请或更换账户。前者对已请求的操作直接执行，后者对每条设备命令、每笔传输、截图和部署逐次确认。设备状态、部署列表、预检和回执可直接查询。授权可在接板端切换，以本次 `device status` 的 `scope`、`can_*` 和客户端能力为准；旧单项授权不升级。
+
 1. 在接键盘的电脑开启 VIA 的 USB HUB，检测并绑定 ESCREEN 1.91‘。Windows 接板时，先连 Linux 工作台，再在「本机程序授权」开启受限通道；不要为这一步开放高权限工作台共享。Linux 同时接板和编译时无需 SSH。
 2. 在接板端批准独立 Linux 程序账户的申请。使用「复制给 AI」提供的站点、入口和板卡别名。程序账户不能读取工作台管理凭据，也不应直接访问 USB、串口或 ADB 服务。仅切换系统账户不会隔离本机回环网络。
 3. 在该账户使用新版 BoardDuet 单文件客户端。默认依次查找 PATH 和 `~/.local/bin/rkctl-remote`。若版本不兼容，可从授权窗口下载新版脚本，设置 `PGS_RKCTL_REMOTE` 为可信 Python 文件的绝对路径，不覆盖原配对。
@@ -32,13 +34,13 @@ tools/escreen device status "${TARGET[@]}" --json
 
 `--station` 是核对条件，不是转发指令。在编译端，`local` 表示 Linux 自己；Windows 上的「本机」对应 Linux 看到的完整 `program-…`，已开放工作台共享时也可能为 `shared-…`。不要用电脑名或相同的板卡别名推断目标。编译端管理员可运行 BoardDuet 的 `program targets` 核对。**不要给 rkctl-remote 传 --station。**
 
-成功时检查 `result.station`、`system`、`board`、`program_id`、`scope` 与 `adb=online`。仅在确实需要且 `can_query_version=true` 时运行 `tools/escreen device version "${TARGET[@]}" --json`。它会消耗一次授权，即使超时也不要自动重试。
+成功时检查 `result.station`、`system`、`board`、`program_id`、`scope` 与 `adb=online`。仅在确实需要且 `can_query_version=true` 时运行 `tools/escreen device version "${TARGET[@]}" --json`。`version` 单项权限只用一次；`full` 和 `ask` 可重复查询，后者每次最多等 40 秒确认。拒绝或超时不要自动重试。
 
 ## 键盘屏幕单次截图
 
-开发版 CLI 0.2.0：在接板端批准独立的 `screen` 程序申请，再为每张图核对一次。前面的 `TARGET` 必须来自这条授权，`device status` 需返回 `can_request_screen=true`。已有 `read`、`version` 或 `files` 授权都不能截图。缺少交叉编译 SDK 不影响运行截图命令。
+使用 `full` 直接取图，或使用 `ask`、`screen` 每张确认。前面的 `TARGET` 必须来自这条授权，`device status` 需返回 `can_request_screen=true`。已有 `read`、`version` 或 `files` 授权都不能截图。缺少交叉编译 SDK 不影响运行截图命令。
 
-- **只在 BoardDuet 网页预览**：独立账户在本工程保持运行 `rkctl-remote web serve --program "$HANDLE" --board="$BOARD" --project EScreen`。网页检查设备后再申请一张，接板人确认图片去向。网页保留会话使用 `--inline`，不自动写文件或发送给 AI。
+- **只在 BoardDuet 网页预览**：独立账户在本工程保持运行 `rkctl-remote web serve --program "$HANDLE" --board="$BOARD" --project EScreen`。网页检查设备后再申请一张，逐次模式下接板人确认图片去向。网页保留会话使用 `--inline`，不自动写文件或发送给 AI。
 - **明确授权编译程序 / Agent 保存**：在编译账户下执行以下命令，请接板人核对请求号。最长等待 120 秒。不要打印像素数据、改用通用 Shell 或复用旧图。
 
 ```bash
@@ -59,7 +61,7 @@ tools/escreen package template --source lab --key "$LAB_KEY" --out dist/template
 
 默认复用[单应用构建和打包脚本](../../tools/package-release.sh)，使用临时构建和安装目录，不写 SDK 的 target 或现有增量构建目录。已有 ARM 安装树时加 `--root "$STAGE"`，直接复用 [pgs_pack.py](../../tools/pgs_pack.py)。只接受新目录或空目录，返回单应用、对应运行库、索引和公钥的文件名、长度与摘要。此命令不发布、不安装。
 
-在**独立程序账户**中，使用 `files` 授权和**独立核对过**的公钥。不要自动信任随包附带的公钥。示例请求号仅供演示，每笔新操作都要换成新的唯一值，并保留原值用于查询：
+在**独立程序账户**中，使用 `full`、`ask` 或 `files` 授权和**独立核对过**的公钥。不要自动信任随包附带的公钥。示例请求号仅供演示，每笔新操作都要换成新的唯一值，并保留原值用于查询：
 
 ```bash
 tools/escreen device stage "$APP_FILE" --public-key "$TRUSTED_PUB" "${TARGET[@]}" \
@@ -71,13 +73,13 @@ tools/escreen device fetch result.bin --out ./received.bin "${TARGET[@]}" \
 
 - `stage` 使用[板端包管理器的离线检查逻辑](../../tools/pgs_pkg/local.py)，只对私有快照验签并发送同一份字节。只暂存一个带内嵌签名的应用包到设备交换目录，文件名为 `<sha256>.pgsapp`。不传运行库、不改变信任根、不调用设备安装；运行库可用性及设备侧策略仍须由真正的 `pgs-pkg` 核对。
 - `fetch` 只取回 `/tmp/boardduet/` 中已有的单个文件，不采集屏幕。只填写文件名。结果经过长度和 SHA-256 校验才发布到新的本机文件。文件交换不覆盖已有目标。
-- 两者都由接板人逐笔确认。默认等待 120 秒，可用 `--timeout 1…300` 调整。只提交申请加 `--submit-only`；接板人批准后，使用完全相同的参数及请求号去掉此选项开始传输。未收到写入结果时，只查 `receipt`，不要更换请求号或重发。授权失效后由接板人按原号查询。
+- `full` 自动批准，两种逐次授权由接板人逐笔确认。默认等待 120 秒，可用 `--timeout 1…300` 调整。只提交申请加 `--submit-only`；状态为 `approved` 后，使用完全相同的参数及请求号去掉此选项开始传输。未收到写入结果时，只查 `receipt`，不要更换请求号或重发。授权失效后由接板人按原号查询。
 
 ## 单应用部署
 
-开发版 CLI 0.3.0。需要支持 `deploy=1` 的独立程序客户端、两端新版工作台、提供 `pgs-pkg deploy` 的设备固件。启动还需配套菜单。仅更新工作台并不会升级固件。安装时请先用单独的 `files` 授权暂存应用；设备需要但尚未安装或缓存的配套运行库也应单独获准传输，文件名要与签名清单一致。不要让接板人自动信任随包附带的公钥。
+需要支持 `deploy=1` 的独立程序客户端、两端新版工作台、提供 `pgs-pkg deploy` 的设备固件。启动还需配套菜单。仅更新工作台并不会升级固件。安装时请先用 `full`、`ask` 或 `files` 暂存应用；设备需要但尚未安装或缓存的配套运行库也应单独获准传输，文件名要与签名清单一致。不要让接板人自动信任随包附带的公钥。
 
-用已获准的 **deploy** 入口重设 `TARGET`。用户只在网页操作时保持项目接入，由网页提交；用户要求程序代为提交时，按下面的顺序执行。
+`full` 和 `ask` 沿用现有 `TARGET`。如果只有文件单项权限，换用 `deploy` 授权重设 `TARGET`。用户只在网页操作时保持项目接入，由网页提交；用户要求程序代为提交时，按下面的顺序执行。
 
 ```bash
 TARGET=(--station "$STATION" --program "$HANDLE" --board "$BOARD" --session build-a)
@@ -90,12 +92,12 @@ tools/escreen device deploy-receipt "${TARGET[@]}" --request-id "$REQUEST_ID" --
 ```
 
 - `install:<sha256>` 只处理设备交换目录内同摘要的内嵌签名包。使用设备已启用的软件源和应用范围，检查平台、精确运行库、空间及版本。相同版本不同内容拒绝覆盖。设备锁内重新核对方案，复用现有[安装器](../../tools/pgs_pkg/install.py)进行解包、ELF 校验、原子切换与备份，安装后不自动启动。
-- `rollback:<应用 ID>` 仅切换回设备上的上一个版本。核对回滚目录、当前目录和运行库。降级或覆盖回滚备份需要明确确认；不会回滚用户数据。
+- `rollback:<应用 ID>` 仅切换回设备上的上一个版本。核对回滚目录、当前目录和运行库。降级或覆盖回滚备份属于风险操作；不会回滚用户数据。
 - `launch:<应用 ID>` 只对已安装的应用发起前台交接，不支持菜单自身。由[设备菜单](../../apps/menu/src/launch.c)的本机 Unix 套接字接收限时请求，核对本机身份和已安装的可执行文件，再通过已有会话 D-Bus 激活应用。没有配套菜单时停止，不直接在 ADB 会话执行应用。[设备端](../../tools/pgs_pkg/launch.py)核对进程可执行文件与显示设备，`running` 不是像素、亮度或长期稳定性证明。
 
 列表和预检不提交申请。设备在预检时直接读取已验签的 ZIP，不解压到安装目录；检查包内清单、启动入口、模板、ARM ELF 依赖和待安装运行库的 SONAME。签名有效但内容不符的候选不会进入审批。
 
-`deploy` 只提交方案，由接板人逐次确认；`result.deployment.state` 为 `pending` 时不能判断成功。只有 `succeeded` 才可核对 `verified=installed` 或 `running`。CLI 对缺失字段、应用不匹配或互相矛盾的执行结果返回 `BAD_REPLY`。查询仍使用原授权和会话；中断、超时或 `unknown` 只查原请求，不换号重发。不要用文件回执推断安装结果。
+`device deploy` 在 `full` 下预检通过即执行，包含降级、覆盖备份和设备已信任的非官方来源。只查看方案用 `device deploy-plan`。`ask` 和 `deploy` 单项授权由接板人逐次确认；`result.deployment.state` 为 `pending` 时不能判断成功。只有 `succeeded` 才可核对 `verified=installed` 或 `running`。CLI 对缺失字段、应用不匹配或互相矛盾的执行结果返回 `BAD_REPLY`。查询仍使用原授权和会话；中断、超时或 `unknown` 只查原请求，不换号重发。不要用文件回执推断安装结果。
 
 ## 机器接口与错误
 

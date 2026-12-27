@@ -34,6 +34,8 @@ HINTS = {
     "FRAME_MODE": "显示模式或像素格式暂不支持",
     "FRAME_UNAVAILABLE": "设备未提供可读的 DRM 显示帧，请核对屏幕和固件",
     "PENDING_APPROVAL": "请在接键盘的电脑核对程序申请",
+    "REJECTED": "接板人已拒绝这次操作，未执行",
+    "APPROVAL_EXPIRED": "确认超时或授权已结束，未执行",
     "GRANT_EXPIRED": "入口已失效，请核对连接后重新申请，不能改用原配对",
     "WRONG_ACCOUNT": "请在接板人批准的独立 Linux 账户下运行",
     "STATION_OFFLINE": "原接板工作台已离线，请核对连接和授权",
@@ -185,12 +187,13 @@ class Device:
               and profile.get("storage") == "eMMC", "UNSUPPORTED_PROFILE", "当前仅支持 ESCREEN 1.91‘ eMMC 设备档案")
         allowed = info.get("capabilities")
         protocol(isinstance(allowed, list) and all(isinstance(item, str) for item in allowed)
-                 and "devices.list" in allowed and grant.get("scope") in ("read", "version", "propose", "files", "screen", "deploy"))
+                 and "devices.list" in allowed and grant.get("scope") in ("full", "ask", "read", "version", "propose", "files", "screen", "deploy"))
         self.target = workspace.get("adb")
         check(isinstance(self.target, str) and self.target, "NOT_BOUND", "请在接板电脑上绑定 ADB 设备")
         self.allowed = set(allowed)
         self.used = grant.get("used") is True
-        self.files = caps.get("files") == 1 and grant["scope"] == "files" and "transfer.request" in allowed
+        combined = grant["scope"] in ("full", "ask")
+        self.files = caps.get("files") == 1 and (combined or grant["scope"] == "files") and "transfer.request" in allowed
         if self.files:
             protocol(grant.get("directory") == "/tmp/boardduet" and type(grant.get("max_bytes")) is int
                      and 0 < grant["max_bytes"] <= 64*1024**2)
@@ -198,10 +201,10 @@ class Device:
             self.directory = grant["directory"]
         return dict(station=self.args.station, system=info["system"], board=self.args.board,
                     model=profile["model"], scope=grant["scope"], session=self.session, program_id=self.grant,
-                    can_query_version=grant["scope"] == "version" and not self.used and "adb.version" in allowed,
-                    can_request_screen=caps.get("screen") == 1 and grant["scope"] == "screen"
+                    can_query_version=(combined or grant["scope"] == "version") and not self.used and "adb.version" in allowed,
+                    can_request_screen=caps.get("screen") == 1 and (combined or grant["scope"] == "screen")
                     and {"screen.request", "screen.take"} <= self.allowed,
-                    can_deploy=caps.get("deploy") == 1 and grant["scope"] == "deploy"
+                    can_deploy=caps.get("deploy") == 1 and (combined or grant["scope"] == "deploy")
                     and {"deploy.list", "deploy.plan", "deploy.submit", "deploy.receipt"} <= self.allowed,
                     can_request_files=self.files)
 
@@ -276,7 +279,7 @@ class Device:
 
     def deployment(self, result):
         args = self.args
-        check(result["can_deploy"], "DENIED", "需要单独的 deploy 程序授权和配套客户端")
+        check(result["can_deploy"], "DENIED", "需要支持部署的程序授权和配套客户端")
         operation = {"deploy-list": "list", "deploy-plan": "plan", "deploy": "submit",
                      "deploy-receipt": "receipt"}[args.operation]
         flags = []
@@ -308,12 +311,12 @@ class Device:
             return screenshot.capture(self, result)
         if args.operation == "version":
             check(not self.used, "ALREADY_USED", HINTS["ALREADY_USED"])
-            check(result["can_query_version"], "DENIED", "需要未使用的单次版本授权，不会改用 Shell")
+            check(result["can_query_version"], "DENIED", "当前授权不允许查询版本，不会改用 Shell")
             text = self.call("adb", "version").get("text")
             protocol(isinstance(text, str) and re.fullmatch(r"[A-Za-z0-9_.+-]{1,128}", text.strip()))
-            result.update(kernel=text.strip(), can_query_version=False)
+            result.update(kernel=text.strip(), can_query_version=result["scope"] in ("full", "ask"))
             return result, []
         needed = "adb.push" if args.operation == "stage" else "adb.pull"
-        check(self.files and needed in self.allowed, "DENIED", "请核对客户端是否支持 files 及本次程序授权范围")
+        check(self.files and needed in self.allowed, "DENIED", "请核对客户端和当前文件权限")
         transfer, artifacts = self.stage() if args.operation == "stage" else self.fetch()
         return dict(result, transfer=transfer), artifacts

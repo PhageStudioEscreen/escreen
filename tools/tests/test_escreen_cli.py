@@ -171,6 +171,15 @@ class HostCommands(unittest.TestCase):
         self.assertEqual(self.run_cli("device", "version", *TARGET)["result"]["kernel"], "6.1.test")
         self.assertEqual(self.calls(), ["capabilities", "doctor", "devices.list", "adb.version"])
 
+    def test_combined_modes_use_actual_capabilities_without_consuming_version(self):
+        for mode in ("ask", "full"):
+            self.configure(scope=mode)
+            result = self.run_cli("device", "version", *TARGET)["result"]
+            self.assertEqual(result["scope"], mode)
+            self.assertTrue(result["can_query_version"] and result["can_request_files"] and result["can_deploy"])
+            self.assertFalse(result["can_request_screen"])  # No screen.request or screen.take in the fixture.
+            self.assertEqual(self.calls(), ["capabilities", "doctor", "devices.list", "adb.version"])
+
     def test_bound_is_not_online(self):
         row = dict(id="PRIVATE_DEVICE", state="device")
         for rows, error in [([], "ADB_OFFLINE"), ([dict(row, state="unauthorized")], "ADB_UNAUTHORIZED"),

@@ -45,11 +45,11 @@ def parse(argv):
 
     device = commands.add_parser("device", help="设备状态、文件、截图和单应用部署")
     actions = device.add_subparsers(dest="operation", required=True)
-    for name, help_text in (("status", "只读核对目标和在线状态"), ("version", "消耗一次内核版本授权"),
+    for name, help_text in (("status", "只读核对目标和在线状态"), ("version", "按当前模式查询内核版本"),
                             ("deploy-list", "列出板端暂存包和可选的应用操作"),
-                            ("deploy-plan", "只读预检，不提交申请"), ("deploy", "预检并提交单应用方案，等待接板人确认"),
+                            ("deploy-plan", "只读预检，不提交申请"), ("deploy", "提交单应用方案，完全接管模式立即执行"),
                             ("deploy-receipt", "只查原申请，不重放安装、回滚或启动"),
-                            ("screenshot", "申请单次实机截图，接板人批准后生成正向 PNG"),
+                            ("screenshot", "按当前模式获取一张实机截图"),
                             ("stage", "验签并暂存一个应用包，不安装"), ("fetch", "取回交换目录中的一个文件"),
                             ("receipt", "只查询原文件请求，不执行写入")):
         op = actions.add_parser(name, help=help_text)

@@ -57,7 +57,7 @@ def encode(frame):
 
 def capture(device, result):
     args = device.args
-    check(result["can_request_screen"], "DENIED", "请使用支持单次截图的客户端和独立截图授权")
+    check(result["can_request_screen"], "DENIED", "请使用支持截图的客户端和程序授权")
     if args.out is not None:
         check(args.out.parent.is_dir() and not os.path.lexists(args.out), "OUTPUT_EXISTS", "指定一个新文件，不覆盖旧截图")
     frame = device.call("adb", "frame", "--request-id="+args.request_id,
