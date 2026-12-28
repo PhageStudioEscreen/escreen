@@ -359,6 +359,18 @@ struct pgs_widgets_keyroll * pgs_widgets_keyroll_create(lv_obj_t * obj, const ch
     return target;
 }
 
+void pgs_widgets_keyroll_reset(struct pgs_widgets_keyroll * keyroll)
+{
+    if(!keyroll) return;
+    for(unsigned i = 0; i < sizeof(keyroll->keys) / sizeof(keyroll->keys[0]); ++i) {
+        lv_obj_t * key = keyroll->keys[i];
+        lv_obj_set_style_opa(key, LV_OPA_0, 0);
+        /* Push uses the background to tell populated keycaps from empty ones. */
+        lv_obj_set_style_bg_color(key, lv_color_black(), 0);
+        for(unsigned j = 0; j < 4; ++j) lv_label_set_text(lv_obj_get_child(key, j), " ");
+    }
+}
+
 void pgs_widgets_keyroll_push(struct pgs_widgets_keyroll * keyroll, uint32_t keycode, uint32_t keycolor)
 {
     if(!keyroll || !keyroll->_keyroll->enable) {

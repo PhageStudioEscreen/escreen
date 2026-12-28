@@ -107,31 +107,28 @@ int32_t pgs_anim_callback_get_image_frame(lv_anim_t * a)
     return usr->val;
 }
 
+/* Bind the animation to the actual indicator so a disconnect or a new
+ * sample can cancel it before it writes another stale opacity. */
+static void blink_opacity(void * obj, int32_t value)
+{
+    lv_obj_set_style_opa(obj, value, 0);
+}
+
 void pgs_animation_blink_fade(lv_obj_t * obj, uint32_t on, uint32_t off, uint32_t count, uint8_t max)
 {
-    pgs_anim_user_data_t * usr = lv_malloc(sizeof(pgs_anim_user_data_t));
-    usr->target                = obj;
-    usr->val                   = -1;
-
+    if(!obj) return;
     lv_anim_t anim;
     lv_anim_init(&anim);
+    lv_anim_set_var(&anim, obj);
+    lv_anim_set_exec_cb(&anim, blink_opacity);
     lv_anim_set_duration(&anim, on);
-    lv_anim_set_user_data(&anim, usr);
-    lv_anim_set_custom_exec_cb(&anim, pgs_anim_callback_set_opacity);
     lv_anim_set_values(&anim, LV_OPA_0, max);
-    lv_anim_set_path_cb(&anim, lv_anim_path_linear);
-    lv_anim_set_delay(&anim, 0);
-    lv_anim_set_deleted_cb(&anim, pgs_anim_callback_free_user_data);
     lv_anim_set_playback_duration(&anim, off);
-    lv_anim_set_playback_delay(&anim, 0);
     lv_anim_set_repeat_count(&anim, count);
-    lv_anim_set_repeat_delay(&anim, 0);
-    lv_anim_set_early_apply(&anim, false);
-    lv_anim_set_get_value_cb(&anim, pgs_anim_callback_get_opacity);
     lv_anim_start(&anim);
 }
 
 void pgs_animation_stop(lv_obj_t * obj)
 {
-    lv_anim_delete(obj, NULL);
+    if(obj) lv_anim_delete(obj, blink_opacity);
 }

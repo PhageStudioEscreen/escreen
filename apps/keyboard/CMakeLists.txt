@@ -39,7 +39,7 @@ endif()
 
 # Host-only regression tests. Never add it to an app bundle or a device build.
 if(PC_SIM)
-    add_executable(test_keyboard_params EXCLUDE_FROM_ALL tests/test_params.c src/keyboard_params.c)
+    add_executable(test_keyboard_params EXCLUDE_FROM_ALL tests/test_params.c src/keyboard_params.c src/pgs_anim.c)
     target_include_directories(test_keyboard_params PRIVATE ${PGS_BASE_INCLUDES} src)
     target_compile_options(test_keyboard_params PRIVATE ${PGS_C_FLAGS} -UNDEBUG)
     target_link_libraries(test_keyboard_params PRIVATE $<TARGET_PROPERTY:pgs_keyboard,LINK_LIBRARIES>)

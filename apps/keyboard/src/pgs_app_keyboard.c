@@ -213,8 +213,15 @@ static void reset_widgets(void)
 {
     pgs_widgets_macro_set_state(keyboard_inst.macro, PGS_WIDGETS_MACRO_STATE_UNKNOWN, false, false);
     pgs_widgets_layer_set_current(keyboard_inst.layer, 0xff);
-    pgs_widgets_capslock_set_state(keyboard_inst.capslock, false);
-    pgs_widgets_numlock_set_state(keyboard_inst.numlock, false);
+    /* Unknown is neither LED off nor a measured WPM of zero. */
+    if(keyboard_inst.capslock) {
+        lv_obj_set_style_opa(keyboard_inst.capslock->on, LV_OPA_0, 0);
+        lv_obj_set_style_opa(keyboard_inst.capslock->off, LV_OPA_0, 0);
+    }
+    if(keyboard_inst.numlock) {
+        lv_obj_set_style_opa(keyboard_inst.numlock->on, LV_OPA_0, 0);
+        lv_obj_set_style_opa(keyboard_inst.numlock->off, LV_OPA_0, 0);
+    }
     pgs_widgets_output_set_state(keyboard_inst.ble1, PGS_WIDGETS_OUTPUT_STATE_UNKNOWN, false);
     pgs_widgets_output_set_state(keyboard_inst.ble2, PGS_WIDGETS_OUTPUT_STATE_UNKNOWN, false);
     pgs_widgets_output_set_state(keyboard_inst.ble3, PGS_WIDGETS_OUTPUT_STATE_UNKNOWN, false);
@@ -222,7 +229,9 @@ static void reset_widgets(void)
     pgs_widgets_output_set_state(keyboard_inst.usb, PGS_WIDGETS_OUTPUT_STATE_UNKNOWN, false);
     pgs_widgets_output_set_state(keyboard_inst.scr, PGS_WIDGETS_OUTPUT_STATE_UNKNOWN, false);
     pgs_widgets_bat_set_state(keyboard_inst.bat, PGS_WIDGETS_BAT_STATE_UNKNOWN, 0);
-    pgs_widgets_wpmlabel_set_wpm(keyboard_inst.wpmlabel, 0);
+    if(keyboard_inst.wpmlabel) lv_label_set_text(keyboard_inst.wpmlabel->text, "N/A");
+    pgs_widgets_keyroll_reset(keyboard_inst.keyroll);
+    pgs_widgets_keyanim_reset(keyboard_inst.keyanim);
 }
 
 static void apply_state(unsigned cmd, const uint8_t * data)
