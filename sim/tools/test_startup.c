@@ -26,10 +26,11 @@ static void slow_data(void * data)
 
 int main(int argc, char ** argv)
 {
-    alarm(6);
+    alarm(8);
     assert(argc == 2);
     main_thread = pthread_self();
     pgs_startup_begin("setting");
+    uint32_t first_frame = lv_tick_get();
     lv_obj_t * layer = lv_layer_sys();
     uint32_t count   = lv_obj_get_child_count(layer);
     assert(count > 0);
@@ -69,7 +70,22 @@ int main(int argc, char ** argv)
     assert(lv_indev_get_group(pgs_get_keyboard()) == NULL);
     lv_group_t * group = lv_group_create();
     lv_group_add_obj(group, lv_button_create(lv_screen_active()));
-    pgs_startup_ready(group, 100);
+    /* A fast build (including apps with no fade) must keep animating.
+     * A slow build has already paid the minimum time before ready(). */
+    bool slow = !strcmp(argv[1], "fallback");
+    if(slow) {
+        usleep(1900000);
+        pgs_startup_step();
+    }
+    uint32_t ready = lv_tick_get();
+    unsigned before = frames;
+    pgs_startup_ready(group, slow ? 100 : 0);
+    if(slow) {
+        assert(lv_tick_elaps(ready) >= 100 && lv_tick_elaps(ready) < 600);
+    } else {
+        assert(lv_tick_elaps(first_frame) >= 1999 && lv_tick_elaps(first_frame) < 2400);
+        assert(frames > before + 10);
+    }
     assert(lv_indev_get_group(pgs_get_keyboard()) == group);
     assert(lv_obj_get_child_count(layer) == count - 1);
     pgs_startup_step(); /* A late step must be a no-op, not a use-after-free. */

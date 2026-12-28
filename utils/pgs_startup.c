@@ -11,8 +11,10 @@
 static lv_obj_t * cover;
 static const lv_image_dsc_t * icon;
 static const lv_image_dsc_t * divider;
+static uint32_t first_frame;
 static uint32_t last_frame;
 
+enum { MIN_VISIBLE_MS = 2000 };
 enum { DOTS = 5, DOT_PITCH = PGS_DOT_SIZE + PGS_DOT_GAP, SWEEP = (DOTS - 1) * 100 };
 
 static void release_image(const lv_image_dsc_t ** image)
@@ -157,7 +159,16 @@ void pgs_startup_begin(const char * app)
     desktop_card(app);
     /* Commit actual pixels before any app-specific initialization. */
     lv_refr_now(display);
-    last_frame = lv_tick_get();
+    first_frame = last_frame = lv_tick_get();
+}
+
+static void animate_wait(void)
+{
+    if(lv_tick_elaps(last_frame) >= 16) {
+        lv_timer_handler();
+        last_frame = lv_tick_get();
+    }
+    usleep(1000);
 }
 
 typedef struct
@@ -185,13 +196,7 @@ void pgs_startup_prepare(void (*work)(void *), void * context)
         work(context);
         return;
     }
-    while(!atomic_load(&job.done)) {
-        if(lv_tick_elaps(last_frame) >= 16) {
-            lv_timer_handler();
-            last_frame = lv_tick_get();
-        }
-        usleep(1000);
-    }
+    while(!atomic_load(&job.done)) animate_wait();
     pthread_join(worker, NULL);
 }
 
@@ -208,6 +213,8 @@ void pgs_startup_ready(lv_group_t * group, uint32_t fade_ms)
         /* Use the launch page itself as the fade layer. No second black
          * frame between the logo and a page that is already ready. */
         lv_obj_move_to_index(cover, -1);
+        /* Preparation and page construction count towards the minimum. */
+        while(lv_tick_elaps(first_frame) < MIN_VISIBLE_MS) animate_wait();
         if(fade_ms) {
             lv_obj_fade_out(cover, fade_ms, 0);
             uint32_t start = lv_tick_get();
