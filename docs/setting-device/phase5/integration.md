@@ -4,7 +4,9 @@
 
 > 开发设计，尚未接入实板。
 
-| 同级 SDK 入口 | 当前风险 | 目标职责 |
+**适用范围**：下表记录[第三阶段 1.91 镜像](../platform.md#3-现有能力与需要补齐的组件)的风险。Buildroot `3fdd7ee4` 已调整默认配置、功能选择和 UDC 绑定。联调新镜像时重新核对安装树、启动脚本和实际绑定；既不沿用旧镜像的缺项结论，也不以源码变更代替实测。
+
+| 同级 SDK 入口 | 基线镜像风险 | 目标职责 |
 | --- | --- | --- |
 | `buildroot/board/rockchip/rk3506/pgs-overlay/etc/init.d/S45usbconfig` | 预设 ADB/RNDIS，读取 `/etc/.usb_config` 时主要把选项设为开启；省略一行不一定关闭。固定组合、旧 MTP 实现及进程清理不能照搬 | 迁移时只作为旧基线来源。先核对实际绑定，再停止旧写入；不再和新管理者同时配置。 |
 | `external/rkscript/S50usbdevice.sh`、`usbdevice` 与 `61-usbdevice.rules` | 同样使用 `rockchip` Gadget；启动、热插拔、运行态缓存与 SDK 生成的环境变量都可能再次写入 | 选择一个执行者。建议设置服务持有事务，受控适配器执行固定操作；若复用 rkscript，则所有入口都走同一串行路径，禁用平行启动和重复热插拔操作。 |

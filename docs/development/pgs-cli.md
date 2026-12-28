@@ -4,7 +4,7 @@
 
 这是 Linux 编译端的开发工具，不是板端安装程序。使用 Python 3.10+。在 EScreen 工程目录直接运行 `tools/escreen`；已执行 `source env.sh` 时，可把下文的 `tools/escreen` 换成 `pgs`。原有 `pgs <应用>`、`pgs clean <应用>` 和 `pgs install DESTDIR=…` 仍走 Make。**本机的 install 不是向远端屏幕安装应用。**
 
-## 校验应用（CLI 0.6.0）
+## 校验应用
 
 无需 SDK、设备或签名。Linux 直接使用 `tools/escreen`；已加载交叉环境时可改用 `pgs`。图标校验需要系统 Python 的 Pillow（Ubuntu 包 `python3-pil`）。校验不需要 clang-format、Node.js 或 Prettier，不会重写文件。
 
@@ -31,38 +31,43 @@ tools/escreen doctor --device --json
 - `doctor --device` 只检查编译主机：相邻 Buildroot SDK、ARM hard-float 编译器、sysroot、CMake 及项目依赖。它不安装依赖、不探测实板。没有 SDK 时返回 `SDK_MISSING`，不影响使用已有客户端核对设备。
 - `device status` 验证一次已批准的设备入口、接板电脑和 ADB 绑定。不会取文件、打开 Shell 或消耗内核版本查询。型号是预期档案，不是对实物的鉴定。
 
-## 使用本机或 Windows 的键盘
+## 连接 BoardDuet
 
-**推荐：只在接键盘的电脑上安装 BoardDuet。** 选择直连 Linux 编译机并核对账户，批准后从工作台复制本次临时入口。VS Code 内置 Copilot 在该账户的可信工程根目录使用 `python3 -I -B "$ENTRY" device status --json`。入口已绑定站点、授权、板卡和会话，不必再传这些参数。断线、过期、换绑后请重新核对并复制。下面保留双工作台和显式参数的用法。
-
-**CLI 0.4.0 起支持 BoardDuet 组合授权。** 新申请默认选中 `full`（完全接管），须先由接板人批准。`full` 和 `ask`（每次询问）可用同一 `TARGET` 查询版本、收发文件、截图、部署应用，不必重复申请或更换账户。前者对已请求的操作直接执行，后者对每条设备命令、每笔传输、截图和部署逐次确认。设备状态、部署列表、预检和回执可直接查询。授权可在接板端切换，以本次 `device status` 的 `scope`、`can_*` 和客户端能力为准；旧单项授权不升级。
-
-1. 在接键盘的电脑开启 VIA 的 USB HUB，检测并绑定 ESCREEN 1.91‘。Windows 接板时，先连 Linux 工作台，再在「本机程序授权」开启受限通道；不要为这一步开放高权限工作台共享。Linux 同时接板和编译时无需 SSH。
-2. 在接板端批准独立 Linux 程序账户的申请。使用「复制给 AI」提供的站点、入口和板卡别名。程序账户不能读取工作台管理凭据，也不应直接访问 USB、串口或 ADB 服务。仅切换系统账户不会隔离本机回环网络。
-3. 在该账户使用新版 BoardDuet 单文件客户端。默认依次查找 PATH 和 `~/.local/bin/rkctl-remote`。若版本不兼容，可从授权窗口下载新版脚本，设置 `PGS_RKCTL_REMOTE` 为可信 Python 文件的绝对路径，不覆盖原配对。
+在接键盘的电脑上确认设备和授权，再从工作台复制本次直连入口。在可信工程根目录的 Linux 终端核对账户。将 `ENTRY` 设为工作台给出的本次临时脚本路径，或直接使用工作台提供的完整命令。
 
 ```bash
-read -r -p '编译端看到的完整站点 ID：' STATION
-read -r -p '程序入口 UID:ID：' HANDLE
-read -r -p '接板端的板卡别名：' BOARD
+id -un
+python3 -I -B "$ENTRY" hardware doctor --json
+python3 -I -B "$ENTRY" device status --json
+```
+
+先看 `hardware doctor` 的连接、授权和目标，再看 `device status` 的 `scope`、`can_*` 与 `adb` 状态。入口已绑定站点、授权、板卡和会话，不要补传参数。断线、过期或目标变化时停止，不回退到原配对或本机 ADB。
+
+- `full`（完全接管）：在授权范围内直接执行。只想看安装方案时用 `deploy-plan`，不要提交 `deploy`。
+- `ask`（每次询问）：由接板人逐次确认命令、传输、截图和部署。设备状态、部署列表、预检和回执可直接查询。
+- 单项授权只允许对应操作。拒绝、权限不足或结果未知时不要换入口重试。
+
+### 显式参数模式
+
+仅适用于已配置独立程序账户和客户端、**没有使用直连临时入口**的环境。使用编译端看到的完整站点 ID、已批准的程序入口和板卡别名。`--station` 用于核对目标，不是转发指令；不要传给 `rkctl-remote`。客户端可通过 `PGS_RKCTL_REMOTE` 指定可信脚本，不覆盖原配对。
+
+```bash
 TARGET=(--station "$STATION" --program "$HANDLE" --board "$BOARD" --session build-a)
 tools/escreen device status "${TARGET[@]}" --json
 ```
 
-`--station` 是核对条件，不是转发指令。在编译端，`local` 表示 Linux 自己；Windows 上的「本机」对应 Linux 看到的完整 `program-…`，已开放工作台共享时也可能为 `shared-…`。不要用电脑名或相同的板卡别名推断目标。编译端管理员可运行 BoardDuet 的 `program targets` 核对。**不要给 rkctl-remote 传 --station。**
-
-成功时检查 `result.station`、`system`、`board`、`program_id`、`scope` 与 `adb=online`。仅在确实需要且 `can_query_version=true` 时运行 `tools/escreen device version "${TARGET[@]}" --json`。`version` 单项权限只用一次；`full` 和 `ask` 可重复查询，后者每次最多等 40 秒确认。拒绝或超时不要自动重试。
+下文设备示例均用直连入口。显式模式将 `python3 -I -B "$ENTRY" device <操作>` 换成 `tools/escreen device <操作> "${TARGET[@]}"`，沿用同一授权与会话。核对 `result.station`、`system`、`board`、`program_id` 和权限。只在确有需要并允许时查询 `device version`；单项版本授权只能使用一次。
 
 ## 键盘屏幕单次截图
 
-使用 `full` 直接取图，或使用 `ask`、`screen` 每张确认。前面的 `TARGET` 必须来自这条授权，`device status` 需返回 `can_request_screen=true`。已有 `read`、`version` 或 `files` 授权都不能截图。缺少交叉编译 SDK 不影响运行截图命令。
+使用 `full` 直接取图，或在 `ask`、`screen` 下逐张确认。`device status` 需返回 `can_request_screen=true`。已有 `read`、`version` 或 `files` 授权都不能截图。缺少交叉编译 SDK 不影响运行截图命令。
 
-- **只在 BoardDuet 网页预览**：独立账户在本工程保持运行 `rkctl-remote web serve --program "$HANDLE" --board="$BOARD" --project EScreen`。网页检查设备后再申请一张，逐次模式下接板人确认图片去向。网页保留会话使用 `--inline`，不自动写文件或发送给 AI。
+- **只在 BoardDuet 网页预览**：通过当前会话申请截图；逐次模式下由接板人确认图片去向。网页预览不等于允许另存或发送给 AI。
 - **明确授权编译程序 / Agent 保存**：在编译账户下执行以下命令，请接板人核对请求号。最长等待 120 秒。不要打印像素数据、改用通用 Shell 或复用旧图。
 
 ```bash
 REQUEST_ID=$(python3 -c 'import uuid; print(uuid.uuid4().hex)')
-tools/escreen device screenshot "${TARGET[@]}" --request-id "$REQUEST_ID" \
+python3 -I -B "$ENTRY" device screenshot --request-id "$REQUEST_ID" \
   --out "./screen-$REQUEST_ID.png" --json
 ```
 
@@ -74,7 +79,7 @@ tools/escreen device screenshot "${TARGET[@]}" --request-id "$REQUEST_ID" \
 
 [番茄钟](../../apps/pomodoro/README.md)是独立示例，不在默认固件中。在 BoardDuet 首页选择本工程，再选「番茄钟」启动模拟。左右选模式、↑ 设置、↓ 重置、确认键开始或暂停，Esc 打开返回面板。模拟图不能代替实机截图。
 
-PGS CLI 0.5.0 支持按应用分开的开发签名：
+使用应用专属开发签名，输出目录必须是新目录或空目录：
 
 ```bash
 tools/escreen dev-package pomodoro --out out-pomodoro-01 --json
@@ -82,7 +87,7 @@ tools/escreen dev-package pomodoro --out out-pomodoro-01 --json
 
 也可通过支持 `build.progress` 的直连入口执行 `python3 -I -B "$ENTRY" build pomodoro --out out-pomodoro-01`，工作台会显示编译端报告。二选一，不重复打包。仅在首次构建时生成 Ed25519 私钥，保存在当前账户的 `~/.config/escreen/development/`，不要提交或发送。输出只包含带签名的应用、对应运行库、索引和公钥，返回完整公钥指纹。升级时提高应用版本并使用新的空目录，不切换该应用的密钥。
 
-**打包不意味着信任。** 先通过独立可信来源核对完整指纹。新版包管理器可在单独的测试根中验证，以下操作不触碰正式设备：
+**打包不意味着信任。** 先通过独立可信来源核对完整指纹。可在独立的包管理测试根中验证，以下操作不触碰正式设备：
 
 ```bash
 TEST_ROOT="$(mktemp -d)"
@@ -103,35 +108,41 @@ tools/escreen package template --source lab --key "$LAB_KEY" --out dist/template
 
 默认复用[单应用构建和打包脚本](../../tools/package-release.sh)，使用临时构建和安装目录，不写 SDK 的 target 或现有增量构建目录。已有 ARM 安装树时加 `--root "$STAGE"`，直接复用 [pgs_pack.py](../../tools/pgs_pack.py)。只接受新目录或空目录，返回单应用、对应运行库、索引和公钥的文件名、长度与摘要。此命令不发布、不安装。
 
-在**独立程序账户**中，使用 `full`、`ask` 或 `files` 授权和**独立核对过**的公钥。不要自动信任随包附带的公钥。示例请求号仅供演示，每笔新操作都要换成新的唯一值，并保留原值用于查询：
+### 暂存与文件回执
+
+只在有 `full`、`ask` 或 `files` 授权时使用。`APP_FILE` 是本次应用包，`TRUSTED_PUB` 是**独立核对过**的公钥，不自动信任随包附带的文件。每笔操作使用唯一请求号，并保留原号用于查询。
 
 ```bash
-tools/escreen device stage "$APP_FILE" --public-key "$TRUSTED_PUB" "${TARGET[@]}" \
-  --request-id test-stage-01 --json
-tools/escreen device receipt "${TARGET[@]}" --request-id test-stage-01 --json
-tools/escreen device fetch result.bin --out ./received.bin "${TARGET[@]}" \
-  --request-id test-read-01 --max-bytes 2097152 --json
+STAGE_ID=$(python3 -c 'import uuid; print(uuid.uuid4().hex)')
+python3 -I -B "$ENTRY" device stage "$APP_FILE" --public-key "$TRUSTED_PUB" \
+  --request-id "$STAGE_ID" --json
 ```
+
+需要确认传输结果时，只查 `python3 -I -B "$ENTRY" device receipt --request-id "$STAGE_ID" --json`。不要重新生成请求号或重发应用包。
 
 - `stage` 使用[板端包管理器的离线检查逻辑](../../tools/pgs_pkg/local.py)，只对私有快照验签并发送同一份字节。只暂存一个带内嵌签名的应用包到设备交换目录，文件名为 `<sha256>.pgsapp`。不传运行库、不改变信任根、不调用设备安装；运行库可用性及设备侧策略仍须由真正的 `pgs-pkg` 核对。
 - `fetch` 只取回 `/tmp/boardduet/` 中已有的单个文件，不采集屏幕。只填写文件名。结果经过长度和 SHA-256 校验才发布到新的本机文件。文件交换不覆盖已有目标。
-- `full` 自动批准，两种逐次授权由接板人逐笔确认。默认等待 120 秒，可用 `--timeout 1…300` 调整。只提交申请加 `--submit-only`；状态为 `approved` 后，使用完全相同的参数及请求号去掉此选项开始传输。未收到写入结果时，只查 `receipt`，不要更换请求号或重发。授权失效后由接板人按原号查询。
+- `full` 直接执行，`ask` 和 `files` 由接板人逐笔确认。默认等待 120 秒，可用 `--timeout 1…300` 调整。只提交申请加 `--submit-only`；状态为 `approved` 后，使用完全相同的参数及请求号去掉此选项开始传输。未收到写入结果时，只查 `receipt`，不要更换请求号或重发。授权失效后由接板人按原号查询。
 
 ## 单应用部署
 
-需要支持 `deploy=1` 的独立程序客户端、两端新版工作台、提供 `pgs-pkg deploy` 的设备固件。启动还需配套菜单。仅更新工作台并不会升级固件。安装时请先用 `full`、`ask` 或 `files` 暂存应用；设备需要但尚未安装或缓存的配套运行库也应单独获准传输，文件名要与签名清单一致。不要让接板人自动信任随包附带的公钥。
+需要支持 `deploy=1` 的 BoardDuet 客户端和提供 `pgs-pkg deploy` 的设备固件。启动还需配套菜单。仅更新工作台并不会升级固件。安装时请先用 `full`、`ask` 或 `files` 暂存应用；设备需要但尚未安装或缓存的配套运行库也应单独获准传输，文件名要与签名清单一致。不要让接板人自动信任随包附带的公钥。
 
-`full` 和 `ask` 沿用现有 `TARGET`。如果只有文件单项权限，换用 `deploy` 授权重设 `TARGET`。用户只在网页操作时保持项目接入，由网页提交；用户要求程序代为提交时，按下面的顺序执行。
+先列出候选，再把 `result.deployment.items` 中目标操作的完整 `pick` 原样赋给 `PICK`。以下两条命令只读，不安装：
 
 ```bash
-TARGET=(--station "$STATION" --program "$HANDLE" --board "$BOARD" --session build-a)
-tools/escreen device deploy-list "${TARGET[@]}" --json
-# 选择 result.deployment.items 中的一项，把完整 pick 原样保存在 PICK
-tools/escreen device deploy-plan "${TARGET[@]}" --pick "$PICK" --json
-REQUEST_ID=$(python3 -c 'import uuid; print(uuid.uuid4().hex)')
-tools/escreen device deploy "${TARGET[@]}" --pick "$PICK" --request-id "$REQUEST_ID" --json
-tools/escreen device deploy-receipt "${TARGET[@]}" --request-id "$REQUEST_ID" --json
+python3 -I -B "$ENTRY" device deploy-list --json
+python3 -I -B "$ENTRY" device deploy-plan --pick "$PICK" --json
 ```
+
+**提交会执行操作。** 核对目标、来源、版本、依赖和回滚位，确认有相应授权后再提交。新增信任、降级或覆盖备份须先说明风险并确认。网页已提交时不能再从终端提交同一操作。
+
+```bash
+REQUEST_ID=$(python3 -c 'import uuid; print(uuid.uuid4().hex)')
+python3 -I -B "$ENTRY" device deploy --pick "$PICK" --request-id "$REQUEST_ID" --json
+```
+
+查询结果使用 `python3 -I -B "$ENTRY" device deploy-receipt --request-id "$REQUEST_ID" --json`。安装和启动是两笔独立操作，分别选取候选、预检、生成请求号并核对回执。
 
 - `install:<sha256>` 只处理设备交换目录内同摘要的内嵌签名包。使用设备已启用的软件源和应用范围，检查平台、精确运行库、空间及版本。相同版本不同内容拒绝覆盖。设备锁内重新核对方案，复用现有[安装器](../../tools/pgs_pkg/install.py)进行解包、ELF 校验、原子切换与备份，安装后不自动启动。
 - `rollback:<应用 ID>` 仅切换回设备上的上一个版本。核对回滚目录、当前目录和运行库。降级或覆盖回滚备份属于风险操作；不会回滚用户数据。
@@ -139,7 +150,7 @@ tools/escreen device deploy-receipt "${TARGET[@]}" --request-id "$REQUEST_ID" --
 
 列表和预检不提交申请。设备在预检时直接读取已验签的 ZIP，不解压到安装目录；检查包内清单、启动入口、模板、ARM ELF 依赖和待安装运行库的 SONAME。签名有效但内容不符的候选不会进入审批。
 
-`device deploy` 在 `full` 下预检通过即执行，包含降级、覆盖备份和设备已信任的非官方来源。只查看方案用 `device deploy-plan`。`ask` 和 `deploy` 单项授权由接板人逐次确认；`result.deployment.state` 为 `pending` 时不能判断成功。只有 `succeeded` 才可核对 `verified=installed` 或 `running`。CLI 对缺失字段、应用不匹配或互相矛盾的执行结果返回 `BAD_REPLY`。查询仍使用原授权和会话；中断、超时或 `unknown` 只查原请求，不换号重发。不要用文件回执推断安装结果。
+`device deploy` 在 `full` 下预检通过即执行，包含降级、覆盖备份和设备已信任的非官方来源。`ask` 和 `deploy` 单项授权由接板人逐次确认；`result.deployment.state` 为 `pending` 时不能判断成功。只有 `succeeded` 才可核对 `verified=installed` 或 `running`。CLI 对缺失字段、应用不匹配或互相矛盾的执行结果返回 `BAD_REPLY`。查询仍使用原授权和会话；中断、超时或 `unknown` 只查原请求，不换号重发。不要用文件回执推断安装结果。
 
 ## 机器接口与错误
 

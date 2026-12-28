@@ -4,7 +4,7 @@
 
 ## 3. 现有能力与需要补齐的组件
 
-本次核对 EScreen `0dc6853` 后的第三阶段工作树、同级 Buildroot `ecbf9bf2`、device-rockchip `3ff52d7` 和 1.91 eMMC 构建输出。SDK 有本地改动，提交号本身不能复现完整镜像。以下是源码、安装树与镜像事实，**不是实板测试记录**。2.29 的差异来自设备树，实际节点需在对应机型上确认。
+**第三阶段验证基线**：EScreen `0dc6853` 后的工作树、同级 Buildroot `ecbf9bf2`、device-rockchip `3ff52d7` 和 1.91 eMMC 构建输出。当时的 SDK 含本地改动，仅凭提交号不能复现完整镜像。新版本需重新核对生成的安装树和最终镜像。以下是源码、安装树与镜像事实，**不是实板测试记录**。2.29 的差异来自设备树，实际节点需在对应机型上确认。
 
 | 模块 | 可复用 | 接入时要处理的问题 |
 | --- | --- | --- |
@@ -12,7 +12,7 @@
 | 显示 | 1.91 AMOLED 只允许 DCS 调亮度；2.29 LCD 只允许外置 PWM 调光 | [按机型验证背光](phase2/hardware.md#硬件核对)：1.91 使用原版标准背光接口，缓存并非硬件读回；2.29 仍有面板占位时序，PWM 写索引而非占空比。清除键盘直写冲突，跨应用计时，不覆盖用户亮度或争夺 DRM。 |
 | 键盘与电池 | [UART-HID 读取](../../apps/setting/src/backend/common/uart_hid.c)与[服务查询器](../../services/settingsd/keyboard/keyboard.c)已接入；应用不再自行发起 HID 写入 | [1.91 预查](phase3/protocol.md#191-实板预查)确认 2 B 查询、22 B 状态报告。电池字段依次是状态（0 未知、1 未充电、2 充电中）和估算电量。服务串行查询并处理主动推送，不把状态流量当输入；见[调度及过期规则](phase3/lifecycle.md#队列与超时)。内置版另查 [power_supply](https://docs.kernel.org/power/power_supply_class.html)，不能仅凭温度通道推算电量。 |
 | WLAN | RTL8723DU、[wpa_supplicant 控制接口](https://w1.fi/wpa_supplicant/devel/ctrl_iface_page.html)、libwpa_client、libnl、udhcpc、iproute2 | `S99wpa-supplicant` 在无保存网络时跳过启动，停止时会结束所有 DHCP 客户端。改为可空配置启动、按接口管理租约；WLAN 与 USB 统一处理路由优先级和 DNS。暂不增加网络管理套件。 |
-| USB | ConfigFS、FunctionFS、ADB 和 RNDIS | `S45usbconfig` 与 `S50usbdevice.sh` 可能操作同一 Gadget，`S60netdevice` 还会写固定地址。先统一用户态控制入口。当前构建未启用 `CONFIG_USB_CONFIGFS_ECM` 和 `BR2_PACKAGE_UMTPRD`；[分项核验](phase5/README.md#能力判定)后再决定如何补齐，不能凭缺项直接改内核。 |
+| USB | ConfigFS、FunctionFS、ADB 和 RNDIS | `S45usbconfig` 与 `S50usbdevice.sh` 可能操作同一 Gadget，`S60netdevice` 还会写固定地址。先统一用户态控制入口。该镜像未启用 `CONFIG_USB_CONFIGFS_ECM` 和 `BR2_PACKAGE_UMTPRD`；[分项核验](phase5/README.md#能力判定)后再决定如何补齐，不能凭缺项直接改内核。 |
 | 蓝牙 | BlueZ、蓝牙 USB 驱动、HID/HOG 插件 | 通过 [Adapter](https://bluez.readthedocs.io/en/latest/adapter-api/)、[Device](https://bluez.readthedocs.io/en/latest/device-api/) 和 [Agent](https://bluez.readthedocs.io/en/latest/agent-api/) 接口处理发现、连接和配对。不要把已配对当作已连接。 |
 | 声音与麦克风 | ALSA、BlueALSA 及其 ALSA 插件、Rockchip 音频处理库 | 确认 BlueALSA 自启动、设备角色与播放路由；采集单独确认可用输入。保留 1.91 麦克风排除规则。接入 3A 前验证采集格式和回声参考信号。 |
 | 其他系统功能 | 设备树、procfs、tzdata、ntpd；已有[分区读取](../../apps/setting/src/backend/common/storage.c)、[重启请求](../../apps/setting/src/backend/common/system.c)和[包管理器](../packages.md) | 确认实板 RTC、启动校时和 Loader 行为。应用更新与系统升级分开；现有功能不因替换后端而丢失。 |
