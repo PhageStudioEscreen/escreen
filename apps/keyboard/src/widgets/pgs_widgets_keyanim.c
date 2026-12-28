@@ -162,6 +162,18 @@ struct pgs_widgets_keyanim * pgs_widgets_keyanim_create(lv_obj_t * obj, const ch
     return target;
 }
 
+void pgs_widgets_keyanim_reset(struct pgs_widgets_keyanim * keyanim)
+{
+    if(!keyanim) return;
+    keyanim->keycode = UINT32_MAX;
+    for(unsigned i = 0; i < sizeof(keyanim->anim) / sizeof(keyanim->anim[0]); ++i) {
+        if(!(keyanim->playflag & (1u << i))) continue;
+        if(keyanim->delay_timer[i]) lv_timer_pause(keyanim->delay_timer[i]);
+        lv_ffmpeg_player_set_cmd(keyanim->anim[i], LV_FFMPEG_PLAYER_CMD_STOP);
+        playdone_event_cb(keyanim->anim[i], keyanim, i);
+    }
+}
+
 void pgs_widgets_keyanim_push(struct pgs_widgets_keyanim * keyanim, uint32_t keycode)
 {
     if(!keyanim || !keyanim->_keyanim->enable) {
@@ -186,8 +198,6 @@ void pgs_widgets_keyanim_push(struct pgs_widgets_keyanim * keyanim, uint32_t key
         keyanim->index++;
         lv_ffmpeg_player_set_src(keyanim->anim[keyanim->index & 1], keyboard_path_buffer);
     }
-
-    lv_ffmpeg_player_set_cmd(keyanim->anim[keyanim->index & 1], LV_FFMPEG_PLAYER_CMD_START);
 
     lv_ffmpeg_player_set_cmd(keyanim->anim[keyanim->index & 1], LV_FFMPEG_PLAYER_CMD_START);
     lv_obj_remove_flag(keyanim->anim[keyanim->index & 1], LV_OBJ_FLAG_HIDDEN);

@@ -182,11 +182,13 @@ void pgs_widgets_bat_set_state(struct pgs_widgets_bat * bat, uint8_t state, uint
 
 struct pgs_widgets_keyroll * pgs_widgets_keyroll_create(lv_obj_t * obj, const char * base,
                                                         struct pgs_widgets_params_keyroll * keyroll);
+void pgs_widgets_keyroll_reset(struct pgs_widgets_keyroll * keyroll);
 void pgs_widgets_keyroll_push(struct pgs_widgets_keyroll * keyroll, uint32_t keycode, uint32_t keycolor);
 
 struct pgs_widgets_keyanim * pgs_widgets_keyanim_create(lv_obj_t * obj, const char * base,
                                                         struct pgs_widgets_params_keyanim * keyanim);
 
+void pgs_widgets_keyanim_reset(struct pgs_widgets_keyanim * keyanim);
 void pgs_widgets_keyanim_push(struct pgs_widgets_keyanim * keyanim, uint32_t keycode);
 
 struct pgs_widgets_wpmlabel * pgs_widgets_wpmlabel_create(lv_obj_t * obj, const char * base,
