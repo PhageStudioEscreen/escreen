@@ -1,4 +1,5 @@
 #include "pgs_startup.h"
+#include "pgs_preview.h"
 #include "pgs_modules.h"
 #include "pgs_utils.h"
 #include "pgs_desktop_style.h"
@@ -147,6 +148,7 @@ void pgs_startup_begin(const char * app)
     pgs_lvgl_init(app);
     lv_display_t * display = lv_display_get_default();
     if(!display) exit(EXIT_FAILURE);
+    pgs_preview_open();
 
     /* Above app widgets and their top-layer popups. A press during startup
      * belongs to this cover, not to a button that will appear underneath. */

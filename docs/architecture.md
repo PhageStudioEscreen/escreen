@@ -83,6 +83,7 @@
   `pgs_cleanup()` 等;`base_font_*` 共享字体指针。
 - `utils/pgs_transition.*`:应用切换的淡入淡出转场。
 - [普通应用启动页](../utils/pgs_startup.c)：由应用可执行文件链接，复用现有 core 接口。上一进程仍先淡到全黑并释放显示；目标进程取得显示后先提交自己的图标帧，从该帧起至少显示 1 秒，准备工作和计时并行。两者都完成后才淡入首页、绑定键盘焦点。桌面 `menu` 不链接此模块，启动和恢复只走原有淡入。见[接入步骤](new-app.md#应用启动先显示图标首页就绪后再接收输入)。
+- [实机预览](../utils/pgs_preview.c)：桌面和普通应用都链接，沿用原有 core ABI。前台应用在 LVGL 提交横屏整帧、DRM 旋转前取图，只有本机 root 订阅抽象 Unix 套接字 `pgs.preview.v1` 时才分配双缓冲并复制。后台线程按需编码最新帧，质量 95 / 85 / 65 共用 536 × 240 和 4:4:4 采样。换屏销毁监听和旧帧；不影响桌面的启动策略、单次 DRM 截图和 PC 模拟器。
 - `modules/backlist`:屏幕顶层的返回/操作面板(`pgs_backlist_init()` /
   `pgs_backlist_add_item()` / `pgs_backlist_hidden()`),ESC 键回桌面的统一实现。
 - `modules/libpng`:PNG 软解码桥(`LV_USE_LIBPNG=1`,禁用 LVGL 内置 lodepng)。

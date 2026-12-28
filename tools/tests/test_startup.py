@@ -22,10 +22,11 @@ class Startup(unittest.TestCase):
             work = Path(tmp)
             cc = ["cc", "-DPC_SIM=1", "-I.", "-Iutils", "-Imodules", "-Imodules/cjson", "-Iapps/setting/src",
                   *shlex.split(flags)]
-            for name, extra in (("transition", []), ("startup", ["utils/pgs_startup.c"])):
+            for name, extra in (("transition", []), ("startup", ["utils/pgs_startup.c"]), ("preview", ["-ljpeg"])):
                 subprocess.run([*cc, f"sim/tools/test_{name}.c", *extra, lib, "-pthread", "-Wl,-rpath,"+str(lib.parent),
                                 "-o", work/name], cwd=ROOT, check=True, timeout=30)
             subprocess.run([work/"transition"], cwd=ROOT, check=True, timeout=6)
+            subprocess.run([work/"preview"], cwd=ROOT, check=True, timeout=8)
             # Simulate a damaged icon without modifying the source bundle.
             dst = work/"apps/setting"
             (dst/"base").mkdir(parents=True)
