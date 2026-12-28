@@ -34,6 +34,10 @@ def parse(argv):
     parser.add_argument("--version", action="store_true", help="显示编译端 CLI 版本")
     commands = parser.add_subparsers(dest="command")
     commands.add_parser("capabilities", help="离线列出接口版本及支持的操作")
+    op = commands.add_parser("check", help="离线校验应用结构、清单、图标和运行时资源")
+    op.add_argument("apps", nargs="*", metavar="APP", help="应用 ID，可指定多个；默认全部")
+    op.add_argument("--all", action="store_true", help="检查所有应用，含非默认应用")
+    op.add_argument("--root", type=Path, action=Once, help="额外对照 ARM 暂存树（DESTDIR）")
     probe = commands.add_parser("doctor", help="只读核对交叉编译环境，不连接设备")
     probe.add_argument("--device", action="store_true", required=True)
     pack = commands.add_parser("package", help="编译并打包一个应用，不安装、不发布")
@@ -94,7 +98,7 @@ def execute(args):
     if args.version:
         return {"version": VERSION}, []
     if args.command == "capabilities":
-        return dict(target=TARGET, commands=["doctor --device", "package", "dev-package", "device status", "device version",
+        return dict(target=TARGET, commands=["doctor --device", "check", "package", "dev-package", "device status", "device version",
                                              "device stage", "device fetch", "device receipt", "device screenshot",
                                              "device deploy-list", "device deploy-plan", "device deploy", "device deploy-receipt"],
                     transport="boardduet.program.v1", package_manager="pgs-pkg"), []
@@ -113,6 +117,10 @@ def show(result, args):
     elif args.command == "capabilities":
         print("EScreen CLI", VERSION, "·", result["target"])
         print("可用操作：" + "、".join(result["commands"]))
+    elif args.command == "check":
+        print(f"已检查 {len(result['apps'])} 个应用：" + "、".join(result["apps"]))
+        if args.root:
+            print("ARM 暂存树、安装清单和资源一致")
     elif args.command == "doctor":
         print(f"交叉编译环境已核对 · {result['compiler']} · CMake {result['cmake']}（未连接设备）")
     elif args.command in ("package", "dev-package"):
@@ -143,7 +151,13 @@ def main(argv):
     report = dict(v=1, cli="escreen", version=VERSION, status="ok", errors=[], artifacts=[], result={})
     try:
         args = parse(argv)
-        report["result"], report["artifacts"] = execute(args)
+        if args.command == "check":
+            from .appcheck import run
+            report["result"], report["errors"] = run(args)
+            if report["errors"]:
+                report["status"] = "error"
+        else:
+            report["result"], report["artifacts"] = execute(args)
     except CommandError as exc:
         report.update(status="error", errors=[dict(code=exc.code, hint=str(exc))], result=exc.result)
     except KeyboardInterrupt:
@@ -154,7 +168,10 @@ def main(argv):
         print(json.dumps(report, ensure_ascii=False, allow_nan=False))
     elif report["errors"]:
         for problem in report["errors"]:
-            print(f"{problem['code']}: {problem['hint']}", file=sys.stderr)
+            location = problem.get("path", "")
+            if location:
+                location += ": "
+            print(f"{problem['code']}: {location}{problem['hint']}", file=sys.stderr)
     else:
         show(report["result"], args)
         for item in report["artifacts"]:
