@@ -22,7 +22,7 @@ struct pgs_widgets_videos * pgs_widgets_videos_create(lv_obj_t * obj, const char
     if(!base) {
         return NULL;
     }
-    if(!videos) {
+    if(!videos || !count) {
         return NULL;
     }
 
@@ -59,7 +59,7 @@ struct pgs_widgets_videos * pgs_widgets_videos_create(lv_obj_t * obj, const char
     }
 
     for(uint32_t i = 0; i < count; i++) {
-        if(!videos[i].enable) {
+        if(!videos[i].enable || !videos[i].count || !videos[i].paths || !videos[i].paths[0] || !videos[i].paths[0][0]) {
             target->videos[i] = NULL;
             continue;
         }
