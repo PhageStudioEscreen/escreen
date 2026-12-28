@@ -1,0 +1,11 @@
+{
+  "id": "focus",
+  "name": {"en": "Focus", "zh-cn": "专注时钟"},
+  "description": {"en": "An adjustable focus timer.", "zh-cn": "可调时长的专注倒计时。"},
+  "index": 90,
+  "author": "EScreen",
+  "version": "0.1.0",
+  "package": "com.pgsapp.focus.service",
+  "dependencies": {"pgs_core": {"version": "0.1.1"}},
+  "paths": {"executable": "pgs_focus", "config": "config.json", "defaults": "resources/defaults.json"}
+}

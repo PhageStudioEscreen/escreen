@@ -11,6 +11,7 @@
 #include "pgs_modules.h"
 #include "pgs_utils.h"
 #include "pgs_input.h"
+#include "pgs_pointer.h"
 
 static const char * getenv_default(const char * name, const char * dflt)
 {
@@ -182,6 +183,7 @@ static void refresh_input(lv_timer_t * timer)
     rebind_input(&indev_keyboard, &keyboard_inode, LV_INDEV_TYPE_KEYPAD, pgs_input_keyboard_path());
     rebind_input(&indev_mouse, &mouse_inode, LV_INDEV_TYPE_POINTER, pgs_input_mouse_path());
     pgs_input_foreground(keyboard_inode && mouse_inode);
+    pgs_pointer_open();
 }
 #endif
 
@@ -473,6 +475,7 @@ void pgs_lvgl_suspend(void)
     lv_timer_handler();
 
 #if LV_USE_LINUX_DRM
+    pgs_pointer_close();
     /* Release the DRM device: the driver blanks the CRTC, waits for the
      * flip, drops the master lock and closes the fd, making the handover to
      * the next process deterministic instead of leaving stale hardware

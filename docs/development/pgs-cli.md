@@ -18,6 +18,8 @@ tools/escreen doctor --device --json
 
 ## 使用本机或 Windows 的键盘
 
+**推荐：只在接键盘的电脑上安装 BoardDuet。** 选择直连 Linux 编译机并核对账户，批准后从工作台复制本次临时入口。VS Code 内置 Copilot 在该账户的可信工程根目录使用 `python3 -I -B "$ENTRY" device status --json`。入口已绑定站点、授权、板卡和会话，不必再传这些参数。断线、过期、换绑后请重新核对并复制。下面保留双工作台和显式参数的用法。
+
 **CLI 0.4.0 起支持 BoardDuet 组合授权。** 新申请默认选中 `full`（完全接管），须先由接板人批准。`full` 和 `ask`（每次询问）可用同一 `TARGET` 查询版本、收发文件、截图、部署应用，不必重复申请或更换账户。前者对已请求的操作直接执行，后者对每条设备命令、每笔传输、截图和部署逐次确认。设备状态、部署列表、预检和回执可直接查询。授权可在接板端切换，以本次 `device status` 的 `scope`、`can_*` 和客户端能力为准；旧单项授权不升级。
 
 1. 在接键盘的电脑开启 VIA 的 USB HUB，检测并绑定 ESCREEN 1.91‘。Windows 接板时，先连 Linux 工作台，再在「本机程序授权」开启受限通道；不要为这一步开放高权限工作台共享。Linux 同时接板和编译时无需 SSH。
@@ -52,6 +54,31 @@ tools/escreen device screenshot "${TARGET[@]}" --request-id "$REQUEST_ID" \
 两种方式都由同一编译账户处理原始像素。接板端用固定 ADB 操作读取当前活动 DRM 单层全屏帧，需要板上已有 Python 3 和读取该帧的权限。CLI 核对申请、接收方、长度、摘要、像素格式及行跨度。[显示初始化](../../utils/pgs_lvgl_base.c)使用 `LV_DISPLAY_ROTATION_270`，实际扫描坐标为 `(239 - y, x)`。[截图转换](../../tools/escreen_cli/screenshot.py)从 240 × 536 线性 XR24 或 RG16 生成正向 536 × 240 RGB PNG。命令行仅在全部检查成功后创建新文件，不覆盖；结果见 `result.screenshot` 和 `artifacts`。不代表面板亮度或光学输出正常。
 
 ## 单应用构建与暂存
+
+### 开发测试：专注时钟
+
+`focus` 是独立样例，不在默认固件中。在 BoardDuet 首页选择本工程，再选「专注时钟」启动 noVNC 模拟器。不接键盘也能测试：左右键调时、确认键开始或暂停、Esc 退出。模拟图不能代替实机截图。
+
+PGS CLI 0.5.0 支持按应用分开的开发签名：
+
+```bash
+tools/escreen dev-package focus --out out-focus-01 --json
+```
+
+也可通过支持 `build.progress` 的直连入口执行 `python3 -I -B "$ENTRY" build focus --out out-focus-01`，工作台会显示编译端报告。二选一，不重复打包。仅在首次构建时生成 Ed25519 私钥，保存在当前账户的 `~/.config/escreen/development/`，不要提交或发送。输出只包含带签名的应用、对应运行库、索引和公钥，返回完整公钥指纹。升级时提高应用版本并使用新的空目录，不切换该应用的密钥。
+
+**打包不意味着信任。** 先通过独立可信来源核对完整指纹。新版包管理器可在单独的测试根中验证，以下操作不触碰正式设备：
+
+```bash
+TEST_ROOT="$(mktemp -d)"
+mkdir -p "$TEST_ROOT/usr/lib/pgs/apps"
+read -r -p '输入已独立核对的完整公钥指纹：' PIN
+tools/pgs-pkg --root "$TEST_ROOT" source trust-dev focus out-focus-01/index.json --fingerprint "$PIN"
+```
+
+仅接受签名有效、只含指定应用的开发索引，不允许替换桌面。真实设备需要所有者单独确认来源及原生代码风险；不要自行省略测试根参数。精确指针需配套运行库；普通安装不会替换已有同名 core。
+
+### 已有签名来源
 
 在**可信构建环境**中，用已有的独立测试源密钥签名。不要使用正式密钥做测试，也不要把签名私钥交给受限程序账户。
 

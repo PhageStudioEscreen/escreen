@@ -29,6 +29,11 @@ void pgs_input_foreground(bool active)
     if(gate >= 0) pgs_wake_foreground(gate, active);
 }
 
+bool pgs_input_blocked(uint64_t timestamp_us)
+{
+    return gate < 0 || pgs_wake_blocked(gate, timestamp_us);
+}
+
 const char * pgs_input_keyboard_path(void)
 {
     const char * path = getenv("PGS_KEYBOARD");
