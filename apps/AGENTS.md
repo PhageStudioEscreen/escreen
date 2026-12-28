@@ -30,19 +30,21 @@
 
 PGS 只检查工程和配置内容（APP-01 至 APP-08，提供 ARM 暂存树时另查 APP-11）。APP-09、APP-10 属于独立的[排版检查](../tools/ci/check-format.sh)，不经过 PGS。两项检查都只读，不能互相替代。
 
-- **APP-09 · JSON 格式。** 以 `jq -M --indent 2 .` 为准：两空格缩进、保留中文和键顺序、LF 和末尾换行。不把选择文件改成 JSON。重复键等错误先人工修复，不要靠格式化吞掉数据。
+- **APP-09 · JSON 格式。** 使用项目锁定的 Prettier 和[共享配置](../.prettierrc.json)：两空格缩进、LF、行宽目标 100。不把选择文件改成 JSON。重复键等错误先人工修复，不要靠格式化吞掉数据。
 - **APP-10 · C/H 格式。** 使用仓库 [.clang-format](../.clang-format) 和 clang-format 14。检查各应用 `main.c`、`src/`、`tests/` 的 C/H；不批量重写外部引擎、转换素材、生成的网络图标头以及参与 core 分组哈希的 LVGL 配置。不要为规避检查将业务代码移到素材目录。
 - **APP-11 · 安装验证。** 只对隔离、干净的 ARM 暂存树执行 `check --root`。核实入口、ELF、运行库、服务、图标和实际资源字节；不向 SDK target 或键盘写入。源检查可发现常见路径字面量，不能推导拼接路径、外部导入数据或资源是否实际可播放。
 
 ```bash
 tools/escreen check template              # 单应用；可用多个 ID
 tools/escreen check --all --json          # 提交前检查所有应用的内容
-tools/ci/check-format.sh                  # 单独检查 C/H 和 JSON 排版
+npm ci --include=dev --ignore-scripts     # 首次使用或依赖锁变化后准备 Prettier
+npm run check:json                        # 只检查应用 JSON 排版
+tools/ci/check-format.sh                  # 检查 C/H 和 JSON 排版
 # 已有 ARM 暂存树时，指定这次实际编译的应用：
 tools/escreen check template --root "$STAGE"
 ```
 
-修改排版时直接用对应工具，例如 `clang-format-14 -i apps/template/main.c`。JSON 先校验内容，再用 `jq -M --indent 2 . apps/template/base/info.json` 查看排版；需要保存时先输出到临时文件，核对差异后替换，不要将输出重定向到输入文件本身。
+修改排版时直接用对应工具，例如 `clang-format-14 -i apps/template/main.c`。JSON 先校验内容，再用 `npx prettier --write apps/template/base/info.json` 整理单个文件，或 `npm run format:json` 整理所有应用 JSON。复查差异。VS Code 只对 JSON 启用 Prettier 保存格式化，使用项目本地版本。
 
 依赖、错误返回和特殊路径见 [PGS CLI](../docs/development/pgs-cli.md)；托管和 ARM 检查见 [CI](../docs/ci.md)。不要手工改安装后的签名包或编译目录来让检查变绿。
 

@@ -107,10 +107,11 @@ pgs_app_src(src/pgs_app_myapp.c)
 ```sh
 tools/escreen check myapp
 tools/escreen check --all
+npm ci --include=dev --ignore-scripts  # 首次准备排版工具
 tools/ci/check-format.sh
 ```
 
-PGS 只校验内容，无需 SDK。排版由独立的 clang-format（C/H）和 jq（JSON）检查，按[应用规则](../apps/AGENTS.md)调整后复查差异。
+PGS 只校验内容，无需 SDK。排版由独立的 clang-format（C/H）和 Prettier（JSON）检查，按[应用规则](../apps/AGENTS.md)调整后复查差异。
 
 应用默认**不在** `PGS_APPS` 里,构建时需显式选择:
 

@@ -6,7 +6,7 @@
 
 ## 校验应用（CLI 0.6.0）
 
-无需 SDK、设备或签名。Linux 直接使用 `tools/escreen`；已加载交叉环境时可改用 `pgs`。图标校验需要系统 Python 的 Pillow（Ubuntu 包 `python3-pil`）。校验不需要 clang-format 或 jq，不会重写文件。
+无需 SDK、设备或签名。Linux 直接使用 `tools/escreen`；已加载交叉环境时可改用 `pgs`。图标校验需要系统 Python 的 Pillow（Ubuntu 包 `python3-pil`）。校验不需要 clang-format、Node.js 或 Prettier，不会重写文件。
 
 ```bash
 tools/escreen check                        # 默认所有应用，含示例和模板
