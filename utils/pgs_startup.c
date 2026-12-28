@@ -1,6 +1,7 @@
 #include "pgs_startup.h"
 #include "pgs_modules.h"
 #include "pgs_utils.h"
+#include "pgs_desktop_style.h"
 
 #include <pthread.h>
 #include <stdatomic.h>
@@ -9,14 +10,134 @@
 
 static lv_obj_t * cover;
 static const lv_image_dsc_t * icon;
+static const lv_image_dsc_t * divider;
 static uint32_t last_frame;
 
-static void free_icon(void)
+enum { DOTS = 5, DOT_PITCH = PGS_DOT_SIZE + PGS_DOT_GAP, SWEEP = (DOTS - 1) * 100 };
+
+static void release_image(const lv_image_dsc_t ** image)
 {
-    if(!icon) return;
-    lv_image_cache_drop(icon);
-    pgs_libpng_free(icon);
-    icon = NULL;
+    if(!*image) return;
+    lv_image_cache_drop(*image);
+    pgs_libpng_free(*image);
+    *image = NULL;
+}
+
+static lv_obj_t * decoration(lv_obj_t * parent, int width, int height)
+{
+    lv_obj_t * obj = lv_obj_create(parent);
+    lv_obj_remove_style_all(obj);
+    lv_obj_remove_flag(obj, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(obj, width, height);
+    return obj;
+}
+
+static void desktop_background(int width, int height)
+{
+    /* Approximate the launcher's aurora with its rose and blue light pools.
+     * Do not initialize a video decoder on the critical path to first paint. */
+    lv_obj_set_style_bg_color(cover, lv_color_hex(0x06060e), 0);
+    lv_obj_set_style_bg_opa(cover, LV_OPA_COVER, 0);
+#if LV_USE_DRAW_SW_COMPLEX_GRADIENTS
+    static lv_grad_dsc_t light[2];
+    for(int i = 0; i < 2; ++i) {
+        lv_obj_t * panel = decoration(cover, width / 2, height);
+        lv_obj_set_x(panel, i ? width - width / 2 : 0);
+        lv_color_t colors[] = {lv_color_hex(i ? 0x172444 : 0x32122b), lv_color_hex(0x06060e)};
+        lv_gradient_init_stops(&light[i], colors, NULL, NULL, 2);
+        int cx = i ? width / 2 : 0;
+        int cy = i ? height / 6 : height * 5 / 6;
+        lv_grad_radial_init(&light[i], cx, cy, width / 2 - cx, cy, LV_GRAD_EXTEND_PAD);
+        lv_obj_set_style_bg_grad(panel, &light[i], 0);
+        lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, 0);
+    }
+#endif
+    pgs_desktop_shade(cover, width, height);
+    /* Use the actual desktop edge artwork once for both edges. A standalone
+     * app preview may not have the menu installed; it still gets the aurora. */
+    char path[PGS_PATH_MAX], name[64];
+    lv_snprintf(name, sizeof(name), "apps/menu/resources/divider_%d.png", width);
+    if(!pgs_path_join(path, pgs_share_dir(), name) || access(path, R_OK)) return;
+    divider = pgs_libpng_decode(path);
+    if(!divider || divider->header.w != width || divider->header.h != PGS_DIVIDER_HEIGHT) {
+        release_image(&divider);
+        return;
+    }
+    for(int i = 0; i < 2; ++i) {
+        lv_obj_t * edge = lv_image_create(cover);
+        lv_image_set_src(edge, divider);
+        lv_obj_set_y(edge, i ? height - PGS_DIVIDER_HEIGHT : 0);
+    }
+}
+
+static void settle(void * card, int32_t offset)
+{
+    lv_obj_set_y(card, offset);
+}
+
+static void breathe(void * obj, int32_t ms)
+{
+    lv_obj_t * card = lv_obj_get_child(obj, 0);
+    int wave        = LV_TRIGO_SIN_MAX - lv_trigo_sin(90 + 360 * ms / PGS_BREATH_MS);
+    int scale       = (12 * wave + LV_TRIGO_SIN_MAX) / (2 * LV_TRIGO_SIN_MAX);
+    int dim         = (LV_OPA_COVER - PGS_BREATH_MIN) * wave / (2 * LV_TRIGO_SIN_MAX);
+    lv_obj_set_style_transform_scale(card, PGS_CARD_SCALE - scale, 0);
+    lv_obj_set_style_opa(card, LV_OPA_COVER - dim, 0);
+    /* Cross-fade between the same small, fixed dots as the menu carousel. */
+    int phase = 4 * SWEEP * ms / PGS_BREATH_MS % (2 * SWEEP);
+    if(phase > SWEEP) phase = 2 * SWEEP - phase;
+    for(int i = 0; i < DOTS; ++i) {
+        int light = LV_MAX(0, 100 - abs(phase - i * 100));
+        lv_obj_set_style_bg_opa(lv_obj_get_child(obj, i + 1), PGS_DOT_DIM + (LV_OPA_COVER - PGS_DOT_DIM) * light / 100,
+                                0);
+    }
+}
+
+static void desktop_card(const char * app)
+{
+    lv_obj_t * content = decoration(cover, lv_pct(100), lv_pct(100));
+    lv_obj_t * card    = lv_obj_create(content);
+    lv_obj_remove_style_all(card);
+    lv_obj_remove_flag(card, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    pgs_desktop_plate(card);
+    lv_obj_align(card, LV_ALIGN_CENTER, 0, -1);
+
+    char path[PGS_PATH_MAX];
+    if(pgs_path_join(path, pgs_paths()->meta, "icon.png")) icon = pgs_libpng_decode(path);
+    if(icon && (icon->header.w != PGS_CARD_SIZE || icon->header.h != PGS_CARD_SIZE)) release_image(&icon);
+    if(icon) {
+        lv_obj_t * logo = lv_image_create(card);
+        lv_image_set_src(logo, icon);
+        lv_obj_center(logo);
+    } else {
+        lv_obj_t * label = lv_label_create(card);
+        lv_label_set_text_fmt(label, "%.10s", app);
+        lv_obj_set_style_text_color(label, lv_color_hex(0xe8eaf2), 0);
+        lv_obj_center(label);
+    }
+    for(int i = 0; i < DOTS; ++i) {
+        lv_obj_t * dot = decoration(content, PGS_DOT_SIZE, PGS_DOT_SIZE);
+        lv_obj_align(dot, LV_ALIGN_CENTER, (i - DOTS / 2) * DOT_PITCH, 62);
+        lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(dot, lv_color_white(), 0);
+    }
+    lv_anim_t a;
+    lv_anim_init(&a);
+    /* Start at the carousel's center, then lift to leave room for the dots. */
+    lv_anim_set_var(&a, card);
+    lv_anim_set_exec_cb(&a, settle);
+    lv_anim_set_values(&a, -1, -14);
+    lv_anim_set_duration(&a, PGS_CARD_SETTLE_MS);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_start(&a);
+
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, content);
+    lv_anim_set_exec_cb(&a, breathe);
+    lv_anim_set_values(&a, 0, PGS_BREATH_MS);
+    lv_anim_set_duration(&a, PGS_BREATH_MS);
+    lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+    lv_anim_start(&a);
 }
 
 void pgs_startup_begin(const char * app)
@@ -32,39 +153,8 @@ void pgs_startup_begin(const char * app)
     lv_obj_set_size(cover, lv_pct(100), lv_pct(100));
     lv_obj_add_flag(cover, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(cover, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICK_FOCUSABLE);
-    lv_obj_set_style_bg_color(cover, lv_color_hex(0x090e17), 0);
-    lv_obj_set_style_bg_opa(cover, LV_OPA_COVER, 0);
-
-    lv_obj_t * orbit = lv_spinner_create(cover);
-    lv_spinner_set_anim_params(orbit, 1150, 85);
-    lv_obj_set_size(orbit, 148, 148);
-    lv_obj_center(orbit);
-    lv_obj_remove_flag(orbit, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_arc_width(orbit, 3, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(orbit, 3, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(orbit, lv_color_hex(0x203042), LV_PART_MAIN);
-    lv_obj_set_style_arc_color(orbit, lv_color_hex(0x78dcd2), LV_PART_INDICATOR);
-    lv_obj_set_style_arc_rounded(orbit, true, LV_PART_INDICATOR);
-    lv_obj_set_style_radius(orbit, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(orbit, lv_color_hex(0x101b2a), 0);
-    lv_obj_set_style_bg_opa(orbit, LV_OPA_COVER, 0);
-    lv_obj_set_style_shadow_color(orbit, lv_color_hex(0x1d5474), 0);
-    lv_obj_set_style_shadow_width(orbit, 54, 0);
-    lv_obj_set_style_shadow_opa(orbit, LV_OPA_30, 0);
-
-    char path[PGS_PATH_MAX];
-    if(pgs_path_join(path, pgs_paths()->meta, "icon.png")) icon = pgs_libpng_decode(path);
-    if(icon && (icon->header.w != 96 || icon->header.h != 96)) free_icon();
-    if(icon) {
-        lv_obj_t * logo = lv_image_create(cover);
-        lv_image_set_src(logo, icon);
-        lv_obj_center(logo);
-    } else {
-        lv_obj_t * label = lv_label_create(cover);
-        lv_label_set_text_fmt(label, "%.10s", app);
-        lv_obj_set_style_text_color(label, lv_color_hex(0xe1f4ff), 0);
-        lv_obj_center(label);
-    }
+    desktop_background(lv_display_get_horizontal_resolution(display), lv_display_get_vertical_resolution(display));
+    desktop_card(app);
     /* Commit actual pixels before any app-specific initialization. */
     lv_refr_now(display);
     last_frame = lv_tick_get();
@@ -131,7 +221,8 @@ void pgs_startup_ready(lv_group_t * group, uint32_t fade_ms)
         }
         lv_obj_delete(cover);
         cover = NULL;
-        free_icon();
+        release_image(&icon);
+        release_image(&divider);
         lv_refr_now(lv_display_get_default());
     }
     if(pgs_get_keyboard()) lv_indev_set_group(pgs_get_keyboard(), group);
