@@ -20,7 +20,7 @@
 
 静态分析包含设备电源命令分支，但不执行它。无屏测试只走预览分支，不能重启 Runner。显示测试覆盖原版 DCS/PWM 路由、显示状态和偏好事务、前台锁、输入丢失、监护恢复及独立总线断线；ARM 产物检查还须验证 core 0.1.1 及唤醒过滤包装确实链接。第三阶段增加[键盘工作线程](../services/settingsd/keyboard/)、主题收包与只读监听分析；私有总线使用独立临时目录、包边界保真的模拟设备和测试时钟，不访问真实 HID。ARM 安装检查核对两应用和服务的 GIO 依赖、硬件规则、总线策略及测试开关。上述作业不创建 Release，也不代替实板验收或 PR 代码评审。
 
-### 本地复测新增检查
+### 本地复测
 
 在根目录执行。PGS 内容校验需要 Python 3.10+ 和 python3-pil；独立排版检查使用 Node.js 24、npm 和 clang-format 14（默认命令 `clang-format`）；键盘回归另需 [PC 构建依赖](../sim/README.md)和锁定的子模块。托管任务固定 Linux x86-64 [clang-format 14.0.6 的轮子及哈希](../tools/ci/format-requirements.txt)，本地也可通过 `CLANG_FORMAT` 指定对应二进制。
 

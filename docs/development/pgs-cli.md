@@ -17,7 +17,7 @@ tools/escreen check keyboard --root "$STAGE" # 额外对照该应用的干净 AR
 
 `check` 不执行应用或构建脚本。它检查目录、双语元数据、运行库版本、图标解码、JSON、配置模板、已知资源引用和所选应用间的序号。源码不手填 soname。使用归档 core 时以 `--root` 核实已构建的依赖。只传目标应用 ID；不传 ID 时，安装树也需包含所有源码应用。对于只打包应用、不含库和共享字体的精简目录，请先准备完整暂存树。
 
-JSON 输出保留 `status/errors/result/artifacts`；失败返回 2，文件问题报告 `code/app/path/hint`。例如 `APP-06` 指向不会安装的文件。缩进、空格、换行等排版交给[独立的 CI 作业](../ci.md#本地复测新增检查)，不影响 PGS 校验结果。完整编号、自动检查边界和手工验收见[应用规则](../../apps/AGENTS.md)。不要把 `assets/` 里的文件当作已安装资源。
+JSON 输出保留 `status/errors/result/artifacts`；失败返回 2，文件问题报告 `code/app/path/hint`。例如 `APP-06` 指向不会安装的文件。缩进、空格、换行等排版交给[独立的 CI 作业](../ci.md#本地复测)，不影响 PGS 校验结果。完整编号、自动检查边界和手工验收见[应用规则](../../apps/AGENTS.md)。不要把 `assets/` 里的文件当作已安装资源。
 
 ## 先分清三种检查
 

@@ -54,8 +54,8 @@ make                        # 配置 + 构建默认 7 个应用(build/ 目录)
 make nes                    # 只构建 nes(等价于 -DPGS_APPS="nes" 重新配置)
 make menu helloworld        # 多目标同 make 语义,按 PGS_APPS 子集构建
 PGS_APPS="nes benchmark" make   # 环境变量方式指定子集
-make install DESTDIR=/tmp/rootfs PREFIX=/usr   # 安装
-make clean && make rebuild  # 清空重建
+stage="$(mktemp -d)" && make install DESTDIR="$stage" PREFIX=/usr  # 仅暂存到新目录
+make rebuild                # 清空本地构建目录后重建
 ```
 
 直接用 CMake 也可以:
@@ -92,7 +92,7 @@ make install DESTDIR=$O/target
 | `/userdata/pgs/apps/<id>/` | 运行时创建的用户配置、存档和日志，不属于安装包 |
 | `/usr/share/X11` | xkb 键盘布局数据 |
 
-下面的组件暂存目录用于开发与镜像集成。要生成可发布的 `.pgsapp`、`.pgslib` 和签名清单，使用[软件源发布工具](packages.md)。
+组件暂存目录用于开发与镜像集成。要生成可发布的 `.pgsapp`、`.pgslib` 和签名清单，使用[软件源发布工具](packages.md)。
 
 ### 系统设置服务
 
@@ -116,22 +116,26 @@ pgs bundle-libs      # 仅当前构建选中的共享运行库
 
 从未版本化的旧布局首次迁移时，需要同时更新桌面、全部应用、公共库、字体、D-Bus 注册链接和 `S32escreen`。随后升级时先确认目标库就绪，停止目标应用，将新目录放在同一文件系统的隐藏暂存目录，核对清单与入口后整体替换并保留旧包以便回滚。不要把用户目录放进应用包，也不要把新资源直接叠加到旧包。标准 D-Bus 链接目标不随版本变化。检查单独的应用包时，可给下方安装检查脚本传入 `--runtime-root <包含共享库的根文件系统>`。详见[路径字段和数据归属](architecture.md#应用元数据)。
 
-## 独立目录构建(单应用)
+## 单应用构建
 
-每个应用可以完全脱离顶层树独立编译——适合只改一个应用、不想动整树的场景:
+只改一个应用时，在仓库根目录指定应用 ID 即可。`PGS_APPS` 不要求应用已注册 Make 快捷目标，也不会修改默认构建集。
 
-```sh
-cd apps/keyboard
-cmake -B build \
-    -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=arm \
-    -DCMAKE_C_COMPILER=<cross-gcc> -DSTAGING_DIR=<sysroot>
-cmake --build build
+```bash
+# PC 模拟器：只编译，不启动
+make sim PGS_APPS=keyboard
 ```
 
-原理:各应用 `CMakeLists.txt` 开头有 standalone 引导块——当未被顶层 include 时
-自行 `project()` + `include(pgs-config)`，单独构建时仍使用与镜像一致的版本化共享库。
+```bash
+# ARM：先完成同级 SDK 构建
+source ./env.sh
+pgs PGS_APPS=keyboard build
+```
+
+也可以用 `cmake -S apps/keyboard -B build-sim/keyboard` 单独配置主机目标。各应用仍引用仓内的 `cmake/`、共享模块和子模块，不能把应用目录移出仓库独立编译。新增应用见[模板指南](new-app.md)。
 
 ## Buildroot 集成
+
+先核对同级 SDK。`device/rockchip/.chips/rk3506/` 下应有[对应机型的板级配置](../README.md#2-首次构建-sdk)，Buildroot 还需提供 `configs/rockchip_rk3506_pgs_defconfig` 和下面的包。若缺失，请核对 SDK 版本及配套补丁，不要用另一机型的配置替代。
 
 包定义在 SDK 内:`sdk/buildroot/package/pgs-escreen/pgs-escreen.mk`(generic-package)。
 它按源码同步应用输入，先在临时目录安装，再逐包同步到生成的 target，移除包内废弃资源。旧版布局的对应文件保留在包构建目录的 `legacy.*` 下，不会重复打入新镜像。此操作不访问实板。交叉工具链参数如下：
