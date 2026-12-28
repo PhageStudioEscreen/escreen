@@ -9,7 +9,7 @@
     "zh-cn": "控制小鸟飞过障碍，挑战最高分。"
   },
   "index": 4,
-  "author": "jq",
+  "author": "Jq",
   "version": "0.1.0",
   "package": "com.pgsapp.flappybird.service",
   "dependencies": {

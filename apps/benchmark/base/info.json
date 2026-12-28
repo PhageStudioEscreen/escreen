@@ -8,8 +8,8 @@
     "en": "LVGL performance tests and widget demos.",
     "zh-cn": "LVGL 性能测试与控件演示。"
   },
-  "index": 0,
-  "author": "egahp",
+  "index": 98,
+  "author": "Egahp",
   "version": "0.1.0",
   "package": "com.pgsapp.benchmark.service",
   "dependencies": {

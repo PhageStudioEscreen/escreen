@@ -9,7 +9,7 @@
     "zh-cn": "寿司主题的消除游戏。"
   },
   "index": 5,
-  "author": "jq",
+  "author": "Jq",
   "version": "0.1.0",
   "package": "com.pgsapp.sushi.service",
   "dependencies": {

@@ -9,7 +9,7 @@
     "zh-cn": "管理网络、设备、声音、显示和应用。"
   },
   "index": 3,
-  "author": "egahp",
+  "author": "Egahp",
   "version": "0.1.0",
   "package": "com.pgsapp.setting.service",
   "dependencies": {

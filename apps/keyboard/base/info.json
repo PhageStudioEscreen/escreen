@@ -9,7 +9,7 @@
     "zh-cn": "显示键盘状态、切换主题和查看按键记录。"
   },
   "index": 1,
-  "author": "egahp",
+  "author": "Egahp",
   "version": "0.1.1",
   "package": "com.pgsapp.keyboard.service",
   "dependencies": {

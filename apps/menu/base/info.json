@@ -9,7 +9,7 @@
     "zh-cn": "浏览并启动已安装的应用。"
   },
   "index": 0,
-  "author": "egahp",
+  "author": "Egahp",
   "version": "0.1.0",
   "package": "com.pgsapp.menu.service",
   "dependencies": {
