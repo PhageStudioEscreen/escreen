@@ -14,6 +14,49 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  app-checks:
+    name: Apps · structure, JSON, icons and formatting
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install host validators
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-pil
+          python3 -m pip install --target "$RUNNER_TEMP/format" --only-binary=:all: --no-deps \
+            --require-hashes -r tools/ci/format-requirements.txt
+          echo "CLANG_FORMAT=$RUNNER_TEMP/format/clang_format/data/bin/clang-format" >> "$GITHUB_ENV"
+      - name: Check every app, including optional apps and the template
+        run: tools/escreen check --all
+      - name: Check formatting without writing to the checkout
+        run: tools/escreen format --all --check
+      - name: Check CLI diagnostics and invalid fixtures
+        run: /usr/bin/python3 -B -m unittest -v tools.tests.test_appcheck tools.tests.test_escreen_cli
+
+  keyboard-tests:
+    name: Keyboard · theme parser with sanitizers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev libdbus-1-dev libfreetype-dev libpng-dev libjpeg-dev libasound2-dev
+      - name: Parse bundled themes, empty playlists and malformed JSON
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/keyboard-tests" -DPGS_APPS=keyboard -DPGS_SIM_FFMPEG=OFF \
+            -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-no-pie"
+          cmake --build "$RUNNER_TEMP/keyboard-tests" --target test_keyboard_params --parallel 4
+          "$RUNNER_TEMP/keyboard-tests/bin/test_keyboard_params" "$PWD"/apps/keyboard/resources/themes/*/config.json
+
   settings-tests:
     name: Settings · static analysis and headless tests
     if: github.repository == 'PhageStudioEscreen/escreen'

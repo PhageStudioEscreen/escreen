@@ -2,20 +2,40 @@
 
 | 入口 | 行为 |
 | --- | --- |
-| [CI Build](../.github/workflows/cibuild.yml) | 分支 push、PR 和手动运行：并行执行 ARM 构建与安装检查、设置模块静态分析与无屏测试。外部贡献者的 PR 需要维护者批准运行。 |
+| [CI Build](../.github/workflows/cibuild.yml) | 分支 push、PR 和手动运行：并行执行应用结构与格式检查、键盘主题解析回归、ARM 构建与安装检查、设置模块静态分析与无屏测试。外部贡献者的 PR 需要维护者批准运行。 |
 | [Release](../.github/workflows/release.yml) → Run workflow | 只演练。构建后在 GitHub 托管环境中使用临时密钥打包、验签及检查 SHA-256，不使用官方私钥，不创建标签或发布。 |
 | 推送新标签 | 自动重建、签名、上传草稿，回读并校验所有下载文件后发布为 Latest。标签不是普通分支 push，不重复执行 CI Build。 |
 
 ## 怎样看 PR 检查结果
 
-[CI Build](../.github/workflows/cibuild.yml) 包含两个独立作业，均只有仓库内容读取权限，不使用发布密钥。
+[CI Build](../.github/workflows/cibuild.yml) 包含四个独立作业，均只有仓库内容读取权限，不使用发布密钥。
 
 | 作业 | 执行环境 | 检查内容 |
 | --- | --- | --- |
-| `arm` | 自建 Linux x64 Runner，挂载只读 Buildroot 工具链 | 检出固定版本子模块，逐个构建默认应用、库和独立设置服务，检查 ARM 安装树、迁移、签名安装、更新及回滚 |
+| `app-checks` | GitHub 托管 Ubuntu 24.04，无 SDK、无子模块 | 所有应用（含可选应用和模板）执行 [APP-01 至 APP-10](../apps/AGENTS.md)，检查 CLI 输出和错误样例。只读执行 `format --check`，不提交格式修改 |
+| `keyboard-tests` | GitHub 托管 Ubuntu 24.04，检出锁定子模块 | ASan/UBSan 编译运行 `test_keyboard_params`，读取随包主题、非法 JSON、空或超长视频列表；不访问真实输入设备 |
+| `arm` | 自建 Linux x64 Runner，挂载只读 Buildroot 工具链 | 检出固定版本子模块，逐个构建默认应用、库和独立设置服务，按 APP-11 比对 ARM 暂存树和源码的清单、图标、资源与动态库，并检查迁移、签名安装、更新及回滚 |
 | `Settings · static analysis and headless tests` | GitHub 托管 Ubuntu 24.04，不需要 SDK、显示器或硬件 | 对不依赖 LVGL 的设置模型和后端运行 GCC `-fanalyzer`，将告警视为错误；再用 AddressSanitizer 和 UBSan 运行原有 10 项[无屏测试](setting-architecture.md#回归验证)、[私有总线集成测试](setting-device/phase1/verification.md#验收记录)、[显示契约测试](setting-device/phase2/verification.md#分层验证)和[键盘契约测试](../services/settingsd/tests/test_keyboard.c) |
 
 静态分析包含设备电源命令分支，但不执行它。无屏测试只走预览分支，不能重启 Runner。显示测试覆盖原版 DCS/PWM 路由、显示状态和偏好事务、前台锁、输入丢失、监护恢复及独立总线断线；ARM 产物检查还须验证 core 0.1.1 及唤醒过滤包装确实链接。第三阶段增加[键盘工作线程](../services/settingsd/keyboard/)、主题收包与只读监听分析；私有总线使用独立临时目录、包边界保真的模拟设备和测试时钟，不访问真实 HID。ARM 安装检查核对两应用和服务的 GIO 依赖、硬件规则、总线策略及测试开关。上述作业不创建 Release，也不代替实板验收或 PR 代码评审。
+
+### 本地复测新增检查
+
+在根目录执行。主机需要 Python 3.10+、python3-pil、clang-format 14；键盘回归另需 [PC 构建依赖](../sim/README.md)和锁定的子模块。托管任务固定 Linux x86-64 [clang-format 14.0.6 的轮子及哈希](../tools/ci/format-requirements.txt)，本地也可通过 `CLANG_FORMAT` 指定对应二进制。
+
+```bash
+tools/escreen check --all
+tools/escreen format --all --check
+/usr/bin/python3 -B -m unittest -v tools.tests.test_appcheck tools.tests.test_escreen_cli
+out="$(mktemp -d)"
+cmake -S . -B "$out" -DPGS_APPS=keyboard -DPGS_SIM_FFMPEG=OFF \
+  -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer" \
+  -DCMAKE_EXE_LINKER_FLAGS="-no-pie"
+cmake --build "$out" --target test_keyboard_params --parallel 4
+"$out/bin/test_keyboard_params" "$PWD"/apps/keyboard/resources/themes/*/config.json
+```
+
+ARM 任务继续只构建默认应用。CI 和发布共用 [build.py](../tools/ci/build.py)，在临时 DESTDIR 核对实际安装内容，不把 `assets/` 当运行时资源。新托管作业不需要自建 Runner、设备、发布权限或生产签名。
 
 ## ARM 构建范围
 
