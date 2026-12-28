@@ -49,7 +49,7 @@
   "name": { "en": "keyboard", "zh-cn": "键盘主题" },  // 本地化名称
   "index": 1,                                        // 排序
   "author": "Egahp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "package": "com.pgsapp.keyboard.service",
   "dependencies": { "pgs_core": { "version": "0.1.1" } },
   "paths": {

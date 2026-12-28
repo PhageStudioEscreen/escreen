@@ -16,7 +16,7 @@
 | 任务 | 入口 |
 | --- | --- |
 | 编译、预览和联调 | [构建指南](build.md) · [PC 模拟器](../sim/README.md) · [开发交接备忘](dev-handoff.md) |
-| 了解进程、运行库和应用 | [系统架构](architecture.md) · [内置应用](apps.md) · [新应用开发](new-app.md) |
+| 了解进程、运行库和应用 | [系统架构](architecture.md) · [内置应用](apps.md) · [新应用开发](new-app.md) · [应用编号规则](../apps/AGENTS.md) · [PGS 检查命令](development/pgs-cli.md) |
 | 调整设置界面、核对实板 | [设置应用架构](setting-architecture.md) · [联调与实板验收](setting-handoff.md) |
 | 打包、更新和回滚 | [软件包与软件源](packages.md) · [CI 与发布](ci.md) |
 

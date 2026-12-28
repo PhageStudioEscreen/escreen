@@ -10,16 +10,15 @@
 | **sushi** | Magic Sushi | ✅ | 移植自 [Magic-Sushi](https://github.com/OneLab/Magic-Sushi) LVGL 示例,屏幕方向宏 `_536x240` |
 | **nes** | NES 模拟器 | ✅ | [InfoNES](https://github.com/0opec100ask/InfoNES_LVgl) 内核 + 100ASK LVGL 前端(`LV_USE_100ASK_NES`),`nes_lib/mapper/` 为各卡带 Mapper 实现 |
 | **benchmark** | LVGL 性能测试 | ❌ | 调用 `lv_demo_widgets()`,需 LVGL demos(`PGS_DEMOS_NEEDED`) |
+| **pomodoro** | [番茄钟](../apps/pomodoro/README.md) | ❌ | 专注和休息、可选铃声、每日轮次；单独选择构建 |
 | **template** | 新应用模板 | ❌ | 复制它开始新应用,见 [new-app.md](new-app.md) |
 
 ## 应用间差异
 
-构建系统按 `apps/<app>/src/lv_conf_self.h` 自动分组(当前所有应用配置已统一,
-默认七个应用共用一个 0.1.0 版本的 core，benchmark 因启用 demos 单独分组)。各应用间的差异全部体现在自身
-代码与私有宏上:
+[运行库规则](../cmake/pgs-runtime.cmake)按精确版本、LVGL 配置和 demos 开关分组。默认七个应用共用 core 0.1.1；应用版本以各自清单为准，benchmark 因启用 demos 单独分组。其余应用按 ID 显式构建，不随默认固件发布。
 
 - **nes**:`pgs_app_def(LV_USE_100ASK_NES=1 LV_100ASK_NES_PLATFORM_POSIX=1
-  LV_COLOR_DEPTH=32)`,私有目录 `nes_lib/`(模拟器内核)与 `assets/`(卡带/字体);
+  LV_COLOR_DEPTH=32)`,私有目录 `nes_lib/`(模拟器内核)与 `assets/`（编译进程序的图标等），卡带在 `resources/roms/`;
 - **sushi**:`pgs_app_def(_536x240)` 适配屏幕方向,私有目录 `src/Magic-Sushi/`;
 - **keyboard**:`pgs_app_inc(src/widgets)` 私有控件目录;
 - **setting**：横屏首页为两行五列。键盘诊断从「键盘 → 详细信息」进入，与独立的屏幕键盘应用不同。
@@ -37,6 +36,6 @@
 
 ## 资源约定
 
-每个应用的 `assets/` 存放 LVGL 图片转换工具生成的 `*.c`(构建时显式或按通配
-收编);`resources/` 存放运行时原样读取的文件(随应用安装到
-`/usr/lib/pgs/apps/<id>/resources`)。`base/` 中的图标和清单与可执行文件位于包根，D-Bus 服务描述由构建系统生成。应用的配置、日志和存档统一写到独立的 `/userdata/pgs/apps/<id>/`，不写入资源目录。见[安装与迁移](build.md#单应用升级与旧数据迁移)。
+**应用的附加运行时文件只从 `resources/` 递归安装。** `assets/` 是可选的制作目录，不会复制到设备。显式编译的 C 数组可以留在这里；运行时要打开的音频、主题和图片请放入 `resources/`。例如 `resources/assets/bird.png` 可以安装，`assets/bird.png` 不可以。详情见 [APP-06 与安装对照表](../apps/AGENTS.md)。
+
+`base/` 中的图标和清单与可执行文件位于包根，D-Bus 服务描述由构建系统生成。应用的配置、日志和存档统一写到独立的 `/userdata/pgs/apps/<id>/`，不写入资源目录。见[安装与迁移](build.md#单应用升级与旧数据迁移)。
