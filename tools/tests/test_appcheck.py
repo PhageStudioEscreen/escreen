@@ -108,6 +108,40 @@ class SourceChecks(unittest.TestCase):
             Image.new(mode, (size, size), "red").save(self.icon)
             self.invoke("check", code="APP-04")
 
+    def test_formatter_is_explicit_and_repeatable(self):
+        self.assertIn("format", self.invoke("capabilities")["result"]["commands"])
+        main = self.app/"main.c"
+        main.write_text("int main( ){return 0;}")
+        self.defaults.write_bytes('{"名字":"时钟","items":[1,2]}'.encode())
+        original = main.read_bytes(), self.defaults.read_bytes()
+        untouched = self.app/"assets/example.c"
+        untouched.parent.mkdir(exist_ok=True)
+        untouched.write_text("/* generated */ int   x;")
+        conf = self.app/"src/lv_conf_self.h"
+        original_header = conf.read_bytes()
+        result = self.invoke("format", "template", code="APP-10")
+        self.assertIn("APP-09", [e["code"] for e in result["errors"]])
+        self.assertEqual(original, (main.read_bytes(), self.defaults.read_bytes()))
+        result = self.invoke("format", "--write", "template")
+        self.assertEqual(len(result["result"]["written"]), 2)
+        self.assertEqual(json.loads(self.defaults.read_bytes()), json.loads(original[1]))
+        self.assertEqual(untouched.read_text(), "/* generated */ int   x;")
+        self.assertEqual(conf.read_bytes(), original_header)
+        self.invoke("format", "--check", "--all")
+        self.assertFalse(self.invoke("format", "--write")["result"]["written"])
+
+    def test_formatter_does_not_rewrite_on_bad_input(self):
+        main = self.app/"main.c"
+        main.write_text("int  x;")
+        self.defaults.write_text('{"x":1,"x":2}')
+        self.invoke("format", "--write", code="APP-05")
+        self.assertEqual(main.read_text(), "int  x;")
+        self.defaults.unlink()
+        self.defaults.symlink_to(self.info)
+        self.invoke("format", "--write", code="APP-01")
+        self.assertTrue(self.defaults.is_symlink())
+        self.invoke("format", "--write", "--check", code="BAD_ARGUMENTS")
+
     def test_reference_and_index(self):
         other = self.root/"apps/keyboard"
         for directory in ("base", "src"):

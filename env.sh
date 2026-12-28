@@ -80,7 +80,7 @@ unset _escreen_env_self _escreen_env_home _escreen_sdk_home \
 pgs() {
     # Keep all Make targets (including install/clean) on the original path.
     case "${1:-}" in
-        capabilities|doctor|check|device|package|dev-package|--json|--version|--help|-h)
+        capabilities|doctor|check|format|device|package|dev-package|--json|--version|--help|-h)
             "$ESCREEN_HOME/tools/escreen" "$@"
             return $?
             ;;
@@ -114,6 +114,7 @@ escreen 交叉编译环境已就绪:
 用 pgs 命令构建:
   pgs capabilities --json                   # 编译端 CLI 能力（不访问设备）
   pgs check                                  # 离线校验所有应用，或 pgs check template
+  pgs format --check                         # 只读检查应用 JSON 和 C/H 格式
   pgs device --help                         # 已授权的 BoardDuet 设备
   pgs                                       # 全量(默认应用)
   pgs nes                                   # 单应用
