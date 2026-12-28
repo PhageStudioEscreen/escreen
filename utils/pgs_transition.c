@@ -4,7 +4,7 @@
 
 static void pgs_transition_opa_cb(void * obj, int32_t value)
 {
-    lv_obj_set_style_opa((lv_obj_t * )obj, (lv_opa_t)value, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_opa((lv_obj_t *)obj, (lv_opa_t)value, LV_PART_MAIN | LV_STATE_DEFAULT);
 }
 
 /* Create a full-screen, input-inert black overlay on the top layer so it
@@ -25,7 +25,7 @@ static lv_obj_t * pgs_transition_overlay_create(void)
     /* Never interactive: the overlay must not eat clicks/keys, and it must
      * not take focus from the app UI underneath. */
     lv_obj_clear_flag(ov, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_CLICK_FOCUSABLE | LV_OBJ_FLAG_SCROLLABLE |
-                         LV_OBJ_FLAG_PRESS_LOCK);
+                              LV_OBJ_FLAG_PRESS_LOCK);
 
     /* Draw above everything else on the top layer (move to the last child
      * index; lv_obj_move_foreground does not exist in this LVGL version). */
