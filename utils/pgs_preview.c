@@ -28,6 +28,7 @@ typedef struct {
     pthread_mutex_t lock;
     bool updated;
     unsigned char * latest;
+    const unsigned char * published; /* UI thread only, either of the two owned buffers */
     unsigned char frames[2][FRAME_BYTES];
 } subscriber_t;
 
@@ -39,8 +40,9 @@ typedef struct {
     struct jpeg_error_mgr error;
     jmp_buf fail;
     struct jpeg_compress_struct codec;
-    unsigned char * bytes;
-    unsigned long length;
+    struct jpeg_destination_mgr dest;
+    JSAMPROW rows[HEIGHT];
+    unsigned char packet[sizeof(uint32_t) + FRAME_BYTES];
 } encoder_t;
 
 static void codec_error(j_common_ptr jpeg)
@@ -61,22 +63,41 @@ static bool send_all(int fd, const void * bytes, size_t size)
     return true;
 }
 
-/* A one-byte quality request gets a little-endian uint32 length and a
- * baseline JPEG. Zero means no new pixels; a new quality forces re-encoding
- * even if the application has not invalidated its screen since last time. */
-static bool reply(int fd, unsigned char * pixels, int quality)
+/* Keep one bounded output buffer for the connection. A frame exceeding
+ * the protocol limit is an encoder error, not permission to grow it. */
+static void begin_packet(j_compress_ptr c)
 {
-    /* libjpeg's default fatal handler exits the process. A bad frame or
-     * allocation failure must only disconnect this preview. */
-    encoder_t * enc = calloc(1, sizeof(*enc));
-    if(!enc) return false;
+    encoder_t * enc = (encoder_t *)c->err;
+    c->dest->next_output_byte = enc->packet + sizeof(uint32_t);
+    c->dest->free_in_buffer = FRAME_BYTES;
+}
+
+static boolean overflow(j_compress_ptr c)
+{
+    codec_error((j_common_ptr)c);
+    return FALSE;
+}
+
+static void end_packet(j_compress_ptr c)
+{
+    encoder_t * enc = (encoder_t *)c->err;
+    uint32_t length = FRAME_BYTES - c->dest->free_in_buffer;
+    memcpy(enc->packet, &length, sizeof(length));
+}
+
+static bool reply(encoder_t * enc, int fd, unsigned char * pixels, int quality, int last)
+{
+    /* Contain fatal libjpeg errors within this subscription. */
+    if(setjmp(enc->fail)) return false;
     struct jpeg_compress_struct * c = &enc->codec;
-    c->err = jpeg_std_error(&enc->error);
-    enc->error.error_exit = codec_error;
-    bool ok = false;
-    if(setjmp(enc->fail) == 0) {
+    if(!last) {
+        c->err = jpeg_std_error(&enc->error);
+        enc->error.error_exit = codec_error;
         jpeg_create_compress(c);
-        jpeg_mem_dest(c, &enc->bytes, &enc->length);
+        enc->dest.init_destination = begin_packet;
+        enc->dest.empty_output_buffer = overflow;
+        enc->dest.term_destination = end_packet;
+        c->dest = &enc->dest;
         c->image_width      = WIDTH;
         c->image_height     = HEIGHT;
         c->input_components = 4;
@@ -86,29 +107,27 @@ static bool reply(int fd, unsigned char * pixels, int quality)
          * on every preset. 'Original' is still lossy JPEG, not raw pixels. */
         c->comp_info[0].h_samp_factor = 1;
         c->comp_info[0].v_samp_factor = 1;
-        jpeg_set_quality(c, quality, TRUE);
-        jpeg_start_compress(c, TRUE);
-        while(c->next_scanline < HEIGHT) {
-            JSAMPROW row = pixels + c->next_scanline * STRIDE;
-            jpeg_write_scanlines(c, &row, 1);
-        }
-        jpeg_finish_compress(c);
-        uint32_t length = enc->length;
-        ok = length && length <= FRAME_BYTES && send_all(fd, &length, sizeof(length)) &&
-             send_all(fd, enc->bytes, length);
+        c->dct_method = JDCT_IFAST;
     }
-    jpeg_destroy_compress(c);
-    free(enc->bytes);
-    free(enc);
-    return ok;
+    if(quality != last) jpeg_set_quality(c, quality, TRUE);
+    for(int y = 0; y < HEIGHT; ++y) enc->rows[y] = pixels + y * STRIDE;
+    jpeg_start_compress(c, TRUE);
+    while(c->next_scanline < HEIGHT)
+        jpeg_write_scanlines(c, enc->rows + c->next_scanline, HEIGHT - c->next_scanline);
+    jpeg_finish_compress(c);
+    return send_all(fd, enc->packet, sizeof(enc->packet) - c->dest->free_in_buffer);
 }
 
+/* A one-byte quality request gets a little-endian uint32 length and a
+ * baseline JPEG. Zero means no new pixels; quality changes on a static
+ * page re-encode the current image without forcing a redraw. */
 static void * serve(void * opaque)
 {
     subscriber_t * s = opaque;
+    encoder_t * enc = calloc(1, sizeof(*enc));
     unsigned char * current = s->frames[1];
     unsigned char quality, last = 0;
-    while(recv(s->fd, &quality, 1, 0) == 1) {
+    while(enc && recv(s->fd, &quality, 1, 0) == 1) {
         if(quality != 95 && quality != 85 && quality != 65) break;
         /* Only swap ownership here. The producer can overwrite a pending
          * frame while the encoder or the reader is slow. */
@@ -127,9 +146,11 @@ static void * serve(void * opaque)
             if(!send_all(s->fd, &empty, sizeof(empty))) break;
             continue;
         }
-        if(!reply(s->fd, current, quality)) break;
+        if(!reply(enc, s->fd, current, quality, last)) break;
         last = quality;
     }
+    if(enc && enc->codec.mem) jpeg_destroy_compress(&enc->codec);
+    free(enc);
     shutdown(s->fd, SHUT_RDWR);
     atomic_store(&s->finished, true);
     return NULL;
@@ -192,6 +213,7 @@ static void poll_viewer(lv_timer_t * timer)
     }
     s->fd      = fd;
     s->latest  = s->frames[0];
+    s->published = NULL;
     s->updated = false;
     atomic_init(&s->finished, false);
     if(pthread_create(&s->thread, NULL, serve, s)) {
@@ -213,10 +235,12 @@ static void snapshot(lv_event_t * event)
     if(!lv_display_flush_is_last(display) || !buf || buf->header.cf != LV_COLOR_FORMAT_XRGB8888 ||
        buf->header.w != WIDTH || buf->header.h != HEIGHT || buf->header.stride != STRIDE ||
        buf->data_size < FRAME_BYTES) return;
-    /* FLUSH_START precedes the driver's 270-degree rotation and buffer swap.
-     * The worker never retains a pointer into LVGL. */
+    /* Only the UI writes either buffer. It can compare the last publication
+     * even while the worker reads it, without holding the swap lock. */
+    if(viewer->published && !memcmp(viewer->published, buf->data, FRAME_BYTES)) return;
     pthread_mutex_lock(&viewer->lock);
     memcpy(viewer->latest, buf->data, FRAME_BYTES);
+    viewer->published = viewer->latest;
     viewer->updated = true;
     pthread_mutex_unlock(&viewer->lock);
 }
@@ -240,7 +264,7 @@ void pgs_preview_open(void)
     if(!display || monitor || lv_display_get_horizontal_resolution(display) != WIDTH ||
        lv_display_get_vertical_resolution(display) != HEIGHT ||
        lv_display_get_color_format(display) != LV_COLOR_FORMAT_XRGB8888) return;
-    monitor = lv_timer_create(poll_viewer, 25, display);
+    monitor = lv_timer_create(poll_viewer, 80, display);
     if(!monitor) return;
     listener = open_listener();
     lv_display_add_event_cb(display, snapshot, LV_EVENT_FLUSH_START, NULL);

@@ -77,8 +77,14 @@ int main(void)
         lv_refr_now(d);
         int hd = fetch(fd, 85, true);
         assert(rgb[0][0] > 240 && rgb[0][2] < 10);
+        /* A UI timer can invalidate the entire page without changing a pixel. */
+        lv_obj_invalidate(bg);
+        lv_refr_now(d);
+        fetch(fd, 85, false);
         fetch(fd, 85, false);
         assert(fetch(fd, 95, true) < hd);
+        assert(fetch(fd, 65, true) > hd);
+        assert(fetch(fd, 85, true) == hd);
         assert(fetch(fd, 65, true) > hd);
         /* A slow consumer skips intermediate frames, not the final one. */
         for(int i = 0; i < 12; i++) {
