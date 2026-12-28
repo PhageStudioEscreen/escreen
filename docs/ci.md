@@ -8,11 +8,12 @@
 
 ## 怎样看 PR 检查结果
 
-[CI Build](../.github/workflows/cibuild.yml) 包含四个独立作业，均只有仓库内容读取权限，不使用发布密钥。
+[CI Build](../.github/workflows/cibuild.yml) 包含五个独立作业，均只有仓库内容读取权限，不使用发布密钥。
 
 | 作业 | 执行环境 | 检查内容 |
 | --- | --- | --- |
-| `app-checks` | GitHub 托管 Ubuntu 24.04，无 SDK、无子模块 | 所有应用（含可选应用和模板）执行 [APP-01 至 APP-10](../apps/AGENTS.md)，检查 CLI 输出和错误样例。只读执行 `format --check`，不提交格式修改 |
+| `app-checks` | GitHub 托管 Ubuntu 24.04，无 SDK、无子模块 | 所有应用（含可选应用和模板）执行 [APP-01 至 APP-08](../apps/AGENTS.md)，检查结构、配置内容、CLI 输出和错误样例，不要求安装格式化工具 |
+| `app-format` | GitHub 托管 Ubuntu 24.04，无 SDK、无子模块 | [独立检查](../tools/ci/check-format.sh) APP-09、APP-10，直接使用 jq 和 clang-format，不调用 PGS，不改文件 |
 | `keyboard-tests` | GitHub 托管 Ubuntu 24.04，检出锁定子模块 | ASan/UBSan 编译运行 `test_keyboard_params`，读取随包主题、非法 JSON、空或超长视频列表；不访问真实输入设备 |
 | `arm` | 自建 Linux x64 Runner，挂载只读 Buildroot 工具链 | 检出固定版本子模块，逐个构建默认应用、库和独立设置服务，按 APP-11 比对 ARM 暂存树和源码的清单、图标、资源与动态库，并检查迁移、签名安装、更新及回滚 |
 | `Settings · static analysis and headless tests` | GitHub 托管 Ubuntu 24.04，不需要 SDK、显示器或硬件 | 对不依赖 LVGL 的设置模型和后端运行 GCC `-fanalyzer`，将告警视为错误；再用 AddressSanitizer 和 UBSan 运行原有 10 项[无屏测试](setting-architecture.md#回归验证)、[私有总线集成测试](setting-device/phase1/verification.md#验收记录)、[显示契约测试](setting-device/phase2/verification.md#分层验证)和[键盘契约测试](../services/settingsd/tests/test_keyboard.c) |
@@ -21,11 +22,11 @@
 
 ### 本地复测新增检查
 
-在根目录执行。主机需要 Python 3.10+、python3-pil、clang-format 14；键盘回归另需 [PC 构建依赖](../sim/README.md)和锁定的子模块。托管任务固定 Linux x86-64 [clang-format 14.0.6 的轮子及哈希](../tools/ci/format-requirements.txt)，本地也可通过 `CLANG_FORMAT` 指定对应二进制。
+在根目录执行。PGS 内容校验需要 Python 3.10+ 和 python3-pil；独立排版检查需要 jq 和 clang-format 14（默认命令 `clang-format`）；键盘回归另需 [PC 构建依赖](../sim/README.md)和锁定的子模块。托管任务固定 Linux x86-64 [clang-format 14.0.6 的轮子及哈希](../tools/ci/format-requirements.txt)，本地也可通过 `CLANG_FORMAT` 指定对应二进制。
 
 ```bash
 tools/escreen check --all
-tools/escreen format --all --check
+tools/ci/check-format.sh
 /usr/bin/python3 -B -m unittest -v tools.tests.test_appcheck tools.tests.test_escreen_cli
 out="$(mktemp -d)"
 cmake -S . -B "$out" -DPGS_APPS=keyboard -DPGS_SIM_FFMPEG=OFF \
@@ -34,6 +35,8 @@ cmake -S . -B "$out" -DPGS_APPS=keyboard -DPGS_SIM_FFMPEG=OFF \
 cmake --build "$out" --target test_keyboard_params --parallel 4
 "$out/bin/test_keyboard_params" "$PWD"/apps/keyboard/resources/themes/*/config.json
 ```
+
+排版检查按[应用规则](../apps/AGENTS.md)选择文件，C/H 用 `clang-format --dry-run --Werror` 读取仓库样式，JSON 逐文件比对 `jq -M --indent 2 .` 的输出。合法但排版不同的 JSON 仅影响 `app-format`；重复键、错误类型、缺失资源等由 `app-checks` 负责。
 
 ARM 任务继续只构建默认应用。CI 和发布共用 [build.py](../tools/ci/build.py)，在临时 DESTDIR 核对实际安装内容，不把 `assets/` 当运行时资源。新托管作业不需要自建 Runner、设备、发布权限或生产签名。
 

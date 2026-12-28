@@ -106,11 +106,11 @@ pgs_app_src(src/pgs_app_myapp.c)
 
 ```sh
 tools/escreen check myapp
-tools/escreen format myapp --check
 tools/escreen check --all
+tools/ci/check-format.sh
 ```
 
-检查失败时按编号修复。只在需要时运行 `tools/escreen format myapp --write`，复查差异，再重新检查。没有 SDK 也能直接用 CLI。
+PGS 只校验内容，无需 SDK。排版由独立的 clang-format（C/H）和 jq（JSON）检查，按[应用规则](../apps/AGENTS.md)调整后复查差异。
 
 应用默认**不在** `PGS_APPS` 里,构建时需显式选择:
 

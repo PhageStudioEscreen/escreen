@@ -4,22 +4,20 @@
 
 这是 Linux 编译端的开发工具，不是板端安装程序。使用 Python 3.10+。在 EScreen 工程目录直接运行 `tools/escreen`；已执行 `source env.sh` 时，可把下文的 `tools/escreen` 换成 `pgs`。原有 `pgs <应用>`、`pgs clean <应用>` 和 `pgs install DESTDIR=…` 仍走 Make。**本机的 install 不是向远端屏幕安装应用。**
 
-## 校验和格式化应用（CLI 0.6.0）
+## 校验应用（CLI 0.6.0）
 
-无需 SDK、设备或签名。Linux 直接使用 `tools/escreen`；已加载交叉环境时可改用 `pgs`。图标校验需要系统 Python 的 Pillow（Ubuntu 包 `python3-pil`）；格式化使用 clang-format 14，可用 `CLANG_FORMAT` 指定路径。
+无需 SDK、设备或签名。Linux 直接使用 `tools/escreen`；已加载交叉环境时可改用 `pgs`。图标校验需要系统 Python 的 Pillow（Ubuntu 包 `python3-pil`）。校验不需要 clang-format 或 jq，不会重写文件。
 
 ```bash
 tools/escreen check                        # 默认所有应用，含示例和模板
 tools/escreen check keyboard template --json
 tools/escreen check --all                  # 检查跨应用排序冲突
-tools/escreen format --check               # 默认只读，CI 使用此模式
-tools/escreen format keyboard --write      # 只格式化指定应用
 tools/escreen check keyboard --root "$STAGE" # 额外对照该应用的干净 ARM DESTDIR
 ```
 
 `check` 不执行应用或构建脚本。它检查目录、双语元数据、运行库版本、图标解码、JSON、配置模板、已知资源引用和所选应用间的序号。源码不手填 soname。使用归档 core 时以 `--root` 核实已构建的依赖。只传目标应用 ID；不传 ID 时，安装树也需包含所有源码应用。对于只打包应用、不含库和共享字体的精简目录，请先准备完整暂存树。
 
-JSON 输出保留 `status/errors/result/artifacts`；失败返回 2，文件问题报告 `code/app/path/hint`。例如 `APP-06` 指向不会安装的文件，`APP-09` 和 `APP-10` 是排版差异。完整编号、自动检查边界和手工验收见[应用规则](../../apps/AGENTS.md)。不要把 `assets/` 里的文件当作已安装资源。
+JSON 输出保留 `status/errors/result/artifacts`；失败返回 2，文件问题报告 `code/app/path/hint`。例如 `APP-06` 指向不会安装的文件。缩进、空格、换行等排版交给[独立的 CI 作业](../ci.md#本地复测新增检查)，不影响 PGS 校验结果。完整编号、自动检查边界和手工验收见[应用规则](../../apps/AGENTS.md)。不要把 `assets/` 里的文件当作已安装资源。
 
 ## 先分清三种检查
 
