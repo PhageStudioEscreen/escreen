@@ -37,10 +37,22 @@ if(STAGING_DIR AND NOT PC_SIM)
     target_link_libraries(pgs_keyboard pgs_settings)
 endif()
 
-# Host-only regression test. Never add it to an app bundle or a device build.
+# Host-only regression tests. Never add it to an app bundle or a device build.
 if(PC_SIM)
     add_executable(test_keyboard_params EXCLUDE_FROM_ALL tests/test_params.c src/keyboard_params.c)
     target_include_directories(test_keyboard_params PRIVATE ${PGS_BASE_INCLUDES} src)
     target_compile_options(test_keyboard_params PRIVATE ${PGS_C_FLAGS} -UNDEBUG)
     target_link_libraries(test_keyboard_params PRIVATE $<TARGET_PROPERTY:pgs_keyboard,LINK_LIBRARIES>)
+
+    # Exercise the device reader with packet sockets and a fake settings client.
+    # Do not link either real transport or require GLib for normal PC builds.
+    pkg_check_modules(KEYBOARD_GLIB QUIET IMPORTED_TARGET glib-2.0)
+    if(KEYBOARD_GLIB_FOUND)
+        add_executable(test_keyboard_feed EXCLUDE_FROM_ALL
+            tests/test_feed.c src/keyboard_hidraw.c src/keyboard_batch.c)
+        target_include_directories(test_keyboard_feed PRIVATE
+            src ../setting/src ../../utils ../../modules/settings_client)
+        target_compile_options(test_keyboard_feed PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+        target_link_libraries(test_keyboard_feed PRIVATE PkgConfig::KEYBOARD_GLIB)
+    endif()
 endif()

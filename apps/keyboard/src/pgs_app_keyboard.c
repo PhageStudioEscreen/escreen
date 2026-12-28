@@ -10,6 +10,7 @@
 #include "pgs_utils.h"
 #include "pgs_startup.h"
 #include "keyboard_params.h"
+#include "keyboard_feed.h"
 #include "pgs_app_keyboard.h"
 #include "keycode_params.h"
 #include "keycap_colors.h"
@@ -69,7 +70,7 @@ static void theme_event_cb(lv_event_t * event)
         lv_obj_set_style_text_opa(text, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
         lv_obj_set_style_text_font(text, base_font_16, LV_PART_MAIN | LV_STATE_DEFAULT);
         lv_label_set_long_mode(text, LV_LABEL_LONG_SCROLL_CIRCULAR);
-        keyboard_hidraw_close();
+        keyboard_feed_stop();
         pgs_cleanup_reboot();
         return;
     }
@@ -198,7 +199,13 @@ lv_obj_t * pgs_app_keyboard_init(lv_obj_t * obj, lv_group_t * group, void (*key_
         pgs_widgets_bat_create(ui_container, params->base, keyboard_params_state_get(params, PGS_WIDGETS_TYPE_BAT));
 
     reset_widgets();
-    keyboard_hidraw_init();
+    const struct pgs_app_keyboard * w = &keyboard_inst;
+    keyboard_feed_start((keyboard_needs_t){
+        .battery = w->bat != NULL,
+        .keys    = w->keyroll || w->keyanim,
+        .state   = w->macro || w->layer || w->capslock || w->numlock || w->wpmlabel || w->usb || w->scr || w->ble1 ||
+                 w->ble2 || w->ble3 || w->g24,
+    });
     return ui_container;
 }
 
@@ -250,7 +257,7 @@ static void apply_state(unsigned cmd, const uint8_t * data)
 void pgs_app_keyboard_update(void)
 {
     keyboard_batch_t batch;
-    keyboard_hidraw_take(&batch);
+    keyboard_feed_take(&batch);
     if(batch.reset) reset_widgets();
     for(unsigned i = 0; i < 6; i++)
         if(batch.updated & (1u << i)) apply_state(id_scr_get_macro + i, batch.fields[i]);
