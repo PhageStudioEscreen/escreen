@@ -5,6 +5,7 @@
 
 #include "pgs_modules.h"
 #include "pgs_utils.h"
+#include "pgs_startup.h"
 #include "pgs_transition.h"
 #include "src/flappybird_app.h"
 
@@ -39,7 +40,7 @@ static void sleep_ms(uint32_t ms)
 
 int main(void)
 {
-    pgs_lvgl_init("flappybird");
+    pgs_startup_begin("flappybird");
     srand((unsigned int)time(NULL));
 
     gmain = lv_group_create();
@@ -50,11 +51,9 @@ int main(void)
 
     flappybird_app_init(lv_screen_active(), gmain, main_key_cb);
 
-    lv_indev_set_group(pgs_get_keyboard(), gmain);
     pgs_backlist_hidden(true, true);
 
-    /* Reveal the app UI from black instead of a hard cut. */
-    pgs_transition_fade_in(300);
+    pgs_startup_ready(gmain, PGS_TRANSITION_MS);
 
     while (1) {
         uint32_t wait_ms;

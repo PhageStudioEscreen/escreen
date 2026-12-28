@@ -15,6 +15,7 @@
 
 #include "pgs_modules.h"
 #include "pgs_utils.h"
+#include "pgs_startup.h"
 
 #include "sushi_app.h"
 #include "Magic-Sushi/Magic-Sushi-Wrapper.h"
@@ -425,6 +426,7 @@ static void sushi_assets_load(void)
     for (size_t i = 0; i < count; i++) {
         if (!pgs_path_join(full, base, sushi_assets[i].file)) continue;
         sushi_textures[sushi_assets[i].id] = pgs_libpng_decode(full);
+        pgs_startup_step();
         if (sushi_textures[sushi_assets[i].id] == NULL) {
             sushi_log("failed %s", sushi_assets[i].file);
         } else {

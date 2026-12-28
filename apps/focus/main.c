@@ -3,6 +3,7 @@
 #include <unistd.h>
 #include "pgs_modules.h"
 #include "pgs_utils.h"
+#include "pgs_startup.h"
 #include "pgs_transition.h"
 
 #define CORAL 0xff8265
@@ -76,7 +77,10 @@ static void handle(lv_event_t * event)
         switch(lv_event_get_key(event)) {
             case LV_KEY_LEFT: adjust(-5); break;
             case LV_KEY_RIGHT: adjust(5); break;
-            case LV_KEY_ESC: pgs_cleanup(); break;
+            case LV_KEY_ESC:
+                pgs_transition_fade_out(PGS_TRANSITION_MS);
+                pgs_cleanup();
+                break;
             default: break;
         }
         return;
@@ -112,7 +116,7 @@ static lv_obj_t * button(lv_obj_t * parent, int x, int y, int width, const char 
 
 int main(void)
 {
-    pgs_lvgl_init("focus");
+    pgs_startup_begin("focus");
     lv_obj_t * screen = lv_screen_active();
     lv_obj_set_style_bg_color(screen, lv_color_hex(0x10272f), 0);
     ring = lv_arc_create(screen);
@@ -140,9 +144,8 @@ int main(void)
     lv_group_t * group = lv_group_create();
     lv_group_add_obj(group, toggle);
     lv_obj_add_event_cb(toggle, handle, LV_EVENT_KEY, NULL);
-    lv_indev_set_group(pgs_get_keyboard(), group);
     update(NULL);
     lv_timer_create(update, 250, NULL);
-    pgs_transition_fade_in(180);
+    pgs_startup_ready(group, 180);
     while(1) usleep(1000 * lv_timer_handler());
 }

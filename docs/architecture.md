@@ -82,6 +82,7 @@
   环境变量 `PGS_DRM_CARD` 覆盖)、display/keyboard/mouse indev 句柄访问、
   `pgs_cleanup()` 等;`base_font_*` 共享字体指针。
 - `utils/pgs_transition.*`:应用切换的淡入淡出转场。
+- [普通应用启动页](../utils/pgs_startup.c)：由应用可执行文件链接，复用现有 core 接口。上一进程仍先淡到全黑并释放显示；目标进程取得显示后先提交自己的图标帧，准备完成再淡入首页、绑定键盘焦点。桌面启动和恢复仍走原有淡入，不闪现应用启动页。见[接入步骤](new-app.md#应用启动先显示图标首页就绪后再接收输入)。
 - `modules/backlist`:屏幕顶层的返回/操作面板(`pgs_backlist_init()` /
   `pgs_backlist_add_item()` / `pgs_backlist_hidden()`),ESC 键回桌面的统一实现。
 - `modules/libpng`:PNG 软解码桥(`LV_USE_LIBPNG=1`,禁用 LVGL 内置 lodepng)。

@@ -217,6 +217,11 @@ function(pgs_app app)
     # empty target: main.c and include dirs are declared explicitly by the
     # app's own CMakeLists via pgs_app_src()/pgs_app_inc()
     add_executable(${PGS_APP_TARGET} "")
+    # Shared startup policy, linked into the application so a single-app
+    # update can use it without replacing the device's existing pgs_core.
+    if(NOT app STREQUAL "menu")
+        target_sources(${PGS_APP_TARGET} PRIVATE "${PGS_ROOT}/utils/pgs_startup.c")
+    endif()
 
     target_include_directories(${PGS_APP_TARGET} PRIVATE
         ${PGS_BASE_INCLUDES})

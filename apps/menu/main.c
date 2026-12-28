@@ -108,6 +108,9 @@ int main(void)
             char name[128], path[128];
             snprintf(name, sizeof(name), PGS_DBUS_NAME_PREFIX "%s", app);
             snprintf(path, sizeof(path), PGS_DBUS_PATH_PREFIX "%s", app);
+            /* BoardDuet launches must also reach full black before DRM
+             * handover, just like a physical click in the carousel. */
+            pgs_transition_fade_out(PGS_TRANSITION_MS);
             pgs_lvgl_suspend();
             pgs_dbus_method_call(name, path, 1, getpid());
             for(;;) sleep(1);
