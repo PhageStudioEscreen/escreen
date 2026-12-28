@@ -32,17 +32,20 @@ jobs:
         run: /usr/bin/python3 -B -m unittest -v tools.tests.test_appcheck tools.tests.test_escreen_cli
 
   app-format:
-    name: Apps · clang-format and jq
+    name: Apps · clang-format and Prettier
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install standard formatters
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install locked formatters
         run: |
-          sudo apt-get update
-          sudo apt-get install -y jq
+          npm ci --include=dev --ignore-scripts --no-audit --no-fund
           python3 -m pip install --target "$RUNNER_TEMP/format" --only-binary=:all: --no-deps \
             --require-hashes -r tools/ci/format-requirements.txt
           echo "CLANG_FORMAT=$RUNNER_TEMP/format/clang_format/data/bin/clang-format" >> "$GITHUB_ENV"
