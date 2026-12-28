@@ -146,7 +146,7 @@ python3 -I -B "$ENTRY" device deploy --pick "$PICK" --request-id "$REQUEST_ID" -
 
 - `install:<sha256>` 只处理设备交换目录内同摘要的内嵌签名包。使用设备已启用的软件源和应用范围，检查平台、精确运行库、空间及版本。相同版本不同内容拒绝覆盖。设备锁内重新核对方案，复用现有[安装器](../../tools/pgs_pkg/install.py)进行解包、ELF 校验、原子切换与备份，安装后不自动启动。
 - `rollback:<应用 ID>` 仅切换回设备上的上一个版本。核对回滚目录、当前目录和运行库。降级或覆盖回滚备份属于风险操作；不会回滚用户数据。
-- `launch:<应用 ID>` 只对已安装的应用发起前台交接，不支持菜单自身。由[设备菜单](../../apps/menu/src/launch.c)的本机 Unix 套接字接收限时请求，核对本机身份和已安装的可执行文件，再通过已有会话 D-Bus 激活应用。没有配套菜单时停止，不直接在 ADB 会话执行应用。[设备端](../../tools/pgs_pkg/launch.py)核对进程可执行文件与显示设备，`running` 不是像素、亮度或长期稳定性证明。
+- `launch:<应用 ID>` 只对已安装的应用发起前台交接，不支持菜单自身。如果另一个应用持有屏幕，预检会将前台实例纳入本次方案摘要并列出 `switch_app` 风险。预检不会退出应用。执行时，设备重新核对前台实例，以 pidfd 向该应用发送一次 SIGTERM，让公共退出流程交还显示；未保存的进度可能丢失。等桌面真正接管显示后，再由[设备菜单](../../apps/menu/src/launch.c)的本机 Unix 套接字接收限时请求，核对本机身份和已安装的可执行文件，再通过已有会话 D-Bus 激活应用。没有配套菜单时停止，不直接在 ADB 会话执行应用。[设备端](../../tools/pgs_pkg/launch.py)核对进程可执行文件与显示设备，`running` 不是像素、亮度或长期稳定性证明。
 
 列表和预检不提交申请。设备在预检时直接读取已验签的 ZIP，不解压到安装目录；检查包内清单、启动入口、模板、ARM ELF 依赖和待安装运行库的 SONAME。签名有效但内容不符的候选不会进入审批。
 
@@ -166,9 +166,9 @@ python3 -I -B "$ENTRY" device deploy --pick "$PICK" --request-id "$REQUEST_ID" -
 | `FRAME_BUSY` / `FRAME_LAYERS` | 等待显示切换结束，确认仅有一个全屏图层 |
 | `FRAME_PERMISSION` / `FRAME_UNAVAILABLE` | 核对固件、显示状态和设备读取权限，不提权 |
 | `BAD_PACKAGE` / `OUTPUT_EXISTS` | 核对签名来源或另选新输出，不覆盖原文件 |
-| `PKG_UNAVAILABLE` / `MENU_REQUIRED` | 核对设备包管理器及桌面版本，启动前返回桌面 |
+| `PKG_UNAVAILABLE` / `MENU_REQUIRED` | 设备未就绪或不能安全交接前台。核对设备包管理器、桌面、前台应用的退出支持与 pidfd 能力 |
 | `UNTRUSTED_SOURCE` / `MISSING_RUNTIME` | 核对设备已有来源及签名绑定的精确运行库，不传新密钥 |
-| `VERSION_CONFLICT` / `PLAN_CHANGED` | 核对版本及实际目录，重新预检，不用旧批准 |
+| `VERSION_CONFLICT` / `PLAN_CHANGED` | 核对应用版本、实际目录及当前前台，重新预检，不用旧批准 |
 | `RESULT_UNKNOWN` / `TIMEOUT` | 保留原请求号，查回执和实物，不自动重放 |
 
 本仓库离线测试：`python3 -B -m unittest -v tools.tests.test_escreen_cli tools.tests.test_screenshot tools.tests.test_deployment`。跨仓联调见配套 BoardDuet 的贡献指南。单次截图与单应用部署已用合成帧和隔离目录测试，仍需配套固件和实板验收。

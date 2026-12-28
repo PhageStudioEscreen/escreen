@@ -21,7 +21,7 @@ HINTS = {
     "NO_SPACE": "设备安装空间不足",
     "ALREADY_INSTALLED": "设备已经安装相同的软件包",
     "VERSION_CONFLICT": "同版本内容或来源不一致，请更改版本并重新打包",
-    "MENU_REQUIRED": "请返回支持单应用启动的设备桌面",
+    "MENU_REQUIRED": "无法安全交接前台，请核对设备桌面和 pgs-pkg 版本",
     "APP_RUNNING": "该应用进程已经在运行，未发起第二次启动",
     "NO_ROLLBACK": "没有可用的上一版本",
     "DEPLOY_BUSY": "请先处理上一次部署申请",
@@ -90,7 +90,8 @@ def deployment_result(row, operation, args):
         formats.core_key(dict(soname=plan["core"], version=plan["core"].split(".so.")[-1]))
         protocol(type(plan["install_runtime"]) is bool and type(plan["required"]) is int and plan["required"] >= 0
                  and isinstance(plan["risks"], list) and len(set(plan["risks"])) == len(plan["risks"])
-                 and set(plan["risks"]) <= {"unofficial", "downgrade", "replace_previous"})
+                 and set(plan["risks"]) <= {"unofficial", "downgrade", "replace_previous", "switch_app"}
+                 and ("switch_app" not in plan["risks"] or plan["pick"].startswith("launch:")))
         result.update({k: plan[k] for k in ("current", "sha256", "token", "publisher", "core", "install_runtime",
                                             "required", "risks")})
         if operation == "plan":

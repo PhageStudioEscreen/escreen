@@ -1,6 +1,9 @@
 """Run real signed upgrades against private temporary EScreen roots, never a live board."""
 import json
+import os
 from pathlib import Path
+import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -172,3 +175,135 @@ class Deployment(unittest.TestCase):
             plan = self.plan("launch:clock")
             self.assertEqual(self.apply(plan)["verified"], "running")
             start.assert_called_once_with(self.root, "clock")
+
+    def test_switch_is_read_only_until_approved_and_bound_to_foreground(self):
+        self.apply(self.plan(self.package("1.0.0")))
+        menu = self.apps/"menu"
+        shutil.copytree(self.apps/"clock", menu)
+        info = json.loads((menu/"info.json").read_text())
+        info.update(id="menu", package="com.pgsapp.menu.service")
+        info["paths"]["executable"] = "pgs_menu"
+        (menu/"info.json").write_text(json.dumps(info))
+        (menu/"pgs_clock").rename(menu/"pgs_menu")
+        (menu/info["package"]).write_text("[D-BUS Service]\nName=com.pgsapp.menu\nExec=/usr/lib/pgs/apps/menu/pgs_menu\n")
+        link = self.root/"usr/share/dbus-1/services"/info["package"]
+        link.symlink_to("../../../lib/pgs/apps/menu/"+link.name)
+        original = launch.Foreground("other", 123, 456, 42, 7)
+        calls = []
+        with patch.object(launch, "switch_source", return_value=original) as foreground, \
+                patch.object(launch, "return_to_menu", side_effect=lambda *a: calls.append(a)) as leave, \
+                patch.object(launch, "start", side_effect=lambda *a: calls.append(a)):
+            plan = self.plan("launch:clock")
+            self.assertIn("switch_app", plan["risks"])
+            self.assertNotIn("pid", json.dumps(plan))
+            with self.assertRaisesRegex(deployment.Refused, "PLAN_CHANGED"):
+                self.apply(plan, ["unofficial"])
+            for replacement in (original._replace(pid=124), original._replace(started=457), original._replace(inode=8)):
+                foreground.return_value = replacement
+                with self.assertRaisesRegex(deployment.Refused, "PLAN_CHANGED"):
+                    self.apply(plan)
+            foreground.return_value = original
+            with patch.object(launch, "available", return_value=True):
+                with self.assertRaisesRegex(deployment.Refused, "PLAN_CHANGED"):
+                    self.apply(plan)
+            self.assertFalse(calls)
+            leave.side_effect = launch.ForegroundChanged()
+            with self.assertRaisesRegex(deployment.Refused, "PLAN_CHANGED"):
+                self.apply(plan)
+            leave.side_effect = TimeoutError()
+            with self.assertRaisesRegex(deployment.Refused, "RESULT_UNKNOWN"):
+                self.apply(plan)
+            self.assertFalse(calls)
+            leave.side_effect = lambda *a: calls.append(a)
+            self.assertEqual(self.apply(plan)["verified"], "running")
+            self.assertEqual(calls, [(self.root, original), (self.root, "clock")])
+
+
+@unittest.skipUnless(hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal"), "Linux pidfd")
+class ForegroundSwitch(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.proc = Path(tmp.name)/"proc"
+        self.apps = Path(tmp.name)/"apps"
+        for key, value in (("PROC", self.proc), ("APPS", self.apps)):
+            replace = patch.object(launch, key, value)
+            replace.start()
+            self.addCleanup(replace.stop)
+        uid = patch.object(launch.os, "geteuid", return_value=0)
+        uid.start()
+        self.addCleanup(uid.stop)
+
+    def process(self, app, pid):
+        exe = self.apps/app/("pgs_"+app)
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        exe.touch()
+        proc = self.proc/str(pid)
+        (proc/"fd").mkdir(parents=True)
+        (proc/"exe").symlink_to(exe)
+        (proc/"fd/4").symlink_to("/dev/dri/card0")
+        (proc/"status").write_text("Uid:\t0 0 0 0\nSigCgt:\t4000\n")
+        (proc/"stat").write_text(f"{pid} (test ) app) R "+"0 "*18+"789 0 0")
+        return proc
+
+    def test_unknown_menu_multiple_and_unhandled_processes_are_not_targets(self):
+        proc = self.process("game", 10)
+        self.assertIsNone(launch.switch_source(self.proc.parent))
+        who = launch.switch_source(Path("/"))
+        self.assertEqual((who.app, who.pid, who.started), ("game", 10, 789))
+        (proc/"status").write_text("Uid:\t0 0 0 0\nSigCgt:\t0\n")
+        self.assertIsNone(launch.switch_source(Path("/")))
+        (proc/"status").write_text("Uid:\t0 0 0 0\nSigCgt:\t4000\n")
+        second = self.process("other", 11)
+        self.assertIsNone(launch.switch_source(Path("/")))
+        (proc/"fd/4").unlink()
+        (second/"fd/4").unlink()
+        self.process("menu", 12)
+        self.assertIsNone(launch.switch_source(Path("/")))
+
+    def test_pid_reuse_and_wait_for_menu(self):
+        proc = self.process("game", 10)
+        root = Path("/")
+        who = launch.switch_source(root)
+        with patch.object(os, "pidfd_open", return_value=123), patch.object(os, "close") as close, \
+                patch.object(signal, "pidfd_send_signal") as send, patch.object(launch.select, "poll") as poll, \
+                patch.object(launch, "available", side_effect=[False, True]) as ready, patch.object(launch.time, "sleep"):
+            with self.assertRaises(launch.ForegroundChanged):
+                launch.return_to_menu(root, who._replace(started=790))
+            send.assert_not_called()
+            close.assert_called_once_with(123)
+            poll.return_value.poll.return_value = [(123, 1)]
+            launch.return_to_menu(root, who)
+            send.assert_called_once_with(123, signal.SIGTERM)
+            self.assertEqual(ready.call_count, 2)
+            poll.return_value.poll.return_value = []
+            with self.assertRaises(TimeoutError):
+                launch.return_to_menu(root, who)
+            self.assertEqual(ready.call_count, 2)
+            (proc/"fd/4").unlink()
+            with self.assertRaises(launch.ForegroundChanged):
+                launch.return_to_menu(root, who)
+            self.assertEqual(send.call_count, 2)
+
+    def test_real_pidfd_only_signals_the_disposable_child(self):
+        # Exercise the kernel delivery and exit notification without using a
+        # display or ever selecting a real process from the host /proc.
+        child_code = """
+import os, signal
+signal.signal(signal.SIGTERM, lambda *_: os._exit(42))
+print("ready", flush=True)
+signal.pause()
+"""
+        with subprocess.Popen([sys.executable, "-I", "-B", "-c", child_code], stdout=subprocess.PIPE) as child:
+            try:
+                self.assertEqual(child.stdout.readline(), b"ready\n")
+                self.process("game", child.pid)
+                root = Path("/")
+                who = launch.switch_source(root)
+                self.assertEqual(who.pid, child.pid)
+                with patch.object(launch, "available", side_effect=lambda _: child.poll() == 42):
+                    launch.return_to_menu(root, who)
+                self.assertEqual(child.returncode, 42)
+            finally:
+                if child.poll() is None:
+                    child.kill()

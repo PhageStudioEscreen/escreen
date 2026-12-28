@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import zipfile
 import zlib
 
-from . import formats, install, local
+from . import formats, install, launch, local
 from .client import Client
 from .sources import fingerprint, label
 
@@ -165,9 +165,17 @@ def plan(client, pick):
         source = origin(folder)
         builtin = not (folder/".pgs-origin.json").exists()
         if kind == "launch":
-            from .launch import available, processes
-            need(available(client.root), "MENU_REQUIRED")
-            need(not next(processes(folder / info["paths"]["executable"]), None), "APP_RUNNING")
+            need(not next(launch.processes(folder / info["paths"]["executable"]), None), "APP_RUNNING")
+            if not launch.available(client.root):
+                payload = launch.switch_source(client.root)
+                need(payload is not None, "MENU_REQUIRED")
+                need(payload.app != app, "APP_RUNNING")
+                menu = pkg.installed("menu")
+                need(menu and pkg.has_runtime(menu["dependencies"]["pgs_core"]), "MENU_REQUIRED")
+                formats.check_bundle(pkg.apps/"menu", dict(menu, id="menu"), legacy_id="menu")
+                service = pkg.services/"com.pgsapp.menu.service"
+                need(service.is_symlink() and os.readlink(service) == f"../../../lib/pgs/apps/menu/{service.name}",
+                     "BAD_SERVICE")
     current = pkg.installed(app)
     before = current["version"] if current else ""
     previous = pkg.apps / (".previous-" + app)
@@ -183,12 +191,17 @@ def plan(client, pick):
         risks.append("downgrade")
     if kind == "install" and previous.exists():
         risks.append("replace_previous")
+    if kind == "launch" and payload:
+        risks.append("switch_app")
     core = info["dependencies"]["pgs_core"]
     result = dict(pick=pick, app=app, name=info["name"]["zh-cn"], version=info["version"], current=before, source=source,
                   publisher=publisher, sha256=sha, core=formats.core_key(core), install_runtime=extra_runtime,
                   required=size, risks=risks)
     binding = dict(plan=result, live=tree_id(live), previous=tree_id(previous) if kind=="install" else "",
                    runtime="" if extra_runtime else formats.sha256(pkg.runtime(core)))
+    if kind == "launch" and payload:
+        # Bind the exact outgoing process, not just its app ID. Never publish a PID.
+        binding["foreground"] = payload
     result["token"] = hashlib.sha256(formats.canonical(binding)).hexdigest()
     return result, payload
 
@@ -216,8 +229,9 @@ def execute(root, req):
             elif kind == "rollback":
                 pkg.rollback(app, expected=f"{app}:{summary['current']}:{summary['version']}")
             else:
-                from .launch import start
-                start(client.root, app)
+                if payload:
+                    launch.return_to_menu(client.root, payload)
+                launch.start(client.root, app)
             if kind != "launch":
                 client.after_commit()
             installed = pkg.installed(app)
@@ -228,6 +242,8 @@ def execute(root, req):
             actual = pkg.origin(app)["sha256"] if kind == "install" else tree_id(live)
             need(actual == summary["sha256"], "RESULT_UNKNOWN")
             return dict(token=summary["token"], version=installed["version"], verified="running" if kind=="launch" else "installed")
+        except launch.ForegroundChanged as exc:
+            raise Refused("PLAN_CHANGED") from exc
         except Exception as exc:
             # A failure after switching slots must never be reported as "not installed".
             raise Refused("RESULT_UNKNOWN") from exc
