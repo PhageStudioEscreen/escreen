@@ -9,7 +9,7 @@
 | APP-01 | 每个应用独占 `apps/<id>/`。ID 最长 100 字符，首字符为英文字母或下划线，后续可含数字。保留 `CMakeLists.txt`、`main.c`、`src/lv_conf_self.h`、`base/info.json`、`base/icon.png` 与 `resources/`。不得用软链接绕过目录边界。不要把构建输出当成应用放在本目录下。 |
 | APP-02 | 按[模板](template/)声明 `pgs_app(id)` 和源文件；主入口调用 `pgs_startup_begin("id")`，首屏、焦点组和返回面板就绪后调用 `pgs_startup_ready`。桌面是特例。新增源文件必须在构建中明确收录；检查入口字面量不能代替实际编译。 |
 | APP-03 | [清单](template/base/info.json)的 id、目录、服务 `com.pgsapp.<id>.service`、可执行名 `pgs_<id>` 一致。名称和说明同时提供 en、zh-cn，作者非空。应用和 core 均为三段数字版本，独立维护；源码只写实际依赖的 core 版本，不手填 soname。当前源码版本见[运行库规则](../cmake/pgs-runtime.cmake)，归档库构建用 `check --root` 对照实际安装树。 |
-| APP-04 | 交付 96×96、8 位 RGBA、可解码的静态 PNG，保留全透明及不透明像素。以 [icon.png](icon.png) 为母版，等比缩小，中央叠加独立、可重做的透明前景；不涂实色底、不另画外框、不改母版。CLI 检查文件格式和 alpha；还要人工对照桌面选中、缩小、启动页的居中、圆角、留白和轮廓。参考[番茄钟脚本](pomodoro/assets/render-logos.sh)。 |
+| APP-04 | 交付 96×96、8 位 RGBA、可解码的静态 PNG，保留全透明及不透明像素。以 [icon.png](icon.png) 为母版，等比缩小，中央叠加独立、可重做的透明前景；不涂实色底、不另画外框、不改母版。CLI 检查文件格式、alpha、四角透明度（不高于 32）和四边中点与母版的逐通道偏差（不超过 16，容许缩放差异）；还要人工对照桌面选中、缩小、启动页的居中、圆角、留白和轮廓。参考[番茄钟脚本](pomodoro/assets/render-logos.sh)。 |
 | APP-05 | JSON 为 UTF-8，无重复键、NaN、Infinity 或尾随内容。清单、JSON 默认值和硬件配置是对象；无偏好时使用 [空对象](template/resources/defaults.json)。`paths.config` 相对私有目录，`defaults` 和可选 `hardware` 是不同的只读资源文件，配置模板不超过 64 KiB。 |
 | APP-06 | **只有 `resources/` 递归安装为应用运行时文件，`assets/` 不会复制。** 不在源码绝对路径、构建目录或当前工作目录查找资源。所有路径大小写精确，禁用空段、反斜杠、绝对路径及 `.`、`..` 段。文本选择文件 `current` 的默认值是一行 `app:resources/...`，目标要存在。 |
 | APP-07 | 校验应用专属配置。键盘主题的图像、GIF、等待动画和视频路径相对各自主题目录，禁用项也不得引用丢失的文件。视频 `paths` 是非空字符串数组。番茄钟时间和长休间隔在支持范围内，默认音频须存在。设置偏好与硬件策略分开；桌面初始应用存在且不是自身。 |

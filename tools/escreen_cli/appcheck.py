@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import struct
+import zlib
 
 from pgs_pkg import formats
 from . import ROOT, CommandError, check
@@ -99,9 +100,23 @@ def check_icon(path):
             image.verify()
         with Image.open(path, formats=["PNG"]) as image:
             image.load()
-            return (image.size == (96, 96) and image.mode == "RGBA" and not image.is_animated
-                    and image.getchannel("A").getextrema() == (0, 255))
-    except (OSError, ValueError, SyntaxError, EOFError, struct.error):
+            if (image.size != (96, 96) or image.mode != "RGBA" or image.is_animated or
+                    image.getchannel("A").getextrema() != (0, 255)):
+                return False
+            # The center of each edge belongs to the launcher frame, not to
+            # the artwork. Allow for differences between resampling filters.
+            master = ROOT / "apps/icon.png"
+            if master.is_symlink() or not master.is_file():
+                return False
+            with Image.open(master, formats=["PNG"]) as frame:
+                if frame.mode != "RGBA" or frame.width != frame.height:
+                    return False
+                for x, y in ((0, 48), (95, 48), (48, 0), (48, 95)):
+                    point = (int((x + .5) * frame.width / 96), int((y + .5) * frame.height / 96))
+                    if any(abs(a - b) > 16 for a, b in zip(image.getpixel((x, y)), frame.getpixel(point))):
+                        return False
+            return all(image.getpixel((x, y))[3] <= 32 for x in (0, 95) for y in (0, 95))
+    except (OSError, ValueError, SyntaxError, EOFError, struct.error, zlib.error, Image.DecompressionBombError):
         return False
 
 
@@ -172,8 +187,9 @@ def check_theme(app, path, theme):
     if not isinstance(theme, dict):
         raise ValueError
     base = path.parent.relative_to(app)
-    if "base" in theme and theme["base"] != ".":
-        raise ValueError
+    if "base" in theme:
+        # The runtime takes this override literally, not relative to config.json.
+        yield issue("APP-07", path, "内置主题请省略 base，使用配置文件所在目录")
     for kind in ("images", "gifs", "videos", "waitanims"):
         items = (theme.get("keyanim", {}) if kind == "waitanims" else theme).get(kind, [])
         if not isinstance(items, list):
@@ -287,7 +303,7 @@ def check_source(app, errors, runtime):
                 errors.append(issue("APP-01", path, "仅允许普通文件"))
             continue
         if path == app / "base/icon.png" and not check_icon(path):
-            errors.append(issue("APP-04", path, "须为可解码的 96×96、8 位 RGBA 静态 PNG，保留透明与不透明像素"))
+            errors.append(issue("APP-04", path, "须为 96×96、8 位 RGBA 静态 PNG，保留 apps/icon.png 的外框和透明圆角"))
         if path.suffix.lower() == ".json":
             try:
                 objects[path] = json_value(path)

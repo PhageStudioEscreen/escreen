@@ -18,6 +18,7 @@ class SourceChecks(unittest.TestCase):
         self.root = Path(temp.name)
         self.app = self.root/"apps/template"
         shutil.copytree(ROOT/"apps/template", self.app)
+        shutil.copy2(ROOT/"apps/icon.png", self.app.parent)
         for name in ("pgs_pkg", "escreen_cli"):
             shutil.copytree(ROOT/"tools"/name, self.root/"tools"/name)
         self.cli = self.root/"tools/escreen"
@@ -104,9 +105,30 @@ class SourceChecks(unittest.TestCase):
         for content in (b"not png", original[:48], original[:-30]):
             self.icon.write_bytes(content)
             self.invoke("check", code="APP-04")
+        # A standalone transparent foreground is not a launcher icon.
+        shutil.copy2(ROOT/"apps/pomodoro/assets/foreground.png", self.icon)
+        self.invoke("check", code="APP-04")
         for size, mode in ((95, "RGBA"), (96, "RGB"), (96, "RGBA")):
             Image.new(mode, (size, size), "red").save(self.icon)
             self.invoke("check", code="APP-04")
+
+    def test_schema_and_current_runtime(self):
+        (self.root/"cmake").mkdir()
+        (self.root/"cmake/pgs-runtime.cmake").write_text('set(PGS_CORE_VERSION "9.9.9")')
+        self.invoke("check", code="APP-03")
+        (self.root/"cmake/pgs-runtime.cmake").unlink()
+        shutil.copytree(ROOT/"apps/setting", self.root/"apps/setting")
+        defaults = self.root/"apps/setting/resources/defaults.json"
+        data = json.loads(defaults.read_bytes())
+        data["display"]["dim_brightness"] = data["display"]["brightness"]
+        defaults.write_text(json.dumps(data))
+        self.invoke("check", "setting", code="APP-07")
+        shutil.copytree(ROOT/"apps/pomodoro", self.root/"apps/pomodoro")
+        defaults = self.root/"apps/pomodoro/resources/defaults.json"
+        data = json.loads(defaults.read_bytes())
+        data.update(rounds=False, tone="missing.wav")
+        defaults.write_text(json.dumps(data))
+        self.assertEqual(len(self.invoke("check", "pomodoro", code="APP-07")["errors"]), 2)
 
     def test_formatter_is_explicit_and_repeatable(self):
         self.assertIn("format", self.invoke("capabilities")["result"]["commands"])
