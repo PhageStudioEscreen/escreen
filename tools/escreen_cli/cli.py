@@ -34,17 +34,10 @@ def parse(argv):
     parser.add_argument("--version", action="store_true", help="显示编译端 CLI 版本")
     commands = parser.add_subparsers(dest="command")
     commands.add_parser("capabilities", help="离线列出接口版本及支持的操作")
-    for name, description in (("check", "离线校验应用结构、清单、图标和运行时资源"),
-                              ("format", "检查应用 JSON 和自有 C/H 格式，显式 --write 才写入")):
-        op = commands.add_parser(name, help=description, description=description)
-        op.add_argument("apps", nargs="*", metavar="APP", help="应用 ID，可指定多个；默认全部")
-        op.add_argument("--all", action="store_true", help="检查所有应用，含非默认应用")
-        if name == "check":
-            op.add_argument("--root", type=Path, action=Once, help="额外对照 ARM 暂存树（DESTDIR）")
-        else:
-            mode = op.add_mutually_exclusive_group()
-            mode.add_argument("--check", action="store_true", help="只检查，不改文件（默认）")
-            mode.add_argument("--write", action="store_true", help="仅格式化选中的应用文件")
+    op = commands.add_parser("check", help="离线校验应用结构、清单、图标和运行时资源")
+    op.add_argument("apps", nargs="*", metavar="APP", help="应用 ID，可指定多个；默认全部")
+    op.add_argument("--all", action="store_true", help="检查所有应用，含非默认应用")
+    op.add_argument("--root", type=Path, action=Once, help="额外对照 ARM 暂存树（DESTDIR）")
     probe = commands.add_parser("doctor", help="只读核对交叉编译环境，不连接设备")
     probe.add_argument("--device", action="store_true", required=True)
     pack = commands.add_parser("package", help="编译并打包一个应用，不安装、不发布")
@@ -105,7 +98,7 @@ def execute(args):
     if args.version:
         return {"version": VERSION}, []
     if args.command == "capabilities":
-        return dict(target=TARGET, commands=["doctor --device", "check", "format", "package", "dev-package", "device status", "device version",
+        return dict(target=TARGET, commands=["doctor --device", "check", "package", "dev-package", "device status", "device version",
                                              "device stage", "device fetch", "device receipt", "device screenshot",
                                              "device deploy-list", "device deploy-plan", "device deploy", "device deploy-receipt"],
                     transport="boardduet.program.v1", package_manager="pgs-pkg"), []
@@ -124,11 +117,9 @@ def show(result, args):
     elif args.command == "capabilities":
         print("EScreen CLI", VERSION, "·", result["target"])
         print("可用操作：" + "、".join(result["commands"]))
-    elif args.command in ("check", "format"):
+    elif args.command == "check":
         print(f"已检查 {len(result['apps'])} 个应用：" + "、".join(result["apps"]))
-        if args.command == "format":
-            print(f"格式文件 {result['files']} 个，已改写 {len(result['written'])} 个")
-        elif args.root:
+        if args.root:
             print("ARM 暂存树、安装清单和资源一致")
     elif args.command == "doctor":
         print(f"交叉编译环境已核对 · {result['compiler']} · CMake {result['cmake']}（未连接设备）")
@@ -160,10 +151,8 @@ def main(argv):
     report = dict(v=1, cli="escreen", version=VERSION, status="ok", errors=[], artifacts=[], result={})
     try:
         args = parse(argv)
-        if args.command in ("check", "format"):
-            from .appcheck import run as check_apps
-            from .appformat import run as format_apps
-            run = check_apps if args.command == "check" else format_apps
+        if args.command == "check":
+            from .appcheck import run
             report["result"], report["errors"] = run(args)
             if report["errors"]:
                 report["status"] = "error"

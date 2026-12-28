@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   app-checks:
-    name: Apps · structure, JSON, icons and formatting
+    name: Apps · structure, JSON and icons
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -26,15 +26,28 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y python3-pil
+      - name: Check every app, including optional apps and the template
+        run: tools/escreen check --all
+      - name: Check CLI diagnostics and invalid fixtures
+        run: /usr/bin/python3 -B -m unittest -v tools.tests.test_appcheck tools.tests.test_escreen_cli
+
+  app-format:
+    name: Apps · clang-format and jq
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install standard formatters
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y jq
           python3 -m pip install --target "$RUNNER_TEMP/format" --only-binary=:all: --no-deps \
             --require-hashes -r tools/ci/format-requirements.txt
           echo "CLANG_FORMAT=$RUNNER_TEMP/format/clang_format/data/bin/clang-format" >> "$GITHUB_ENV"
-      - name: Check every app, including optional apps and the template
-        run: tools/escreen check --all
-      - name: Check formatting without writing to the checkout
-        run: tools/escreen format --all --check
-      - name: Check CLI diagnostics and invalid fixtures
-        run: /usr/bin/python3 -B -m unittest -v tools.tests.test_appcheck tools.tests.test_escreen_cli
+      - name: Check C, headers and JSON without modifying files
+        run: tools/ci/check-format.sh
 
   keyboard-tests:
     name: Keyboard · theme parser with sanitizers

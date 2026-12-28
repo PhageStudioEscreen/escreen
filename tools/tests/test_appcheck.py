@@ -23,7 +23,6 @@ class SourceChecks(unittest.TestCase):
             shutil.copytree(ROOT/"tools"/name, self.root/"tools"/name)
         self.cli = self.root/"tools/escreen"
         shutil.copy2(ROOT/"tools/escreen", self.cli)
-        shutil.copy2(ROOT/".clang-format", self.root)
         self.info = self.app/"base/info.json"
         self.icon = self.app/"base/icon.png"
         self.defaults = self.app/"resources/defaults.json"
@@ -130,39 +129,18 @@ class SourceChecks(unittest.TestCase):
         defaults.write_text(json.dumps(data))
         self.assertEqual(len(self.invoke("check", "pomodoro", code="APP-07")["errors"]), 2)
 
-    def test_formatter_is_explicit_and_repeatable(self):
-        self.assertIn("format", self.invoke("capabilities")["result"]["commands"])
+    def test_check_ignores_layout_and_never_rewrites(self):
+        # This checkout has no .clang-format. Content checks must not depend on it.
+        self.assertNotIn("format", self.invoke("capabilities")["result"]["commands"])
+        self.invoke("format", "--write", code="BAD_ARGUMENTS")
         main = self.app/"main.c"
-        main.write_text("int main( ){return 0;}")
-        self.defaults.write_bytes('{"名字":"时钟","items":[1,2]}'.encode())
-        original = main.read_bytes(), self.defaults.read_bytes()
-        untouched = self.app/"assets/example.c"
-        untouched.parent.mkdir(exist_ok=True)
-        untouched.write_text("/* generated */ int   x;")
-        conf = self.app/"src/lv_conf_self.h"
-        original_header = conf.read_bytes()
-        result = self.invoke("format", "template", code="APP-10")
-        self.assertIn("APP-09", [e["code"] for e in result["errors"]])
-        self.assertEqual(original, (main.read_bytes(), self.defaults.read_bytes()))
-        result = self.invoke("format", "--write", "template")
-        self.assertEqual(len(result["result"]["written"]), 2)
-        self.assertEqual(json.loads(self.defaults.read_bytes()), json.loads(original[1]))
-        self.assertEqual(untouched.read_text(), "/* generated */ int   x;")
-        self.assertEqual(conf.read_bytes(), original_header)
-        self.invoke("format", "--check", "--all")
-        self.assertFalse(self.invoke("format", "--write")["result"]["written"])
-
-    def test_formatter_does_not_rewrite_on_bad_input(self):
-        main = self.app/"main.c"
-        main.write_text("int  x;")
-        self.defaults.write_text('{"x":1,"x":2}')
-        self.invoke("format", "--write", code="APP-05")
-        self.assertEqual(main.read_text(), "int  x;")
-        self.defaults.unlink()
-        self.defaults.symlink_to(self.info)
-        self.invoke("format", "--write", code="APP-01")
-        self.assertTrue(self.defaults.is_symlink())
-        self.invoke("format", "--write", "--check", code="BAD_ARGUMENTS")
+        main.write_text('int main( ){pgs_startup_begin( "template" );return 0;}')
+        self.info.write_text(json.dumps(json.loads(self.info.read_bytes()), separators=(",", ":")))
+        self.defaults.write_bytes(' { "名字" : "时钟", "items": [1,2] }\r\n'.encode())
+        before = {p: p.read_bytes() for p in (main, self.info, self.defaults)}
+        self.invoke("check", "--all")
+        for path, data in before.items():
+            self.assertEqual(path.read_bytes(), data)
 
     def test_reference_and_index(self):
         other = self.root/"apps/keyboard"
