@@ -1,0 +1,25 @@
+{
+  "id": "pomodoro",
+  "name": {
+    "en": "Pomodoro",
+    "zh-cn": "番茄钟"
+  },
+  "description": {
+    "en": "Focus and break timer with a chime and daily count.",
+    "zh-cn": "专注与休息计时，到点响铃，记录今日完成轮数。"
+  },
+  "index": 91,
+  "author": "Egahp",
+  "version": "0.1.4",
+  "package": "com.pgsapp.pomodoro.service",
+  "dependencies": {
+    "pgs_core": {
+      "version": "0.1.1"
+    }
+  },
+  "paths": {
+    "executable": "pgs_pomodoro",
+    "config": "config.json",
+    "defaults": "resources/defaults.json"
+  }
+}
