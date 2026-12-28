@@ -4,7 +4,6 @@
 #include "lvgl/lvgl.h"
 #include "keyboard_params.h"
 #include "pgs_widgets.h"
-#include "keyboard_hidraw.h"
 
 struct pgs_app_keyboard
 {

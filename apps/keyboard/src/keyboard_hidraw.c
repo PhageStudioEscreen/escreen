@@ -1,11 +1,13 @@
 #include "keyboard_hidraw.h"
 
 #if defined(PC_SIM) && PC_SIM
-void keyboard_hidraw_init(void)
+void keyboard_feed_start(keyboard_needs_t needs)
+{
+    (void)needs;
+}
+void keyboard_feed_stop(void)
 {}
-void keyboard_hidraw_close(void)
-{}
-void keyboard_hidraw_take(keyboard_batch_t * batch)
+void keyboard_feed_take(keyboard_batch_t * batch)
 {
     *batch = (keyboard_batch_t){0};
 }
@@ -23,7 +25,17 @@ static GThread * thread;
 static int quit_fd = -1;
 static keyboard_batch_t pending;
 
-void keyboard_hidraw_take(keyboard_batch_t * batch)
+typedef struct
+{
+    keyboard_needs_t needs;
+    keyboard_info_t device;
+    int fd;
+    gint64 scan;
+    bool online, requested, state_input;
+    uint8_t charge, level;
+} reader_t;
+
+void keyboard_feed_take(keyboard_batch_t * batch)
 {
     g_mutex_lock(&lock);
     *batch  = pending;
@@ -31,90 +43,121 @@ void keyboard_hidraw_take(keyboard_batch_t * batch)
     g_mutex_unlock(&lock);
 }
 
-static void invalidate(void)
+/* Drop the kernel queue too: reports carry no service generation. */
+static void invalidate(reader_t * r)
 {
+    if(r->fd >= 0) close(r->fd);
+    r->fd        = -1;
+    r->requested = false;
+    r->charge = r->level = 0;
     g_mutex_lock(&lock);
     pending = (keyboard_batch_t){.reset = true};
     g_mutex_unlock(&lock);
 }
 
-static void receive(const keyboard_reports_t * caps, const uint8_t * report, size_t size)
+static void receive(const reader_t * r, const uint8_t * report, size_t size)
 {
-    if(!((caps->monitor_input && escreen_monitor(report, size)) || (caps->query_v1 && escreen_status(report, size))))
+    const keyboard_reports_t * caps = &r->device.reports;
+    if(!((r->needs.keys && caps->monitor_input && escreen_monitor(report, size)) ||
+         (r->state_input && escreen_status(report, size))))
         return;
     g_mutex_lock(&lock);
     keyboard_batch_receive(&pending, report, size);
     g_mutex_unlock(&lock);
 }
 
-static void battery(unsigned state, unsigned level)
+static void battery(reader_t * r, const pgs_keyboard_t * k)
 {
+    uint8_t charge = k && k->has_level && !strcmp(k->sample, "Fresh") ? k->charge : PGS_CHARGE_UNKNOWN;
+    uint8_t level  = charge ? k->level : 0;
+    if(charge == r->charge && level == r->level) return;
+    r->charge  = charge;
+    r->level   = level;
     unsigned i = id_scr_get_bat - id_scr_get_macro;
     g_mutex_lock(&lock);
-    pending.fields[i][0] = state;
+    pending.fields[i][0] = charge;
     pending.fields[i][1] = level;
     pending.updated |= 1u << i;
     g_mutex_unlock(&lock);
 }
 
-static gpointer reader(gpointer unused)
+static bool binding_changed(const pgs_snapshot_t * old, const pgs_snapshot_t * next)
 {
-    (void)unused;
-    pgs_settings_t * client              = pgs_settings_open();
+    const pgs_keyboard_t *a = &old->keyboard, *b = &next->keyboard;
+    return a->valid && (!b->valid || strcmp(old->epoch, next->epoch) || a->generation != b->generation ||
+                        strcmp(a->port, b->port) || strcmp(a->instance, b->instance) || strcmp(a->link, b->link));
+}
+
+static void discover(reader_t * r, const pgs_keyboard_t * k, gint64 now)
+{
+    keyboard_info_t info;
+    uart_hid_read(&info, "/sys");
+    r->scan = now + G_USEC_PER_SEC;
+    if(!uart_hid_same(&r->device, &info)) {
+        invalidate(r);
+        r->device = info;
+    }
+    if(r->fd >= 0 || info.state != KBD_ENUMERATED) return;
+
+    /* A legacy/offline service still permits verified passive input.
+     * Never combine a different service instance with this stream. */
+    if(r->online && (!strcmp(k->link, "Ambiguous") ||
+                     (*k->port && (strcmp(info.port, k->port) || strcmp(info.instance, k->instance)))))
+        return;
+    r->state_input = r->needs.state && info.reports.query_v1 && (!r->online || !k->has_protocol || k->protocol == 1);
+    if(r->state_input || (r->needs.keys && info.reports.monitor_input)) r->fd = uart_hid_open(&info, false);
+}
+
+static void subscribe(reader_t * r, pgs_settings_t * client, pgs_snapshot_t * snapshot, gint64 now)
+{
+    bool changed = false;
+    pgs_settings_event_t event;
+    while(client && pgs_settings_poll(client, &event)) {
+        changed |= binding_changed(snapshot, &event.snapshot);
+        *snapshot = event.snapshot;
+    }
+    const pgs_keyboard_t * k = &snapshot->keyboard;
+    bool online              = k->valid && pgs_settings_recent(client);
+    if(changed || r->online != online) {
+        invalidate(r);
+        r->online = online;
+        r->scan   = 0;
+    }
+
+    bool ready = online && !strcmp(k->link, "Ready");
+    if(r->needs.keys || r->needs.state) {
+        if(now >= r->scan) discover(r, k, now);
+        ready = ready && r->device.state == KBD_ENUMERATED && !strcmp(r->device.port, k->port) &&
+                !strcmp(r->device.instance, k->instance);
+    }
+    if(r->needs.battery) battery(r, ready ? k : NULL);
+    if(!ready || r->requested) return;
+
+    /* The service alone writes. Its theme group also refreshes the battery.
+     * Never ask for that group before the private read queue exists. */
+    if(r->state_input && r->fd >= 0)
+        pgs_settings_keyboard_refresh(client, snapshot, PGS_KBD_THEME);
+    else if(r->needs.battery && !r->needs.state)
+        pgs_settings_keyboard_refresh(client, snapshot, PGS_KBD_BATTERY);
+    else
+        return;
+    r->requested = true;
+}
+
+static gpointer reader(gpointer data)
+{
+    reader_t * r                         = data;
+    pgs_settings_t * client              = r->needs.battery || r->needs.state ? pgs_settings_open() : NULL;
     g_autofree pgs_snapshot_t * snapshot = g_new0(pgs_snapshot_t, 1);
-    keyboard_info_t selected             = {0};
-    int fd                               = -1;
-    gint64 scan = 0, refresh = 0;
-    bool requested       = false;
-    unsigned last_charge = 0, last_level = 0;
+    gint64 refresh                       = 0;
     for(;;) {
         gint64 now = g_get_monotonic_time();
-        if(now >= scan) {
-            keyboard_info_t info;
-            uart_hid_read(&info, "/sys");
-            scan = now + G_USEC_PER_SEC;
-            if(!uart_hid_same(&selected, &info)) {
-                if(fd >= 0) close(fd);
-                fd       = -1;
-                selected = info;
-                invalidate();
-                requested   = false;
-                last_charge = last_level = 0;
-            }
-            if(fd < 0 && selected.state == KBD_ENUMERATED) fd = uart_hid_open(&selected, false);
-        }
-        if(now >= refresh) {
+        if(client && now >= refresh) {
             pgs_settings_refresh(client);
             refresh = now + 5 * G_USEC_PER_SEC;
         }
-        pgs_settings_event_t event;
-        while(pgs_settings_poll(client, &event)) {
-            if(strcmp(event.snapshot.epoch, snapshot->epoch) ||
-               snapshot->keyboard.generation != event.snapshot.keyboard.generation) {
-                if(snapshot->keyboard.valid && event.snapshot.keyboard.valid) {
-                    invalidate();
-                    last_charge = last_level = 0;
-                }
-                requested = false;
-            }
-            *snapshot = event.snapshot;
-        }
-        const pgs_keyboard_t * k = &snapshot->keyboard;
-        bool match               = fd >= 0 && k->valid && pgs_settings_recent(client) && !strcmp(k->link, "Ready") &&
-                     !strcmp(selected.port, k->port) && !strcmp(selected.instance, k->instance);
-        if(match && !requested) {
-            /* The local read queue exists BEFORE initial queries are issued. */
-            pgs_settings_keyboard_refresh(client, snapshot, PGS_KBD_THEME);
-            requested = true;
-        }
-        unsigned charge = match && k->has_level ? k->charge : 0;
-        unsigned level  = charge ? k->level : 0;
-        if(charge != last_charge || level != last_level) {
-            battery(charge, level);
-            last_charge = charge;
-            last_level  = level;
-        }
-        struct pollfd fds[] = {{quit_fd, POLLIN, 0}, {fd, POLLIN, 0}};
+        subscribe(r, client, snapshot, now);
+        struct pollfd fds[] = {{quit_fd, POLLIN, 0}, {r->fd, POLLIN, 0}};
         if(poll(fds, 2, 100) < 0) {
             if(errno == EINTR) continue;
             break;
@@ -123,30 +166,27 @@ static gpointer reader(gpointer unused)
         if(!fds[1].revents) continue;
         bool lost = fds[1].revents & (POLLERR | POLLHUP | POLLNVAL);
         for(int i = 0; i < 64 && !lost; i++) {
-            uint8_t data[ESCREEN_READ_SIZE];
-            ssize_t n = read(fd, data, sizeof(data));
+            uint8_t report[ESCREEN_READ_SIZE];
+            ssize_t n = read(r->fd, report, sizeof(report));
             if(n < 0 && errno == EINTR) continue;
             if(n < 0 && errno == EAGAIN) break;
             if(n <= 0)
                 lost = true;
             else
-                receive(&selected.reports, data, (size_t)n);
+                receive(r, report, (size_t)n);
         }
         if(lost) {
-            close(fd);
-            fd          = -1;
-            scan        = now + G_USEC_PER_SEC;
-            requested   = false;
-            last_charge = last_level = 0;
-            invalidate();
+            invalidate(r);
+            r->device.state = KBD_UNAVAILABLE;
+            r->scan         = g_get_monotonic_time() + G_USEC_PER_SEC;
         }
     }
-    if(fd >= 0) close(fd);
-    pgs_settings_close(client);
+    invalidate(r);
+    if(client) pgs_settings_close(client);
     return NULL;
 }
 
-void keyboard_hidraw_close(void)
+void keyboard_feed_stop(void)
 {
     if(!thread) return;
     while(eventfd_write(quit_fd, 1) < 0 && errno == EINTR) {
@@ -155,14 +195,23 @@ void keyboard_hidraw_close(void)
     thread = NULL;
     close(quit_fd);
     quit_fd = -1;
+    pending = (keyboard_batch_t){0};
 }
 
-void keyboard_hidraw_init(void)
+void keyboard_feed_start(keyboard_needs_t needs)
 {
-    if(thread) return;
+    static reader_t session;
+    static bool registered;
+    if(thread || !(needs.keys || needs.state || needs.battery)) return;
     quit_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     if(quit_fd < 0) return;
-    thread = g_thread_new("theme-reader", reader, NULL);
-    atexit(keyboard_hidraw_close);
+    session = (reader_t){.needs = needs, .fd = -1};
+    thread  = g_thread_try_new("theme-reader", reader, &session, NULL);
+    if(!thread) {
+        close(quit_fd);
+        quit_fd = -1;
+        return;
+    }
+    if(!registered) registered = atexit(keyboard_feed_stop) == 0;
 }
 #endif
