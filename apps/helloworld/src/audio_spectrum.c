@@ -42,7 +42,7 @@ void audio_spectrum_close(void)
     av_tx_uninit(&ctx);
     av_freep(&in);
     av_freep(&out);
-    filled = 0;
+    filled         = 0;
     partial_frames = 0;
     pthread_mutex_lock(&lock);
     latest = (spectrum_snapshot_t){0};
@@ -51,7 +51,7 @@ void audio_spectrum_close(void)
 
 void audio_spectrum_init(void)
 {
-    in = av_malloc_array(FFT_SIZE, sizeof(*in));
+    in  = av_malloc_array(FFT_SIZE, sizeof(*in));
     out = av_malloc_array(FFT_SIZE, sizeof(*out));
     if(!in || !out || av_tx_init(&ctx, &transform, AV_TX_FLOAT_FFT, 0, FFT_SIZE, NULL, 0) < 0) {
         fprintf(stderr, "Playback FFT initialization failed\n");
@@ -59,12 +59,11 @@ void audio_spectrum_init(void)
         return;
     }
 
-    for(int i = 0; i < FFT_SIZE; i++)
-        window[i] = 0.5f - 0.5f * cosf(2.0f * (float)M_PI * i / FFT_SIZE);
+    for(int i = 0; i < FFT_SIZE; i++) window[i] = 0.5f - 0.5f * cosf(2.0f * (float)M_PI * i / FFT_SIZE);
 
     /* Omit DC. Use the same frequency scale as the axis labels. */
     unsigned band = 0;
-    edge[0] = 1;
+    edge[0]       = 1;
     for(unsigned bin = 1; bin <= FFT_SIZE / 2; bin++) {
         float hz = (bin - 0.5f) * PLAYBACK_RATE / FFT_SIZE;
         while(band + 1 < SPECTRUM_BANDS && audio_spectrum_band_position(hz) * SPECTRUM_BANDS >= band + 1)
@@ -107,13 +106,13 @@ static void analyze(void)
             if(k != FFT_SIZE / 2) p *= 4.0f;
             peak = fmaxf(peak, p);
         }
-        float db = 10.0f * log10f(fmaxf(peak, 1e-10f));
+        float db  = 10.0f * log10f(fmaxf(peak, 1e-10f));
         levels[b] = fminf(1.0f, fmaxf(0.0f, 1.0f + db / 84.0f));
     }
 
     pthread_mutex_lock(&lock);
     latest.playing = true;
-    latest.rms_db = rms_db;
+    latest.rms_db  = rms_db;
     /* Publish raw levels: the waterfall needs real transients, while the
      * bar views apply their own visual decay. */
     memcpy(latest.bands, levels, sizeof(levels));

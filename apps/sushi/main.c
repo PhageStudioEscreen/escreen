@@ -27,10 +27,10 @@ extern void mmi_gx_magicsushi_key_6_release(void);
 extern void mmi_gx_magicsushi_key_8_release(void);
 extern void mmi_gx_magicsushi_key_5_release(void);
 
-static void sushi_main_log(const char *msg)
+static void sushi_main_log(const char * msg)
 {
-    FILE *f = pgs_open_log("sushi.log");
-    if (!f) {
+    FILE * f = pgs_open_log("sushi.log");
+    if(!f) {
         return;
     }
     fprintf(f, "%s\n", msg);
@@ -46,51 +46,43 @@ static void back_key_cb(uint32_t keycode);
 
 static void main_key_cb(uint32_t keycode)
 {
-    FILE *f = pgs_open_log("sushi.log");
-    if (f) {
+    FILE * f = pgs_open_log("sushi.log");
+    if(f) {
         fprintf(f, "main key %u\n", (unsigned)keycode);
         fflush(f);
         fclose(f);
     }
-    switch (keycode) {
+    switch(keycode) {
         case LV_KEY_ESC:
             sushi_app_request_stop();
             lv_indev_set_group(pgs_get_keyboard(), gback);
             pgs_backlist_hidden(false, false);
             backlist_active = true;
             break;
-        default:
-            sushi_app_handle_key(keycode);
-            break;
+        default: sushi_app_handle_key(keycode); break;
     }
 }
 
 static void evdev_handle_key(uint16_t code, int32_t value)
 {
-    FILE *f = pgs_open_log("sushi.log");
-    if (f) {
+    FILE * f = pgs_open_log("sushi.log");
+    if(f) {
         fprintf(f, "ev key code=%u\n", (unsigned)code);
         fflush(f);
         fclose(f);
     }
-    if (backlist_active) {
+    if(backlist_active) {
         return;
     }
 
-    if (value != 1) {
+    if(value != 1) {
         return;
     }
 
-    switch (code) {
-        case KEY_UP:
-            mmi_gx_magicsushi_key_2_release();
-            break;
-        case KEY_DOWN:
-            mmi_gx_magicsushi_key_8_release();
-            break;
-        case KEY_LEFT:
-            mmi_gx_magicsushi_key_4_release();
-            break;
+    switch(code) {
+        case KEY_UP: mmi_gx_magicsushi_key_2_release(); break;
+        case KEY_DOWN: mmi_gx_magicsushi_key_8_release(); break;
+        case KEY_LEFT: mmi_gx_magicsushi_key_4_release(); break;
         case KEY_RIGHT:
             mmi_gx_magicsushi_key_6_down();
             mmi_gx_magicsushi_key_6_release();
@@ -98,25 +90,21 @@ static void evdev_handle_key(uint16_t code, int32_t value)
         case KEY_ENTER:
         case KEY_KPENTER:
         case KEY_OK:
-        case KEY_SELECT:
-            mmi_gx_magicsushi_key_5_release();
-            break;
-        default:
-            break;
+        case KEY_SELECT: mmi_gx_magicsushi_key_5_release(); break;
+        default: break;
     }
 }
 
 static void back_key_cb(uint32_t keycode)
 {
-    switch (keycode) {
+    switch(keycode) {
         case LV_KEY_ESC:
             sushi_app_request_resume();
             lv_indev_set_group(pgs_get_keyboard(), gmain);
             pgs_backlist_hidden(true, false);
             backlist_active = false;
             break;
-        default:
-            break;
+        default: break;
     }
 }
 
@@ -132,7 +120,7 @@ int main(void)
 
     pgs_backlist_init(lv_layer_top(), gback, back_key_cb);
 
-    if (!sushi_app_init(lv_screen_active(), gmain, main_key_cb)) {
+    if(!sushi_app_init(lv_screen_active(), gmain, main_key_cb)) {
         sushi_main_log("sushi_app_init failed");
         return 1;
     }
@@ -146,15 +134,15 @@ int main(void)
 
     pgs_startup_ready(gmain, PGS_TRANSITION_MS);
 
-    while (1) {
+    while(1) {
         struct input_event ev;
-        while (pgs_input_next_key(&keyboard, &ev) > 0) {
+        while(pgs_input_next_key(&keyboard, &ev) > 0) {
             evdev_handle_key(ev.code, ev.value);
         }
         sushi_app_update();
         uint32_t wait_ms = lv_timer_handler();
-        if (wait_ms < 1) wait_ms = 1;
-        if (wait_ms > 5) wait_ms = 5;
+        if(wait_ms < 1) wait_ms = 1;
+        if(wait_ms > 5) wait_ms = 5;
 #ifdef _WIN32
         Sleep(wait_ms);
 #else

@@ -51,22 +51,22 @@ static struct _pgs_list global_list;
  * before their centering target and lv_obj_scroll_by_bounded() would clamp
  * the move away (they would "scale but never slide").
  * -------------------------------------------------------------------------- */
-#define CARD_SCALE_NEIGHBOR 213  /*  80/96 px (LV_SCALE_NONE = 256) */
+#define CARD_SCALE_NEIGHBOR 213 /*  80/96 px (LV_SCALE_NONE = 256) */
 #define CARD_SCALE_SELECTED PGS_CARD_SCALE
-#define CARD_OPA_NEIGHBOR   158  /* ~62% */
-#define CARD_OPA_SELECTED   LV_OPA_COVER
+#define CARD_OPA_NEIGHBOR 158 /* ~62% */
+#define CARD_OPA_SELECTED LV_OPA_COVER
 
 /* Press feedback: the selected card shrinks to ~90% while held, then springs
  * back with an ease-out curve on release. PRESS_MS is the fast shrink-down;
  * SPRING_MS is the slightly slower, softer return. */
-#define PRESS_SCALE  250   /* ~90% of selected (277 * 0.9 ~= 250) */
-#define PRESS_MS     80
-#define SPRING_MS    PGS_CARD_SETTLE_MS
-#define CARD_Y_LIFT         (-12)  /* selected card lifted above the middle */
+#define PRESS_SCALE 250 /* ~90% of selected (277 * 0.9 ~= 250) */
+#define PRESS_MS 80
+#define SPRING_MS PGS_CARD_SETTLE_MS
+#define CARD_Y_LIFT (-12) /* selected card lifted above the middle */
 
 /* Whole selection timeline: row scroll + both cards' scale/opacity on one
  * clock (see sel_anim_exec). */
-#define SEL_MS_MOVE     240
+#define SEL_MS_MOVE 240
 
 /* False while the row is still being built: lv_group_add_obj() auto-focuses
  * the very first button (lv_group_refocus), and that early FOCUSED must not
@@ -90,11 +90,12 @@ static lv_obj_t * ui_label_app_outline[OUTLINE_COUNT];
  * selected (window-page style cue without the "6/9" digits). Dots are static
  * per row; only brightness follows the selection. Skipped for single-app or
  * oversized (> POS_DOT_MAX) rows. */
-#define POS_DOT_MAX   12
-#define POS_DOT_Y     208 /* clear of the name glyphs + outline (<= 200) and
-                           * the bottom divider at screen_h - 5 */
-#define POS_DOT_W     PGS_DOT_SIZE
-#define POS_DOT_GAP   PGS_DOT_GAP
+#define POS_DOT_MAX 12
+#define POS_DOT_Y                                                                                                      \
+    208 /* clear of the name glyphs + outline (<= 200) and                                                             \
+         * the bottom divider at screen_h - 5 */
+#define POS_DOT_W PGS_DOT_SIZE
+#define POS_DOT_GAP PGS_DOT_GAP
 /* ---- breathing selected card ------------------------------------------------
  * The selected card's opacity oscillates gently around full brightness
  * (a "breathing" pulse) so the current selection feels alive rather than
@@ -107,29 +108,26 @@ static lv_obj_t * ui_label_app_outline[OUTLINE_COUNT];
  * dark at the top because the two eased halves met with mismatched
  * velocity). A 33-entry quarter-sine lookup keeps it float-free on the
  * MCU-class target while staying C1-continuous across the whole cycle. */
-#define BREATH_PERIOD_MS  PGS_BREATH_MS
+#define BREATH_PERIOD_MS PGS_BREATH_MS
 /* The breath oscillates AROUND the selected card's resting opacity, never
  * dipping into the neighbor range - that would read as a second, slower
  * selection transition. LO = the resting value (CARD_OPA_SELECTED = 255 is
  * the cap, so we breathe just below it: 235..255). HI = LV_OPA_COVER. */
-#define BREATH_OPA_HI     LV_OPA_COVER   /* 255 */
-#define BREATH_OPA_LO     PGS_BREATH_MIN
-#define BREATH_LUT_N      33               /* quarter-wave samples, 0..32 */
+#define BREATH_OPA_HI LV_OPA_COVER /* 255 */
+#define BREATH_OPA_LO PGS_BREATH_MIN
+#define BREATH_LUT_N 33 /* quarter-wave samples, 0..32 */
 
 /* Quarter sine: lut[i] = round(sin(i / (N-1) * PI/2) * 1000), i = 0..N-1.
  * Generated with: python3 -c "import math; print([round(math.sin(i/32*math.pi/2)*1000) for i in range(33)])" */
-static const uint16_t breath_sin_lut[BREATH_LUT_N] = {
-        0,   49,   98,  147,  195,  243,  290,  337,  383,  428,
-      471,  514,  556,  596,  634,  672,  707,  741,  773,  803,
-      831,  858,  882,  904,  924,  942,  957,  970,  981,  989,
-      995,  999, 1000
-};
+static const uint16_t breath_sin_lut[BREATH_LUT_N] = {0,   49,  98,  147, 195, 243, 290, 337, 383, 428, 471,
+                                                      514, 556, 596, 634, 672, 707, 741, 773, 803, 831, 858,
+                                                      882, 904, 924, 942, 957, 970, 981, 989, 995, 999, 1000};
 
 static lv_timer_t * g_breath_timer;
-static lv_obj_t   * g_breath_btn;       /* the button currently breathing */
-static uint32_t     g_breath_phase;     /* ms accumulated, wraps at period */
+static lv_obj_t * g_breath_btn; /* the button currently breathing */
+static uint32_t g_breath_phase; /* ms accumulated, wraps at period */
 
-static void breath_stop(void);          /* forward decl: breath_start calls it */
+static void breath_stop(void); /* forward decl: breath_start calls it */
 
 static void breath_timer_cb(lv_timer_t * t)
 {
@@ -142,22 +140,21 @@ static void breath_timer_cb(lv_timer_t * t)
     /* Full-wave: 0->1000->0->1000->0 across the period. The lut gives the
      * rising quarter; the falling quarters mirror it. */
     uint32_t quarter = BREATH_PERIOD_MS / 4;
-    uint32_t q  = (g_breath_phase / quarter) % 4;
-    uint32_t ip = g_breath_phase % quarter;
-    uint32_t li = (ip * (BREATH_LUT_N - 1)) / quarter;
+    uint32_t q       = (g_breath_phase / quarter) % 4;
+    uint32_t ip      = g_breath_phase % quarter;
+    uint32_t li      = (ip * (BREATH_LUT_N - 1)) / quarter;
     if(li > BREATH_LUT_N - 1) li = BREATH_LUT_N - 1;
-    uint32_t s = breath_sin_lut[li];                 /* 0..1000, rising */
+    uint32_t s = breath_sin_lut[li]; /* 0..1000, rising */
 
-    uint32_t tri;  /* 0..1000, the breathing envelope */
+    uint32_t tri; /* 0..1000, the breathing envelope */
     switch(q) {
-        case 0: tri = s;         break;  /* trough -> peak */
-        case 1: tri = 1000 - s;  break;  /* peak -> trough */
-        case 2: tri = s;         break;  /* trough -> peak */
-        default:tri = 1000 - s;  break;  /* peak -> trough */
+        case 0: tri = s; break;         /* trough -> peak */
+        case 1: tri = 1000 - s; break;  /* peak -> trough */
+        case 2: tri = s; break;         /* trough -> peak */
+        default: tri = 1000 - s; break; /* peak -> trough */
     }
 
-    lv_opa_t opa = (lv_opa_t)(BREATH_OPA_LO +
-                   ((BREATH_OPA_HI - BREATH_OPA_LO) * tri) / 1000);
+    lv_opa_t opa = (lv_opa_t)(BREATH_OPA_LO + ((BREATH_OPA_HI - BREATH_OPA_LO) * tri) / 1000);
     lv_obj_set_style_opa(g_breath_btn, opa, 0);
 }
 
@@ -166,7 +163,7 @@ static void breath_start(lv_obj_t * btn)
     if(btn == g_breath_btn && g_breath_timer != NULL) return; /* already */
 
     breath_stop();
-    g_breath_btn   = btn;
+    g_breath_btn = btn;
     /* Start at the PEAK of the sine (tri=1000 -> opa=HI=255) so the first
      * timer tick continues smoothly from the card_look() value of
      * CARD_OPA_SELECTED. Starting at phase=0 (trough) would snap from 255
@@ -192,7 +189,7 @@ static void breath_stop(void)
 }
 
 static lv_obj_t * ui_pos_dots[POS_DOT_MAX];
-static uint32_t   g_pos_dot_cnt;
+static uint32_t g_pos_dot_cnt;
 
 /* Screen chrome: brand lockup (top-left: gradient accent bar + tracked-out
  * wordmark + spec tag) and the key-hint bar (bottom-right; the key glyphs
@@ -210,46 +207,51 @@ static lv_obj_t * ui_label_model;
  * background (same as the ESCREEN lockup top-left #6f9fe8 -> #c07098);
  * down bars are the dusty red #e07070 -> #902f2f.
  * Refreshed by a slow lv_timer. */
-#define NETREFRESH_MS     5000
-#define NET_MAX_ROWS      4
-#define NET_ROW_TEXT_MAX  96       /* per-entry text buffer (SSID · IP fits) */
+#define NETREFRESH_MS 5000
+#define NET_MAX_ROWS 4
+#define NET_ROW_TEXT_MAX 96 /* per-entry text buffer (SSID · IP fits) */
 
 /* Corner geometry (container 536x240): */
-#define NET_ICON_SIZE   18          /* glyph object size, canvas ink rows ~3-13 */
-#define NET_ICON_TOP    5           /* icon top offset; pushes the whole group
-                                     * (labels ride OUT_LEFT_MID on the icons)
-                                     * clear of the 5 px top divider bar */
-#define NET_GAP_TI      6           /* text-to-own-icon gap */
-#define NET_GAP_ENTRY   16          /* gap between the two entries (was 10;
-                                     * user asked for more air before the
-                                     * wired entry's accent bar) */
-#define NET_GAP_BAR     6           /* entry's accent bar to its label gap
-                                     * (same as the ESCREEN bar->wordmark) */
-#define NET_EDGE        8           /* right inset; mirrors the ESCREEN lockup's
-                                     * 8 px left inset, clears the bezel/housing
-                                     * overlap at the screen edge */
+#define NET_ICON_SIZE 18 /* glyph object size, canvas ink rows ~3-13 */
+#define NET_ICON_TOP                                                                                                   \
+    5                /* icon top offset; pushes the whole group                                                        \
+                      * (labels ride OUT_LEFT_MID on the icons)                                                        \
+                      * clear of the 5 px top divider bar */
+#define NET_GAP_TI 6 /* text-to-own-icon gap */
+#define NET_GAP_ENTRY                                                                                                  \
+    16 /* gap between the two entries (was 10;                                                                         \
+        * user asked for more air before the                                                                           \
+        * wired entry's accent bar) */
+#define NET_GAP_BAR                                                                                                    \
+    6 /* entry's accent bar to its label gap                                                                           \
+       * (same as the ESCREEN bar->wordmark) */
+#define NET_EDGE                                                                                                       \
+    8 /* right inset; mirrors the ESCREEN lockup's                                                                     \
+       * 8 px left inset, clears the bezel/housing                                                                     \
+       * overlap at the screen edge */
 
 /* Accent bar palettes: linked = the aurora-sampled azure->rose pair
  * (identical to the ESCREEN lockup bar); NIC present but not linked =
  * dusty red, staying in the same desaturated family. */
-#define NET_BAR_HOT       0x6f9fe8 /* linked: dusty azure (top)    */
-#define NET_BAR_DEEP      0xc07098 /* linked: dusty rose  (bottom) */
-#define NET_BAR_DOWN_HOT  0xe07070 /* down: dusty red     (top)    */
+#define NET_BAR_HOT 0x6f9fe8       /* linked: dusty azure (top)    */
+#define NET_BAR_DEEP 0xc07098      /* linked: dusty rose  (bottom) */
+#define NET_BAR_DOWN_HOT 0xe07070  /* down: dusty red     (top)    */
 #define NET_BAR_DOWN_DEEP 0x902f2f /* down: dark red      (bottom) */
 
-static lv_obj_t * ui_net_label_wifi;   /* "SSID · IP" */
-static lv_obj_t * ui_net_icon_wifi;    /* 3-arc wifi glyph / wifi_off when down */
-static lv_obj_t * ui_net_label_wired;  /* wired IP only */
-static lv_obj_t * ui_net_icon_wired;   /* globe glyph */
-static lv_obj_t * ui_net_bar_wifi;     /* accent bar leading the wifi entry */
-static lv_obj_t * ui_net_bar_wired;    /* accent bar leading the wired entry */
+static lv_obj_t * ui_net_label_wifi;  /* "SSID · IP" */
+static lv_obj_t * ui_net_icon_wifi;   /* 3-arc wifi glyph / wifi_off when down */
+static lv_obj_t * ui_net_label_wired; /* wired IP only */
+static lv_obj_t * ui_net_icon_wired;  /* globe glyph */
+static lv_obj_t * ui_net_bar_wifi;    /* accent bar leading the wifi entry */
+static lv_obj_t * ui_net_bar_wired;   /* accent bar leading the wired entry */
 
-typedef struct {
-    char     name[16];   /* kernel interface name (sort/lookup key) */
-    uint32_t ip;         /* network order, as returned by inet_ntop */
-    char     ip_str[24];
-    bool     wifi;       /* wireless interface (vs wired/usb-gadget) */
-    char     label[40];  /* displayed network name (SSID / NM name) */
+typedef struct
+{
+    char name[16]; /* kernel interface name (sort/lookup key) */
+    uint32_t ip;   /* network order, as returned by inet_ntop */
+    char ip_str[24];
+    bool wifi;      /* wireless interface (vs wired/usb-gadget) */
+    char label[40]; /* displayed network name (SSID / NM name) */
 } net_row_t;
 
 /* Interface-name heuristics for the icon: common wireless prefixes first,
@@ -257,11 +259,8 @@ typedef struct {
  * enx* MAC-named usb nics, ...). */
 static bool net_name_is_wifi(const char * n)
 {
-    return (strncmp(n, "wlan", 4) == 0) ||
-           (strncmp(n, "mlan", 4) == 0) ||
-           (strncmp(n, "mlw",  3) == 0) ||
-           (strncmp(n, "wl",   2) == 0) ||
-           (strncmp(n, "ath",  3) == 0);
+    return (strncmp(n, "wlan", 4) == 0) || (strncmp(n, "mlan", 4) == 0) || (strncmp(n, "mlw", 3) == 0) ||
+           (strncmp(n, "wl", 2) == 0) || (strncmp(n, "ath", 3) == 0);
 }
 
 /* An interface qualifies only when it has a real carrier link: IFF_UP and
@@ -276,13 +275,13 @@ static bool net_link_up(const char * ifname)
     lv_snprintf(path, sizeof(path), "/sys/class/net/%s/operstate", ifname);
     FILE * f = fopen(path, "r");
     if(f == NULL) {
-        return false;   /* no sysfs entry: treat as down */
+        return false; /* no sysfs entry: treat as down */
     }
     if(fgets(state, sizeof(state), f) != NULL) {
         state[strcspn(state, "\r\n")] = '\0';
     }
     fclose(f);
-    return(strcmp(state, "up") == 0 || strcmp(state, "dormant") == 0);
+    return (strcmp(state, "up") == 0 || strcmp(state, "dormant") == 0);
 }
 
 /* Physical-NIC presence scan (carrier-independent): /sys/class/net entries
@@ -291,7 +290,7 @@ static bool net_link_up(const char * ifname)
  * heuristic. Lets net_refresh distinguish "no such NIC" (the slot hides
  * entirely) from "NIC present, no carrier link" (slot shows the down state
  * with a red bar). */
-static void net_scan_hw(bool *wifi, bool *wired)
+static void net_scan_hw(bool * wifi, bool * wired)
 {
     *wifi  = false;
     *wired = false;
@@ -306,15 +305,14 @@ static void net_scan_hw(bool *wifi, bool *wired)
         if(de->d_name[0] == '.') {
             continue;
         }
-        lv_snprintf(path, sizeof(path), "/sys/class/net/%s/device",
-                    de->d_name);
+        lv_snprintf(path, sizeof(path), "/sys/class/net/%s/device", de->d_name);
         if(access(path, F_OK) != 0) {
-            continue;                       /* virtual interface */
+            continue; /* virtual interface */
         }
         if(net_name_is_wifi(de->d_name)) {
             *wifi = true;
         } else {
-            *wired = true;   /* eth/enp/usb/...: wired or usb-gadget nic */
+            *wired = true; /* eth/enp/usb/...: wired or usb-gadget nic */
         }
     }
     closedir(d);
@@ -323,7 +321,7 @@ static void net_scan_hw(bool *wifi, bool *wired)
 static int net_list_rows(net_row_t * rows, int max)
 {
     struct ifaddrs * ifa = NULL;
-    int n = 0;
+    int n                = 0;
 
     if(getifaddrs(&ifa) != 0) {
         return 0;
@@ -342,14 +340,14 @@ static int net_list_rows(net_row_t * rows, int max)
             continue;
         }
         /* Skip link-local APIPA (169.254.x.x): no useful connectivity. */
-        struct sockaddr_in * sa = (struct sockaddr_in *) cur->ifa_addr;
+        struct sockaddr_in * sa = (struct sockaddr_in *)cur->ifa_addr;
         if((ntohl(sa->sin_addr.s_addr) & 0xFFFF0000u) == 0xA9FE0000u) {
             continue;
         }
         net_row_t * r = &rows[n];
         strncpy(r->name, cur->ifa_name, sizeof(r->name) - 1);
         r->name[sizeof(r->name) - 1] = '\0';
-        r->ip = sa->sin_addr.s_addr;
+        r->ip                        = sa->sin_addr.s_addr;
         inet_ntop(AF_INET, &r->ip, r->ip_str, sizeof(r->ip_str));
         r->wifi = net_name_is_wifi(cur->ifa_name);
         n++;
@@ -359,8 +357,8 @@ static int net_list_rows(net_row_t * rows, int max)
     /* Sort: wifi entries FIRST (user order: wifi, then wired), same kind
      * keeps interface name as a stable tie-breaker. */
     for(int i = 1; i < n; i++) {
-        net_row_t key = rows[i];
-        int j = i - 1;
+        net_row_t key      = rows[i];
+        int j              = i - 1;
         bool row_after_key = false;
         while(j >= 0) {
             if(rows[j].wifi != key.wifi) {
@@ -390,40 +388,43 @@ static int net_list_rows(net_row_t * rows, int max)
 enum { NET_ICON_WIFI = 0, NET_ICON_ETH = 1, NET_ICON_OFF = 2 };
 
 static lv_image_dsc_t g_net_icon_eth = {
-    .header = {
-        .magic  = LV_IMAGE_HEADER_MAGIC,
-        .cf     = LV_COLOR_FORMAT_ARGB8888,
-        .flags  = 0,
-        .w      = NET_ICON_W,
-        .h      = NET_ICON_H,
-        .stride = NET_ICON_W * 4,
-    },
+    .header =
+        {
+            .magic  = LV_IMAGE_HEADER_MAGIC,
+            .cf     = LV_COLOR_FORMAT_ARGB8888,
+            .flags  = 0,
+            .w      = NET_ICON_W,
+            .h      = NET_ICON_H,
+            .stride = NET_ICON_W * 4,
+        },
     .data_size = sizeof(g_fluent_eth_argb),
-    .data      = (const uint8_t *) g_fluent_eth_argb,
+    .data      = (const uint8_t *)g_fluent_eth_argb,
 };
 static lv_image_dsc_t g_net_icon_wifi = {
-    .header = {
-        .magic  = LV_IMAGE_HEADER_MAGIC,
-        .cf     = LV_COLOR_FORMAT_ARGB8888,
-        .flags  = 0,
-        .w      = NET_ICON_W,
-        .h      = NET_ICON_H,
-        .stride = NET_ICON_W * 4,
-    },
+    .header =
+        {
+            .magic  = LV_IMAGE_HEADER_MAGIC,
+            .cf     = LV_COLOR_FORMAT_ARGB8888,
+            .flags  = 0,
+            .w      = NET_ICON_W,
+            .h      = NET_ICON_H,
+            .stride = NET_ICON_W * 4,
+        },
     .data_size = sizeof(g_fluent_wifi_argb),
-    .data      = (const uint8_t *) g_fluent_wifi_argb,
+    .data      = (const uint8_t *)g_fluent_wifi_argb,
 };
 static lv_image_dsc_t g_net_icon_off = {
-    .header = {
-        .magic  = LV_IMAGE_HEADER_MAGIC,
-        .cf     = LV_COLOR_FORMAT_ARGB8888,
-        .flags  = 0,
-        .w      = NET_ICON_W,
-        .h      = NET_ICON_H,
-        .stride = NET_ICON_W * 4,
-    },
+    .header =
+        {
+            .magic  = LV_IMAGE_HEADER_MAGIC,
+            .cf     = LV_COLOR_FORMAT_ARGB8888,
+            .flags  = 0,
+            .w      = NET_ICON_W,
+            .h      = NET_ICON_H,
+            .stride = NET_ICON_W * 4,
+        },
     .data_size = sizeof(g_fluent_wifi_off_argb),
-    .data      = (const uint8_t *) g_fluent_wifi_off_argb,
+    .data      = (const uint8_t *)g_fluent_wifi_off_argb,
 };
 
 /* Fetch the wifi SSID of an interface from NetworkManager (GENERAL.CONNECTION
@@ -439,9 +440,7 @@ static bool net_query_label(const char * ifname, char * out, size_t out_sz)
     FILE * f;
 
     out[0] = '\0';
-    lv_snprintf(cmd, sizeof(cmd),
-                "timeout 1 nmcli -g GENERAL.CONNECTION device show %s 2>/dev/null",
-                ifname);
+    lv_snprintf(cmd, sizeof(cmd), "timeout 1 nmcli -g GENERAL.CONNECTION device show %s 2>/dev/null", ifname);
     signal(SIGCHLD, SIG_IGN);
     f = popen(cmd, "r");
     if(f == NULL) {
@@ -511,12 +510,11 @@ static void net_refresh(void)
     /* "down" previews the NIC-present-but-not-linked red-bar state a real
      * unassociated wifi device hits (sim-only). */
     bool fake_down = (fake_ssid != NULL && strcmp(fake_ssid, "down") == 0);
-    if(!fake_down && n > 0 && n < NET_MAX_ROWS && fake_ssid != NULL &&
-       fake_ssid[0] != '\0' && fake_ssid[0] != '0') {
+    if(!fake_down && n > 0 && n < NET_MAX_ROWS && fake_ssid != NULL && fake_ssid[0] != '\0' && fake_ssid[0] != '0') {
         strncpy(rows[n].name, "wlan0", sizeof(rows[n].name) - 1);
         rows[n].name[sizeof(rows[n].name) - 1] = '\0';
-        rows[n].wifi = true;
-        rows[n].ip = 0;   /* display-only */
+        rows[n].wifi                           = true;
+        rows[n].ip                             = 0; /* display-only */
         strncpy(rows[n].ip_str, "10.8.0.21", sizeof(rows[n].ip_str) - 1);
         rows[n].ip_str[sizeof(rows[n].ip_str) - 1] = '\0';
         strncpy(rows[n].label, fake_ssid, sizeof(rows[n].label) - 1);
@@ -526,29 +524,25 @@ static void net_refresh(void)
 
     /* First wifi entry -> "SSID · IP" (SSID from NetworkManager, interface
      * name as fallback); first wired entry -> IP only. */
-    char wifi_txt[NET_ROW_TEXT_MAX] = "";
+    char wifi_txt[NET_ROW_TEXT_MAX]  = "";
     char wired_txt[NET_ROW_TEXT_MAX] = "";
     bool have_wifi = false, have_wired = false;
     for(int i = 0; i < n; i++) {
         if(rows[i].wifi) {
             if(have_wifi) {
-                continue;   /* one wifi entry shown */
+                continue; /* one wifi entry shown */
             }
             if(rows[i].label[0] == '\0') {
-                net_query_label(rows[i].name, rows[i].label,
-                                sizeof(rows[i].label));
+                net_query_label(rows[i].name, rows[i].label, sizeof(rows[i].label));
             }
-            const char * name =
-                rows[i].label[0] ? rows[i].label : rows[i].name;
-            lv_snprintf(wifi_txt, sizeof(wifi_txt), "%s · %s",
-                        name, rows[i].ip_str);
+            const char * name = rows[i].label[0] ? rows[i].label : rows[i].name;
+            lv_snprintf(wifi_txt, sizeof(wifi_txt), "%s · %s", name, rows[i].ip_str);
             have_wifi = true;
         } else {
             if(have_wired) {
-                continue;   /* one wired entry shown */
+                continue; /* one wired entry shown */
             }
-            lv_snprintf(wired_txt, sizeof(wired_txt), "%s",
-                        rows[i].ip_str);
+            lv_snprintf(wired_txt, sizeof(wired_txt), "%s", rows[i].ip_str);
             have_wired = true;
         }
     }
@@ -559,72 +553,58 @@ static void net_refresh(void)
     if(fake_down) {
         hw_wifi = true;
     }
-    bool wifi_shown  = have_wifi  || hw_wifi;
+    bool wifi_shown  = have_wifi || hw_wifi;
     bool wired_shown = have_wired || hw_wired;
 
-    net_toggle(ui_net_label_wifi,  have_wifi);
-    net_toggle(ui_net_icon_wifi,   wifi_shown);
-    net_toggle(ui_net_bar_wifi,    wifi_shown);
+    net_toggle(ui_net_label_wifi, have_wifi);
+    net_toggle(ui_net_icon_wifi, wifi_shown);
+    net_toggle(ui_net_bar_wifi, wifi_shown);
     net_toggle(ui_net_label_wired, have_wired);
-    net_toggle(ui_net_icon_wired,  wired_shown);
-    net_toggle(ui_net_bar_wired,   wired_shown);
+    net_toggle(ui_net_icon_wired, wired_shown);
+    net_toggle(ui_net_bar_wired, wired_shown);
     if(!wifi_shown && !wired_shown) {
-        return;   /* no NIC hardware present: corner stays empty */
+        return; /* no NIC hardware present: corner stays empty */
     }
     /* Unlinked wifi side swaps to the struck-through glyph. */
-    lv_image_set_src(ui_net_icon_wifi,
-                     have_wifi ? &g_net_icon_wifi : &g_net_icon_off);
+    lv_image_set_src(ui_net_icon_wifi, have_wifi ? &g_net_icon_wifi : &g_net_icon_off);
 
     /* Right-anchored chain, wired entry rightmost; every entry reads
      * [bar] [label] [glyph], down entries have no label so their bar
      * anchors to the glyph instead. */
     if(wired_shown) {
-        lv_obj_align(ui_net_icon_wired, LV_ALIGN_TOP_RIGHT,
-                     -NET_EDGE, NET_ICON_TOP);
+        lv_obj_align(ui_net_icon_wired, LV_ALIGN_TOP_RIGHT, -NET_EDGE, NET_ICON_TOP);
         if(have_wired) {
             lv_label_set_text(ui_net_label_wired, wired_txt);
-            lv_obj_align_to(ui_net_label_wired, ui_net_icon_wired,
-                            LV_ALIGN_OUT_LEFT_MID, -NET_GAP_TI, 0);
+            lv_obj_align_to(ui_net_label_wired, ui_net_icon_wired, LV_ALIGN_OUT_LEFT_MID, -NET_GAP_TI, 0);
             net_bar_set(ui_net_bar_wired, NET_BAR_HOT, NET_BAR_DEEP);
-            lv_obj_align_to(ui_net_bar_wired, ui_net_label_wired,
-                            LV_ALIGN_OUT_LEFT_MID, -NET_GAP_BAR, 0);
+            lv_obj_align_to(ui_net_bar_wired, ui_net_label_wired, LV_ALIGN_OUT_LEFT_MID, -NET_GAP_BAR, 0);
         } else {
-            net_bar_set(ui_net_bar_wired,
-                        NET_BAR_DOWN_HOT, NET_BAR_DOWN_DEEP);
-            lv_obj_align_to(ui_net_bar_wired, ui_net_icon_wired,
-                            LV_ALIGN_OUT_LEFT_MID, -NET_GAP_TI, 0);
+            net_bar_set(ui_net_bar_wired, NET_BAR_DOWN_HOT, NET_BAR_DOWN_DEEP);
+            lv_obj_align_to(ui_net_bar_wired, ui_net_icon_wired, LV_ALIGN_OUT_LEFT_MID, -NET_GAP_TI, 0);
         }
     }
     if(wifi_shown) {
         if(wired_shown) {
-            lv_obj_t * anchor = have_wired
-                ? (lv_obj_t *) ui_net_label_wired
-                : (lv_obj_t *) ui_net_bar_wired;
-            lv_obj_align_to(ui_net_icon_wifi, anchor,
-                            LV_ALIGN_OUT_LEFT_MID, -NET_GAP_ENTRY, 0);
+            lv_obj_t * anchor = have_wired ? (lv_obj_t *)ui_net_label_wired : (lv_obj_t *)ui_net_bar_wired;
+            lv_obj_align_to(ui_net_icon_wifi, anchor, LV_ALIGN_OUT_LEFT_MID, -NET_GAP_ENTRY, 0);
         } else {
-            lv_obj_align(ui_net_icon_wifi, LV_ALIGN_TOP_RIGHT,
-                         -NET_EDGE, NET_ICON_TOP);
+            lv_obj_align(ui_net_icon_wifi, LV_ALIGN_TOP_RIGHT, -NET_EDGE, NET_ICON_TOP);
         }
         if(have_wifi) {
             lv_label_set_text(ui_net_label_wifi, wifi_txt);
-            lv_obj_align_to(ui_net_label_wifi, ui_net_icon_wifi,
-                            LV_ALIGN_OUT_LEFT_MID, -NET_GAP_TI, 0);
+            lv_obj_align_to(ui_net_label_wifi, ui_net_icon_wifi, LV_ALIGN_OUT_LEFT_MID, -NET_GAP_TI, 0);
             net_bar_set(ui_net_bar_wifi, NET_BAR_HOT, NET_BAR_DEEP);
-            lv_obj_align_to(ui_net_bar_wifi, ui_net_label_wifi,
-                            LV_ALIGN_OUT_LEFT_MID, -NET_GAP_BAR, 0);
+            lv_obj_align_to(ui_net_bar_wifi, ui_net_label_wifi, LV_ALIGN_OUT_LEFT_MID, -NET_GAP_BAR, 0);
         } else {
-            net_bar_set(ui_net_bar_wifi,
-                        NET_BAR_DOWN_HOT, NET_BAR_DOWN_DEEP);
-            lv_obj_align_to(ui_net_bar_wifi, ui_net_icon_wifi,
-                            LV_ALIGN_OUT_LEFT_MID, -NET_GAP_TI, 0);
+            net_bar_set(ui_net_bar_wifi, NET_BAR_DOWN_HOT, NET_BAR_DOWN_DEEP);
+            lv_obj_align_to(ui_net_bar_wifi, ui_net_icon_wifi, LV_ALIGN_OUT_LEFT_MID, -NET_GAP_TI, 0);
         }
     }
 }
 
 static void net_timer_cb(lv_timer_t * t)
 {
-    (void) t;
+    (void)t;
     net_refresh();
 }
 
@@ -675,17 +655,16 @@ static void name_anim_exec(void * var, int32_t v)
     int32_t p = v * 1000 / NAME_ANIM_MS;
     if(p > 1000) p = 1000;
 
-    int32_t opa;   /* thousandths */
+    int32_t opa; /* thousandths */
     int32_t y_ofs;
 
     if(p <= 500) {
-        opa   = 1000 - p * 2;                 /* 1000 -> 0 */
-        y_ofs = p * NAME_ANIM_SINK / 500;     /* 0 -> 6   */
-    }
-    else {
+        opa   = 1000 - p * 2;             /* 1000 -> 0 */
+        y_ofs = p * NAME_ANIM_SINK / 500; /* 0 -> 6   */
+    } else {
         int32_t q = p - 500;
-        opa   = q * 2;                        /* 0 -> 1000 */
-        y_ofs = NAME_ANIM_SINK - q * NAME_ANIM_SINK / 500;
+        opa       = q * 2; /* 0 -> 1000 */
+        y_ofs     = NAME_ANIM_SINK - q * NAME_ANIM_SINK / 500;
 
         /* swap exactly once, at the invisible midpoint */
         if(g_name_pending != NULL) {
@@ -742,17 +721,17 @@ static void app_name_switch(const char * text)
 struct sel_anim_ctx
 {
     lv_obj_t * row;
-    lv_obj_t * from_btn;   /* previous selection -> neighbor look */
-    lv_obj_t * to_btn;     /* new selection      -> selected look */
-    int32_t   scroll_from;
-    int32_t   scroll_to;
+    lv_obj_t * from_btn; /* previous selection -> neighbor look */
+    lv_obj_t * to_btn;   /* new selection      -> selected look */
+    int32_t scroll_from;
+    int32_t scroll_to;
 };
 static struct sel_anim_ctx g_sel;
 
 static void card_look(lv_obj_t * btn, bool selected)
 {
     int32_t scale = selected ? CARD_SCALE_SELECTED : CARD_SCALE_NEIGHBOR;
-    lv_opa_t opa  = selected ? CARD_OPA_SELECTED   : CARD_OPA_NEIGHBOR;
+    lv_opa_t opa  = selected ? CARD_OPA_SELECTED : CARD_OPA_NEIGHBOR;
 
     /* Scale around the card's own center: LVGL's default transform pivot is
      * the TOP-LEFT corner, which would leave a scaled-down neighbor card
@@ -816,45 +795,40 @@ static int32_t scroll_centering(lv_obj_t * row, lv_obj_t * btn)
     return btn_c - lv_obj_get_width(row) / 2;
 }
 
-static void press_anim_exec(void * var, int32_t v);  /* fwd decl: used in selection_start */
+static void press_anim_exec(void * var, int32_t v); /* fwd decl: used in selection_start */
 
 static void sel_anim_exec(void * var, int32_t v)
 {
     struct sel_anim_ctx * c = var;
-    int32_t p = v * 1000 / SEL_MS_MOVE;
+    int32_t p               = v * 1000 / SEL_MS_MOVE;
     if(p > 1000) p = 1000;
 
     /* ease-out cubic 1 - (1-p)^3, p scaled to 0..1000 */
     int32_t q = 1000 - p;
     int32_t e = 1000 - (q * q * q) / 1000000;
 
-    lv_obj_scroll_to_x(c->row,
-                       c->scroll_from + (c->scroll_to - c->scroll_from) * e / 1000,
-                       LV_ANIM_OFF);
+    lv_obj_scroll_to_x(c->row, c->scroll_from + (c->scroll_to - c->scroll_from) * e / 1000, LV_ANIM_OFF);
 
     if(c->from_btn != NULL) {
-        int32_t s = CARD_SCALE_SELECTED +
-                    (CARD_SCALE_NEIGHBOR - CARD_SCALE_SELECTED) * e / 1000;
+        int32_t s = CARD_SCALE_SELECTED + (CARD_SCALE_NEIGHBOR - CARD_SCALE_SELECTED) * e / 1000;
         lv_obj_set_style_transform_scale_x(c->from_btn, s, 0);
         lv_obj_set_style_transform_scale_y(c->from_btn, s, 0);
-        lv_obj_set_style_opa(c->from_btn,
-                             (lv_opa_t)(CARD_OPA_SELECTED +
-                             ((int32_t)CARD_OPA_NEIGHBOR - CARD_OPA_SELECTED) * e / 1000), 0);
+        lv_obj_set_style_opa(
+            c->from_btn, (lv_opa_t)(CARD_OPA_SELECTED + ((int32_t)CARD_OPA_NEIGHBOR - CARD_OPA_SELECTED) * e / 1000),
+            0);
     }
     if(c->to_btn != NULL) {
-        int32_t s = CARD_SCALE_NEIGHBOR +
-                    (CARD_SCALE_SELECTED - CARD_SCALE_NEIGHBOR) * e / 1000;
+        int32_t s = CARD_SCALE_NEIGHBOR + (CARD_SCALE_SELECTED - CARD_SCALE_NEIGHBOR) * e / 1000;
         lv_obj_set_style_transform_scale_x(c->to_btn, s, 0);
         lv_obj_set_style_transform_scale_y(c->to_btn, s, 0);
-        lv_obj_set_style_opa(c->to_btn,
-                             (lv_opa_t)(CARD_OPA_NEIGHBOR +
-                             ((int32_t)CARD_OPA_SELECTED - CARD_OPA_NEIGHBOR) * e / 1000), 0);
+        lv_obj_set_style_opa(
+            c->to_btn, (lv_opa_t)(CARD_OPA_NEIGHBOR + ((int32_t)CARD_OPA_SELECTED - CARD_OPA_NEIGHBOR) * e / 1000), 0);
     }
 
     if(p >= 1000) {
         /* snapped endpoints */
         if(c->from_btn != NULL) card_look(c->from_btn, false);
-        if(c->to_btn != NULL)   card_look(c->to_btn, true);
+        if(c->to_btn != NULL) card_look(c->to_btn, true);
         /* Selection settled: start the breathing pulse on the new card.
          * Stopping happens at the next selection_start(), so the old card's
          * breath is cleaned up before its snap-back card_look(). */
@@ -1007,10 +981,10 @@ static lv_obj_t * create_video_background(void)
  * scrims: after the background, before the corner widgets. */
 static lv_obj_t * create_focus_band(void)
 {
-    const int w     = lv_disp_get_hor_res(lv_disp_get_default());
-    const int half  = 55;            /* total band 110 px */
-    const int top_y = 58;            /* card row spans y=51..187 */
-    const uint8_t peak = 90;         /* opacity at the centre seam (~35 %) */
+    const int w        = lv_disp_get_hor_res(lv_disp_get_default());
+    const int half     = 55; /* total band 110 px */
+    const int top_y    = 58; /* card row spans y=51..187 */
+    const uint8_t peak = 90; /* opacity at the centre seam (~35 %) */
 
     lv_obj_t * up = lv_obj_create(ui_container);
     lv_obj_remove_style_all(up);
@@ -1217,7 +1191,7 @@ static void apps_event_cb(lv_event_t * event)
 
     if(code == LV_EVENT_FOCUSED) {
         lv_obj_t * btn = lv_event_get_current_target(event);
-        if(!menu_ui_ready) return;   /* registration-time auto-focus, see above */
+        if(!menu_ui_ready) return; /* registration-time auto-focus, see above */
 
         /* One timeline drives the row scroll and both cards' scale/opacity
          * (see selection_start); the app name runs its own matching fade
@@ -1276,11 +1250,10 @@ static void apps_event_cb(lv_event_t * event)
         lv_snprintf(global_config.current, sizeof(global_config.current), "%s", app->id);
         save_menu_config(&global_config);
 
-#if (defined(PC_SIM) && PC_SIM)
+#if(defined(PC_SIM) && PC_SIM)
         /* PC simulator: no app processes exist - only remember the
          * selection instead of suspending and handing over via D-Bus. */
-        printf("sim: app \"%s\" (%s) selected - handover skipped on the PC simulator\n",
-               app->name, app->id);
+        printf("sim: app \"%s\" (%s) selected - handover skipped on the PC simulator\n", app->name, app->id);
         fflush(stdout);
 #else
         char dbus_name[128] = {0};
@@ -1347,9 +1320,9 @@ static void apps_register(const struct pgs_app_item * item)
         return;
     }
 
-    app->id       = strdup(item->id);
-    app->name     = strdup(item->meta.name);
-    app->path     = strdup(item->path);
+    app->id   = strdup(item->id);
+    app->name = strdup(item->meta.name);
+    app->path = strdup(item->path);
     /* Subtitle: "author · version" - load_app_meta() guarantees both fields
      * are non-empty, so the combined string always renders. */
     {
@@ -1451,8 +1424,7 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
      * a solid core after the bezel overlap; the bottom one is inset by its
      * own height so all rows stay on screen. */
     char divider_name[64];
-    lv_snprintf(divider_name, sizeof(divider_name), "divider_%d.png",
-                lv_disp_get_hor_res(lv_disp_get_default()));
+    lv_snprintf(divider_name, sizeof(divider_name), "divider_%d.png", lv_disp_get_hor_res(lv_disp_get_default()));
     create_menu_image(divider_name, 0, 0);
     create_menu_image(divider_name, 0, screen_h - PGS_DIVIDER_HEIGHT);
 
@@ -1517,7 +1489,7 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     lv_obj_set_size(accent, 3, 16);
     lv_obj_set_pos(accent, 8, 5);
     lv_obj_set_style_radius(accent, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(accent, lv_color_hex(0x6f9fe8), 0);   /* dusty azure top */
+    lv_obj_set_style_bg_color(accent, lv_color_hex(0x6f9fe8), 0);      /* dusty azure top */
     lv_obj_set_style_bg_grad_color(accent, lv_color_hex(0xc07098), 0); /* dusty rose bottom */
     lv_obj_set_style_bg_grad_dir(accent, LV_GRAD_DIR_VER, 0);
     lv_obj_set_style_bg_opa(accent, LV_OPA_90, 0);
@@ -1553,8 +1525,7 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     lv_obj_update_layout(ui_container);
     lv_obj_set_x(spec, lv_obj_get_x(ui_label_model) + lv_obj_get_width(ui_label_model) + 12);
     lv_obj_set_y(spec, lv_obj_get_y(ui_label_model));
-    lv_obj_set_y(accent, lv_obj_get_y(ui_label_model) +
-                      (lv_obj_get_height(ui_label_model) - 16) / 2);
+    lv_obj_set_y(accent, lv_obj_get_y(ui_label_model) + (lv_obj_get_height(ui_label_model) - 16) / 2);
 
     /* Key-hint bar, bottom-right corner: "< > 切换  Enter 启动". Items are
      * laid out right-to-left as flat children of the container (this lvgl
@@ -1570,31 +1541,32 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
      * via D-Bus) launches. All keycaps are regular table entries - an earlier
      * version appended the return keycap after the loop on a stale cursor,
      * which collided with the "切换" caption. */
-    struct hint_item {  /* kind: 0 = keycap + text (glyph or "Enter"), 2 = plain text/gap */
-        int      kind;
+    struct hint_item
+    { /* kind: 0 = keycap + text (glyph or "Enter"), 2 = plain text/gap */
+        int kind;
         const char * txt;
-        int32_t  w;   /* slot width; CJK glyph 14 px at 14 px font */
+        int32_t w; /* slot width; CJK glyph 14 px at 14 px font */
     };
     static const struct hint_item hint_items[] = {
-        { 0, "<", 13 },                             /* keycap  LEFT  */
-        { 0, ">", 13 },                             /* keycap  RIGHT */
-        { 2, "\xE5\x88\x87\xE6\x8D\xA2", 30 },      /* 切换 (switch)    */
-        { 2, NULL, 12 },                            /* group gap */
-        { 0, "Enter", 44 },                         /* keycap  ENTER text */
-        { 2, "\xE5\x90\xAF\xE5\x8A\xA8", 30 },      /* 启动 (launch)  */
+        {0, "<", 13},                        /* keycap  LEFT  */
+        {0, ">", 13},                        /* keycap  RIGHT */
+        {2, "\xE5\x88\x87\xE6\x8D\xA2", 30}, /* 切换 (switch)    */
+        {2, NULL, 12},                       /* group gap */
+        {0, "Enter", 44},                    /* keycap  ENTER text */
+        {2, "\xE5\x90\xAF\xE5\x8A\xA8", 30}, /* 启动 (launch)  */
     };
-    const int n_hint_items = (int) (sizeof(hint_items) / sizeof(hint_items[0]));
-    const int32_t hint_gap = 2;      /* between neighbouring slots */
-    const int32_t hint_y  = 240 - 10 - 18;  /* 18 px tall slots, 10 px bottom margin */
-    int32_t hx = 536 - 10;           /* right edge with 10 px margin */
-    for (int hi = n_hint_items - 1; hi >= 0; hi--) {
+    const int n_hint_items = (int)(sizeof(hint_items) / sizeof(hint_items[0]));
+    const int32_t hint_gap = 2;             /* between neighbouring slots */
+    const int32_t hint_y   = 240 - 10 - 18; /* 18 px tall slots, 10 px bottom margin */
+    int32_t hx             = 536 - 10;      /* right edge with 10 px margin */
+    for(int hi = n_hint_items - 1; hi >= 0; hi--) {
         int32_t w = hint_items[hi].w;
-        if (hint_items[hi].kind == 2) {
+        if(hint_items[hi].kind == 2) {
             /* Plain text or group gap. Place first, then advance the cursor,
              * so every item consumes exactly its own slot and neighbours
              * never overlap (the previous early-subtract made the '<'/'>'
              * caps land on top of the 切换 text). */
-            if (hint_items[hi].txt) {
+            if(hint_items[hi].txt) {
                 lv_obj_t * t = lv_label_create(ui_container);
                 lv_label_set_text(t, hint_items[hi].txt);
                 lv_obj_set_size(t, w, 18);
@@ -1665,7 +1637,7 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
 
     lv_obj_t * ni = lv_image_create(ui_container);
     lv_obj_set_size(ni, NET_ICON_SIZE, NET_ICON_SIZE);
-    lv_image_set_scale(ni, 256);              /* source is 18px: 1:1 */
+    lv_image_set_scale(ni, 256); /* source is 18px: 1:1 */
     lv_image_set_src(ni, &g_net_icon_eth);
     lv_obj_clear_flag(ni, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(ni, LV_OBJ_FLAG_HIDDEN);
@@ -1684,12 +1656,11 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
      * status line shares one design language with the brand corner. The
      * wifi entry and the wired entry each lead their own bar; x anchors
      * are driven by net_refresh (left of each visible entry's label). */
-    ui_net_bar_wifi = create_net_accent_bar(ui_container);
+    ui_net_bar_wifi  = create_net_accent_bar(ui_container);
     ui_net_bar_wired = create_net_accent_bar(ui_container);
 
-    net_refresh();   /* fills entries, lays out the chain */
+    net_refresh(); /* fills entries, lays out the chain */
     lv_timer_create(net_timer_cb, NETREFRESH_MS, NULL);
-
 
     ui_container_apps = lv_obj_create(ui_container);
     lv_obj_set_width(ui_container_apps, 536);
@@ -1794,15 +1765,14 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     /* Center the initial selection (scroll_to_view() would only scroll it
      * into view, not to the middle of the row). */
     lv_obj_update_layout(ui_container_apps);
-    lv_obj_scroll_to_x(ui_container_apps,
-                       scroll_centering(ui_container_apps, mid_btn), LV_ANIM_OFF);
+    lv_obj_scroll_to_x(ui_container_apps, scroll_centering(ui_container_apps, mid_btn), LV_ANIM_OFF);
 
     /* Put the keyboard focus on the initial selection (the FOCUSED event is
      * ignored while menu_ui_ready is still false), then settle the visuals
      * into the selected look - no transition. */
     lv_group_focus_obj(mid_btn);
     card_look(mid_btn, true);
-    g_sel.to_btn = mid_btn;
+    g_sel.to_btn  = mid_btn;
     menu_ui_ready = true;
     pos_dots_update(mid_btn_index);
 

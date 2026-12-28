@@ -47,11 +47,11 @@ static void follow_focus(settings_apps_t * s)
 
 void apps_open_list(settings_apps_t * s, bool available)
 {
-    bool restore    = s->screen == APPS_HOME;
-    s->screen       = APPS_LIST;
+    bool restore     = s->screen == APPS_HOME;
+    s->screen        = APPS_LIST;
     s->source_notice = NULL;
-    s->browsing_new = available;
-    s->home_index   = available ? HOME_AVAILABLE : HOME_INSTALLED;
+    s->browsing_new  = available;
+    s->home_index    = available ? HOME_AVAILABLE : HOME_INSTALLED;
     if(restore && *s->previous_id[available]) {
         for(int i = 0; i < s->catalog.count; i++)
             if(apps_matches(s, i) && !strcmp(s->catalog.items[i].id, s->previous_id[available])) {

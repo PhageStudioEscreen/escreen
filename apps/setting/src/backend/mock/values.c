@@ -12,33 +12,33 @@ extern const bt_backend_t mock_bluetooth_backend;
 extern const wifi_backend_t mock_wifi_backend;
 
 static const settings_data_t defaults = {.values = {
-                                             [KEY_USB_ENABLED]           = {.number = 1},
-                                             [KEY_USB_STATUS]            = {.text = "已连接"},
-                                             [KEY_USB_TETHERING]         = {.number = 1},
-                                             [KEY_USB_MTP]               = {.number = 0},
-                                             [KEY_USB_ADB]               = {.number = 1},
-                                             [KEY_DISPLAY_BRIGHTNESS]    = {.number = 65},
-                                             [KEY_DISPLAY_DIM]           = {.number = 3},
-                                             [KEY_DISPLAY_TIMEOUT]       = {.number = 1},
-                                             [KEY_DISPLAY_DIM_LEVEL]     = {.number = 20},
-                                             [KEY_SOUND_VOLUME]          = {.number = 45},
-                                             [KEY_SOUND_MUTE]            = {.number = 0},
-                                             [KEY_SOUND_KEYS]            = {.number = 0},
-                                             [KEY_SOUND_SYSTEM]          = {.number = 1},
-                                             [KEY_MIC_INPUT]             = {.number = MIC_NONE},
-                                             [KEY_MIC_MUTE]              = {.number = 0},
-                                             [KEY_DEVICE_LABEL]          = {.text = "ESCREEN  1.91\""},
-                                             [KEY_BATTERY_WARNING]       = {.number = 2},
-                                             [KEY_BATTERY_SAVER]         = {.number = 0},
-                                             [KEY_MORE_ABOUT]            = {.text = "EScreen 191"},
-                                             [KEY_ABOUT_MODEL]           = {.text = "EScreen 1.91\""},
-                                             [KEY_ABOUT_PROCESSOR]       = {.text = "RK3506"},
-                                             [KEY_ABOUT_MEMORY]          = {.text = "128 MB"},
-                                             [KEY_ABOUT_KERNEL]          = {.text = "6.1.99"},
-                                             [KEY_LANGUAGE_LOCALE]       = {.number = 0},
-                                             [KEY_LANGUAGE_AUTO_TIME]    = {.number = 1},
-                                             [KEY_LANGUAGE_TIMEZONE]     = {.number = 0},
-                                             [KEY_LANGUAGE_FORMAT]       = {.number = 1},
+                                             [KEY_USB_ENABLED]        = {.number = 1},
+                                             [KEY_USB_STATUS]         = {.text = "已连接"},
+                                             [KEY_USB_TETHERING]      = {.number = 1},
+                                             [KEY_USB_MTP]            = {.number = 0},
+                                             [KEY_USB_ADB]            = {.number = 1},
+                                             [KEY_DISPLAY_BRIGHTNESS] = {.number = 65},
+                                             [KEY_DISPLAY_DIM]        = {.number = 3},
+                                             [KEY_DISPLAY_TIMEOUT]    = {.number = 1},
+                                             [KEY_DISPLAY_DIM_LEVEL]  = {.number = 20},
+                                             [KEY_SOUND_VOLUME]       = {.number = 45},
+                                             [KEY_SOUND_MUTE]         = {.number = 0},
+                                             [KEY_SOUND_KEYS]         = {.number = 0},
+                                             [KEY_SOUND_SYSTEM]       = {.number = 1},
+                                             [KEY_MIC_INPUT]          = {.number = MIC_NONE},
+                                             [KEY_MIC_MUTE]           = {.number = 0},
+                                             [KEY_DEVICE_LABEL]       = {.text = "ESCREEN  1.91\""},
+                                             [KEY_BATTERY_WARNING]    = {.number = 2},
+                                             [KEY_BATTERY_SAVER]      = {.number = 0},
+                                             [KEY_MORE_ABOUT]         = {.text = "EScreen 191"},
+                                             [KEY_ABOUT_MODEL]        = {.text = "EScreen 1.91\""},
+                                             [KEY_ABOUT_PROCESSOR]    = {.text = "RK3506"},
+                                             [KEY_ABOUT_MEMORY]       = {.text = "128 MB"},
+                                             [KEY_ABOUT_KERNEL]       = {.text = "6.1.99"},
+                                             [KEY_LANGUAGE_LOCALE]    = {.number = 0},
+                                             [KEY_LANGUAGE_AUTO_TIME] = {.number = 1},
+                                             [KEY_LANGUAGE_TIMEZONE]  = {.number = 0},
+                                             [KEY_LANGUAGE_FORMAT]    = {.number = 1},
                                          }};
 
 static bool level(const cJSON * value, int min, int max, int step)
@@ -125,11 +125,11 @@ static bool save_battery(setting_id_t key, uint8_t value)
 
 static void load_battery(settings_data_t * data)
 {
-#if (defined(PC_SIM) && PC_SIM) || defined(PGS_SETTING_TESTS_ONLY)
-    data->values[KEY_BATTERY_LEVEL].number = 78;
+#if(defined(PC_SIM) && PC_SIM) || defined(PGS_SETTING_TESTS_ONLY)
+    data->values[KEY_BATTERY_LEVEL].number    = 78;
     data->values[KEY_BATTERY_CHARGING].number = CHARGE_ACTIVE;
-    data->battery = (battery_readings_t){
-        .level_reported = true, .millivolts = 4012, .temperature_reported = true, .deci_celsius = 286};
+    data->battery                             = (battery_readings_t){
+                                    .level_reported = true, .millivolts = 4012, .temperature_reported = true, .deci_celsius = 286};
 #else
     /* No meter provider on the board yet. Never present sample telemetry as live. */
     data->values[KEY_BATTERY_CHARGING].number = CHARGE_UNKNOWN;

@@ -14,20 +14,18 @@ static lv_group_t * gback;
 
 static void main_key_cb(uint32_t keycode)
 {
-    switch (keycode) {
+    switch(keycode) {
         case LV_KEY_ESC:
             lv_indev_set_group(pgs_get_keyboard(), gback);
             pgs_backlist_hidden(false, false);
             break;
-        default:
-            flappybird_app_handle_key(keycode);
-            break;
+        default: flappybird_app_handle_key(keycode); break;
     }
 }
 
 static void back_key_cb(uint32_t keycode)
 {
-    if (keycode == LV_KEY_ESC) {
+    if(keycode == LV_KEY_ESC) {
         lv_indev_set_group(pgs_get_keyboard(), gmain);
         pgs_backlist_hidden(true, false);
     }
@@ -55,15 +53,15 @@ int main(void)
 
     pgs_startup_ready(gmain, PGS_TRANSITION_MS);
 
-    while (1) {
+    while(1) {
         uint32_t wait_ms;
 
         flappybird_app_update();
         wait_ms = lv_timer_handler();
-        if (wait_ms < 1U) {
+        if(wait_ms < 1U) {
             wait_ms = 1U;
         }
-        if (wait_ms > 5U) {
+        if(wait_ms > 5U) {
             wait_ms = 5U;
         }
         sleep_ms(wait_ms);

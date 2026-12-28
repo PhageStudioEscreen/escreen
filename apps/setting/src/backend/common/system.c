@@ -1,6 +1,7 @@
 #include "system.h"
 
-#if defined(PGS_SETTING_DEVICE_POWER) && PGS_SETTING_DEVICE_POWER && !defined(PC_SIM) && !defined(PGS_SETTING_TESTS_ONLY)
+#if defined(PGS_SETTING_DEVICE_POWER) && PGS_SETTING_DEVICE_POWER && !defined(PC_SIM) &&                               \
+    !defined(PGS_SETTING_TESTS_ONLY)
 #include <errno.h>
 #include <spawn.h>
 #include <sys/wait.h>
