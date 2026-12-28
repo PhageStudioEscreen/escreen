@@ -74,7 +74,7 @@ int main(int argc, char ** argv)
      * A slow build has already paid the minimum time before ready(). */
     bool slow = !strcmp(argv[1], "fallback");
     if(slow) {
-        usleep(1900000);
+        usleep(900000);
         pgs_startup_step();
     }
     uint32_t ready = lv_tick_get();
@@ -83,7 +83,7 @@ int main(int argc, char ** argv)
     if(slow) {
         assert(lv_tick_elaps(ready) >= 100 && lv_tick_elaps(ready) < 600);
     } else {
-        assert(lv_tick_elaps(first_frame) >= 1999 && lv_tick_elaps(first_frame) < 2400);
+        assert(lv_tick_elaps(first_frame) >= 999 && lv_tick_elaps(first_frame) < 1400);
         assert(frames > before + 10);
     }
     assert(lv_indev_get_group(pgs_get_keyboard()) == group);

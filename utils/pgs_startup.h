@@ -15,6 +15,6 @@ void pgs_startup_prepare(void (*work)(void *), void * context);
 void pgs_startup_step(void);
 
 /* Signal that the first page is built. Keep animating until the logo has
- * been visible for at least 2 s, then fade into the page and enable input.
+ * been visible for at least 1 s, then fade into the page and enable input.
  * The menu uses its own transition and never enters this startup flow. */
 void pgs_startup_ready(lv_group_t * group, uint32_t fade_ms);

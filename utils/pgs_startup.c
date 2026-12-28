@@ -14,7 +14,7 @@ static const lv_image_dsc_t * divider;
 static uint32_t first_frame;
 static uint32_t last_frame;
 
-enum { MIN_VISIBLE_MS = 2000 };
+enum { MIN_VISIBLE_MS = 1000 };
 enum { DOTS = 5, DOT_PITCH = PGS_DOT_SIZE + PGS_DOT_GAP, SWEEP = (DOTS - 1) * 100 };
 
 static void release_image(const lv_image_dsc_t ** image)
