@@ -21,7 +21,7 @@ static void network_marks(lv_event_t * event)
     arc.start_angle = 227;
     arc.end_angle   = 313;
     arc.width       = 3;
-    int bars        = net->dbm >= -55 ? 3 : net->dbm >= -70 ? 2 : 1;
+    int bars        = !net->dbm ? 0 : net->dbm >= -55 ? 3 : net->dbm >= -70 ? 2 : 1;
     for(int i = 0; i < 3; i++) {
         arc.radius = 5 + 4 * i;
         arc.color  = id == setting_ui.model.wifi.state.connected ? lv_color_hex(bands[i]) : ink;
