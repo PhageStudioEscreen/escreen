@@ -371,7 +371,7 @@ def run(args):
     runtime = None
     declaration = ROOT / "cmake/pgs-runtime.cmake"
     if not args.root and declaration.is_file():
-        match = re.search(r'(?m)^\s*set\(PGS_CORE_VERSION\s+"([0-9.]+)"', declaration.read_text())
+        match = re.search(r'(?m)^\s*set\(PGS_CORE_VERSION\s+"([0-9.]+(?:-dev)?)"', declaration.read_text())
         check(match, "APP-03", "无法识别 cmake/pgs-runtime.cmake 中的 PGS_CORE_VERSION")
         runtime = match[1]
     for app in apps:

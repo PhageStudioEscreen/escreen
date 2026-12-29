@@ -204,6 +204,11 @@ class HostCommands(unittest.TestCase):
                 self.assertNotIn("devices.list", self.calls())
         self.configure(scope="deploy", deployment=dict(row, internal="PRIVATE_DIAGNOSTIC"))
         self.assertEqual(self.run_cli(*args)["result"]["deployment"], row)
+        plan["risks"] = ["switch_app"]
+        self.configure(scope="deploy", deployment=row)
+        self.assertEqual(self.run_cli(*args)["result"]["deployment"], row)
+        self.configure(scope="deploy", deployment=dict(row, plan=dict(plan, pick="rollback:clock"), verified="installed"))
+        self.run_cli(*args, error="BAD_REPLY")
 
     def test_deployment_list_filters_internal_fields_and_checks_each_item(self):
         item = dict(pick="launch:clock", app="clock", name="Clock", version="1.0.0", source="builtin")

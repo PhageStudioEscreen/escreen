@@ -35,7 +35,11 @@
 | --- | --- | --- |
 | A4.1 / A4.2 | 2026-12-24：[项目角色和隔离预览](../development/agents.md)在 Linux 识别九个角色，使用已有 PC 产物完成[双工作树测试](../../tools/tests/test_agent_sessions.py)。 | 未验证零基础用户独立完成全流程。 |
 | A3.1 | 2026-12-27：[复制模板](../new-app.md)验证了重名拒绝、PC 编译、私有 Xvfb 启动和 ARM ELF。 | 未生成可交互首屏，未上板。 |
-| A2.3 | 2026-12-28：[PGS CLI](../development/pgs-cli.md)支持交叉环境诊断、应用检查、签名打包和授权设备操作。已做[主机测试](../../tools/tests/)、临时签名、隔离安装及模拟设备传输。 | 暂存、预检、安装、启动分别核对；不是任意设备的部署证明。 |
+| A2.3 | 2026-12-28：[PGS CLI](../development/pgs-cli.md)支持交叉环境诊断、应用检查、签名打包和授权设备操作。[账户签名测试](../../tools/tests/test_enrollment.py)覆盖打包前授权、两应用复用、范围与停用；Windows 接板机经 SSH 核对账户公钥，ESCREEN 1.91 实机通过模板 0.1.0 新装及番茄钟 0.1.4 更新预检。 | 本轮实机未安装或回滚；安装与回滚证据来自隔离测试根。 |
+| A2.3 | 2026-12-29：[工作区清单](../../tools/tests/test_workspace.py)与[卸载测试](../../tools/tests/test_deployment.py)覆盖并发修改、服务链接和历史槽。Windows 经 Linux PGS CLI 0.8.0 向 ESCREEN 1.91 编译安装示例 0.1.0，核对安装后卸载本次新增副本，原有七个应用及桌面保留。 | 未在用户实机上卸载内置应用或正在运行的应用。 |
+| A2.3 | 2026-12-29：[实机清单](../../tools/pgs_pkg/deployment.py)独立列出已安装槽，不扫描暂存包和回滚副本。[回归](../../tools/tests/test_deployment.py)覆盖无效候选。Windows 未连接编译机时读出 ESCREEN 1.91 七个应用，核对卸载预检。 | 板上仅在隔离根中执行卸载；未删除用户应用，未接入在线目录。 |
+| A2.3 | 2026-12-29：[开发版本](../development/pgs-cli.md#开发版本和工作区对比)与[迭代测试](../../tools/tests/test_development.py)。真实 SDK 构建模板 0.1.0-dev，分别使用 0.1.1 和 0.1.1-dev 核心。ESCREEN 1.91 临时根中验证同一开发签名、同号不同内容安装和回滚预检。 | 未替换正式应用和运行库；实际新运行库仍需核对授权及精确槽位。 |
+| A2.3 / A5.4 | 2026-12-28：[应用自动切换](../../tools/pgs_pkg/launch.py)通过[预检与前台变化测试](../../tools/tests/test_deployment.py)。ESCREEN 1.91 上经 Windows BoardDuet 和 ADB 执行番茄钟 0.1.3 → 你好世界 0.1.0 → 番茄钟，两次均收到 `running` 且已核对画面，无需手动回桌面。 | 完全接管实测；逐次确认和拒绝在隔离测试中验证。需配套桌面、支持退出交接的应用和 pidfd；不保留未保存的运行进度。 |
 | A5.1 / A5.4 | 2026-12-28：[启动页](../../utils/pgs_startup.c)自图标首帧起至少 1 秒，准备时间计入；[启动回归](../../sim/tools/test_startup.c)和独立模拟通过。1.91 测试板已更新六个普通应用并校验文件。 | 未逐一重启验证最终时长；桌面不等待。 |
 | A5.1 / A5.4 | 2026-12-28：[实时预览](../../utils/pgs_preview.c)复用 JPEG 编码器、跳过重复重绘。主机及 ARM [离屏测试](../../sim/tools/test_preview.c)验证图像和前台交接；另测按下、拖动、释放。1.91 经浏览器预览游戏约 30 FPS。 | 应用取帧不等于面板刷新率。 |
 | A2.3 / A4.1 / A6.3 | 2026-12-28：按[应用规则](../../apps/AGENTS.md)核对 10 个应用的 PC、ARM 构建和暂存树，键盘主题及设置回归、默认 ARM 安装和包测试通过。PGS 只校验内容，[独立排版检查](../../tools/ci/check-format.sh)用 clang-format 和 Prettier，排版反例可被拦截。 | 本地验证；[番茄钟](../../apps/pomodoro/docs/DONE.md)的模拟与实机状态单独记录。 |

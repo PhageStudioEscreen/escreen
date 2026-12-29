@@ -59,6 +59,21 @@ static void check_recovery(void)
     assert(access("user", F_OK)); /* discovery has no side effects */
     assert(!pgs_load_manifest(&paths, "packages", "../demo"));
 
+    const char * versions[] = {"0.1.1-dev", "0.1.1-dev-dev", "0.1.1-release", "0.1.1-dev/slot", "0.1.1"};
+    for(size_t i = 0; i < sizeof(versions) / sizeof(*versions); ++i) {
+        char content[512];
+        snprintf(content, sizeof(content),
+                 "{\"package\":\"com.pgsapp.demo.service\","
+                 "\"dependencies\":{\"pgs_core\":{\"version\":\"%s\"}},"
+                 "\"paths\":{\"executable\":\"pgs_demo\",\"config\":\"prefs/settings.json\","
+                 "\"defaults\":\"resources/defaults.json\"}}",
+                 versions[i]);
+        put(manifest, content);
+        meta = pgs_load_manifest(&paths, "packages", "demo");
+        assert(meta && paths.runtime_available == (i == 0 || i == 4));
+        cJSON_Delete(meta);
+    }
+
     pid_t child = fork();
     assert(child >= 0);
     if(!child) _exit(pgs_paths_init("demo") ? 0 : 1);

@@ -79,13 +79,15 @@ python3 -I -B "$ENTRY" device screenshot --request-id "$REQUEST_ID" \
 
 [番茄钟](../../apps/pomodoro/README.md)是独立示例，不在默认固件中。在 BoardDuet 首页选择本工程，再选「番茄钟」启动模拟。左右选模式、↑ 设置、↓ 重置、确认键开始或暂停，Esc 打开返回面板。模拟图不能代替实机截图。
 
-使用应用专属开发签名，输出目录必须是新目录或空目录：
+使用当前开发账户的签名，输出目录必须是新目录或空目录：
 
 ```bash
 tools/escreen dev-package pomodoro --out out-pomodoro-01 --json
 ```
 
-也可通过支持 `build.progress` 的直连入口执行 `python3 -I -B "$ENTRY" build pomodoro --out out-pomodoro-01`，工作台会显示编译端报告。二选一，不重复打包。仅在首次构建时生成 Ed25519 私钥，保存在当前账户的 `~/.config/escreen/development/`，不要提交或发送。输出只包含带签名的应用、对应运行库、索引和公钥，返回完整公钥指纹。升级时提高应用版本并使用新的空目录，不切换该应用的密钥。
+也可通过支持 `build.progress` 的直连入口执行 `python3 -I -B "$ENTRY" build pomodoro --out out-pomodoro-01`，工作台会显示编译端报告。二选一，不重复打包。BoardDuet 首次配置可在打包之前调用 `tools/escreen developer-key --challenge <32位随机十六进制码> --prepare --json` 获取公钥和本次签名证明，核对后由接板人确认[开发者授权](../packages.md#开发者授权与迁移)。省略 `--prepare` 只核对已有密钥，不会在丢失时创建替代密钥。默认首次准备或打包在 `~/.config/escreen/development/developer-v1.key` 创建 Ed25519 私钥（目录 0700、文件 0600），同一 Linux 开发账户的不同应用复用它。不同开发者应使用不同账户；换机时安全迁移自己的开发身份，不要提交或发送私钥。不使用官方发布密钥，也不根据清单作者选密钥。输出为带签名的应用、对应运行库、索引和公钥。JSON 的 `identity` 表示所选身份，`scope` 只表示本次包包含的应用，不是设备授权范围。升级时提高应用版本并使用新的空目录。
+
+**旧包迁移**：旧版 `~/.config/escreen/development/<应用 ID>.key` 不会删除、覆盖或自动升为共享身份。需要沿用原签名时，在主机 `dev-package` 命令加 `--legacy-app-key`，缺失会报错。默认模式切换后首次签名会改变，设备要重新核对新指纹；已签名的旧包不会随之改变。旧版板端只识别单应用授权，多应用授权需先更新板端包管理器，不是安装 setting 即可获得。
 
 **打包不意味着信任。** 先通过独立可信来源核对完整指纹。可在独立的包管理测试根中验证，以下操作不触碰正式设备：
 
@@ -96,7 +98,7 @@ read -r -p '输入已独立核对的完整公钥指纹：' PIN
 tools/pgs-pkg --root "$TEST_ROOT" source trust-dev pomodoro out-pomodoro-01/index.json --fingerprint "$PIN"
 ```
 
-仅接受签名有效、只含指定应用的开发索引，不允许替换桌面。真实设备需要所有者单独确认来源及原生代码风险；不要自行省略测试根参数。精确指针需配套运行库；普通安装不会替换已有同名 core。
+默认只授权指定的非系统应用。若要一次授权该开发者的后续新应用，可加 `--allow-new`；允许更新指定内置应用须另加 `--system-app setting` 等明确 ID。参见[开发者授权与迁移](../packages.md#开发者授权与迁移)。真实设备需要所有者单独确认来源及原生代码风险；不要自行省略测试根参数。
 
 ### 已有签名来源
 
@@ -144,13 +146,26 @@ python3 -I -B "$ENTRY" device deploy --pick "$PICK" --request-id "$REQUEST_ID" -
 
 查询结果使用 `python3 -I -B "$ENTRY" device deploy-receipt --request-id "$REQUEST_ID" --json`。安装和启动是两笔独立操作，分别选取候选、预检、生成请求号并核对回执。
 
-- `install:<sha256>` 只处理设备交换目录内同摘要的内嵌签名包。使用设备已启用的软件源和应用范围，检查平台、精确运行库、空间及版本。相同版本不同内容拒绝覆盖。设备锁内重新核对方案，复用现有[安装器](../../tools/pgs_pkg/install.py)进行解包、ELF 校验、原子切换与备份，安装后不自动启动。
+- `uninstall:<应用 ID>` 仅使用已安装项的 `uninstall` 字段，不从暂存包或回滚项推断。预检标出 `remove_app` 或 `remove_system`，若需退出目标前台，还会标出 `exit_app`。核对两个槽位、服务注册、应用身份和前台进程后移除安装与回滚副本；保留用户数据、共享库及系统 ID 保护。桌面不能卸载。成功回执为 `verified=removed`，其中版本是已移除的版本。
+- `install:<sha256>` 只处理设备交换目录内同摘要的内嵌签名包。使用设备已启用的软件源和应用范围，检查平台、精确运行库、空间及版本。正式版相同版本不同内容拒绝覆盖。同一开发者签名允许同号 `-dev` 应用迭代，仍需通过设备信任和安装预检。设备锁内重新核对方案，复用现有[安装器](../../tools/pgs_pkg/install.py)进行解包、ELF 校验、原子切换与备份，安装后不自动启动。
 - `rollback:<应用 ID>` 仅切换回设备上的上一个版本。核对回滚目录、当前目录和运行库。降级或覆盖回滚备份属于风险操作；不会回滚用户数据。
-- `launch:<应用 ID>` 只对已安装的应用发起前台交接，不支持菜单自身。由[设备菜单](../../apps/menu/src/launch.c)的本机 Unix 套接字接收限时请求，核对本机身份和已安装的可执行文件，再通过已有会话 D-Bus 激活应用。没有配套菜单时停止，不直接在 ADB 会话执行应用。[设备端](../../tools/pgs_pkg/launch.py)核对进程可执行文件与显示设备，`running` 不是像素、亮度或长期稳定性证明。
+- `launch:<应用 ID>` 只对已安装的应用发起前台交接，不支持菜单自身。如果另一个应用持有屏幕，预检会将前台实例纳入本次方案摘要并列出 `switch_app` 风险。预检不会退出应用。执行时，设备重新核对前台实例，以 pidfd 向该应用发送一次 SIGTERM，让公共退出流程交还显示；未保存的进度可能丢失。等桌面真正接管显示后，再由[设备菜单](../../apps/menu/src/launch.c)的本机 Unix 套接字接收限时请求，核对本机身份和已安装的可执行文件，再通过已有会话 D-Bus 激活应用。没有配套菜单时停止，不直接在 ADB 会话执行应用。[设备端](../../tools/pgs_pkg/launch.py)核对进程可执行文件与显示设备，`running` 不是像素、亮度或长期稳定性证明。
+
+### 开发版本和工作区对比
+
+新建或开始修改应用时，只在当前应用版本后加一次 `-dev`，例如 `0.1.1-dev`。不因读取、运行或排查改号。仅实际修改 pgs_core 时，才将 `cmake/pgs-runtime.cmake` 的 `PGS_CORE_VERSION` 和目标应用清单中的精确依赖同步为核心当前版本加 `-dev`。检查目标应用，其他固定版本仍需要对应的归档库。开发版不能代替正式运行库；新的核心槽仍需单独核对、授权和提供匹配的库。
+
+版本号最多 32 个字符，三段十进制数各不超过 9 位，除 0 外不带前导零。只接受可选的单个小写 `-dev` 后缀。版本高低按数字基线比较，标签用于区分构建通道。对同一开发者的同号开发应用，包内容改变后可重新预检安装；相同摘要仍返回 `ALREADY_INSTALLED`。不允许同号正式包覆盖，也不把开发版作为官方发布包。BoardDuet 可按相同应用 ID 对照工程清单和实机清单，不需要版本相同。
+
+### 工作区清单与编译安装
+
+`tools/escreen app-info APP --json` 读取工程内指定应用的版本、作者、中英文名称和简介。更新时使用 `app-info APP --update --json`，通过标准输入传入原 `result` 去掉 `app` 后的字段及修改值，保留 `revision`。目录、ID、依赖、服务与其他字段不允许修改。遇到 `MANIFEST_CHANGED` 应重新读取，不用旧值覆盖。
+
+`device build-stage APP --manifest REVISION --fingerprint PIN --request-id ID` 使用通常的设备目标参数，在临时目录编译、签名和暂存。指纹必须匹配已存在的账户密钥，不自动创建、替换密钥或在设备上添加信任。编译后再次核对清单、权限和设备。BoardDuet 对照实机的传输回执，单独提交匹配本应用的安装方案。成功后只清理本次新上传的同摘要副本，手动暂存不受影响。
 
 列表和预检不提交申请。设备在预检时直接读取已验签的 ZIP，不解压到安装目录；检查包内清单、启动入口、模板、ARM ELF 依赖和待安装运行库的 SONAME。签名有效但内容不符的候选不会进入审批。
 
-`device deploy` 在 `full` 下预检通过即执行，包含降级、覆盖备份和设备已信任的非官方来源。`ask` 和 `deploy` 单项授权由接板人逐次确认；`result.deployment.state` 为 `pending` 时不能判断成功。只有 `succeeded` 才可核对 `verified=installed` 或 `running`。CLI 对缺失字段、应用不匹配或互相矛盾的执行结果返回 `BAD_REPLY`。查询仍使用原授权和会话；中断、超时或 `unknown` 只查原请求，不换号重发。不要用文件回执推断安装结果。
+`device deploy` 在 `full` 下预检通过即执行，包含降级、覆盖备份和设备已信任的非官方来源。`ask` 和 `deploy` 单项授权由接板人逐次确认；`result.deployment.state` 为 `pending` 时不能判断成功。只有 `succeeded` 才可核对 `verified=installed`、`running` 或 `removed`。CLI 对缺失字段、应用不匹配或互相矛盾的执行结果返回 `BAD_REPLY`。查询仍使用原授权和会话；中断、超时或 `unknown` 只查原请求，不换号重发。不要用文件回执推断安装结果。
 
 ## 机器接口与错误
 
@@ -166,9 +181,9 @@ python3 -I -B "$ENTRY" device deploy --pick "$PICK" --request-id "$REQUEST_ID" -
 | `FRAME_BUSY` / `FRAME_LAYERS` | 等待显示切换结束，确认仅有一个全屏图层 |
 | `FRAME_PERMISSION` / `FRAME_UNAVAILABLE` | 核对固件、显示状态和设备读取权限，不提权 |
 | `BAD_PACKAGE` / `OUTPUT_EXISTS` | 核对签名来源或另选新输出，不覆盖原文件 |
-| `PKG_UNAVAILABLE` / `MENU_REQUIRED` | 核对设备包管理器及桌面版本，启动前返回桌面 |
+| `PKG_UNAVAILABLE` / `MENU_REQUIRED` | 设备未就绪或不能安全交接前台。核对设备包管理器、桌面、前台应用的退出支持与 pidfd 能力 |
 | `UNTRUSTED_SOURCE` / `MISSING_RUNTIME` | 核对设备已有来源及签名绑定的精确运行库，不传新密钥 |
-| `VERSION_CONFLICT` / `PLAN_CHANGED` | 核对版本及实际目录，重新预检，不用旧批准 |
+| `VERSION_CONFLICT` / `PLAN_CHANGED` | 核对应用版本、实际目录及当前前台，重新预检，不用旧批准 |
 | `RESULT_UNKNOWN` / `TIMEOUT` | 保留原请求号，查回执和实物，不自动重放 |
 
-本仓库离线测试：`python3 -B -m unittest -v tools.tests.test_escreen_cli tools.tests.test_screenshot tools.tests.test_deployment`。跨仓联调见配套 BoardDuet 的贡献指南。单次截图与单应用部署已用合成帧和隔离目录测试，仍需配套固件和实板验收。
+本仓库离线测试：`python3 -B -m unittest -v tools.tests.test_escreen_cli tools.tests.test_screenshot tools.tests.test_deployment tools.tests.test_development`。跨仓联调见配套 BoardDuet 的贡献指南。单次截图与单应用部署已用合成帧和隔离目录测试，仍需配套固件和实板验收。
