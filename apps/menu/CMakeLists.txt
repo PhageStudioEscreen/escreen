@@ -15,4 +15,5 @@ pgs_app_inc(src)
 pgs_app_src(main.c)
 
 pgs_app_src(src/menu.c)
+pgs_app_src(src/launch.c)
 pgs_app_src_glob("assets/*.c")

@@ -10,6 +10,7 @@
 #include "pgs_utils.h"
 #include "pgs_transition.h"
 #include "menu.h"
+#include "launch.h"
 
 static lv_group_t * gmain;
 static lv_group_t * gback;
@@ -92,7 +93,26 @@ int main(void)
     /* Boot / first foreground: reveal the desktop from black. */
     pgs_transition_fade_in(PGS_TRANSITION_MS);
 
+#if !defined(PC_SIM) || !PC_SIM
+    menu_launch_init();
+#endif
     while(1) {
+#if !defined(PC_SIM) || !PC_SIM
+        char app[101];
+        int launch = menu_launch_poll(pgs_get_lvgl_foreground(), app);
+        if(launch < 0) {
+            usleep(10000);
+            continue;
+        }
+        if(launch > 0) {
+            char name[128], path[128];
+            snprintf(name, sizeof(name), PGS_DBUS_NAME_PREFIX "%s", app);
+            snprintf(path, sizeof(path), PGS_DBUS_PATH_PREFIX "%s", app);
+            pgs_lvgl_suspend();
+            pgs_dbus_method_call(name, path, 1, getpid());
+            for(;;) sleep(1);
+        }
+#endif
         if(1 == pgs_get_lvgl_foreground()) {
             usleep(1000 * lv_timer_handler());
         } else {

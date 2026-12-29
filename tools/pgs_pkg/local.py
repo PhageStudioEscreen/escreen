@@ -78,8 +78,9 @@ def trusted(client, name, explicit):
     return src["public_key"], src.get("apps", [])
 
 
-def inspect(client, path, key=None):
+def inspect(client, path, key=None, *, embedded_only=False):
     record, digest, size = read_package(path)
+    require(not embedded_only or record is not None, "embedded signature required")
     if record is not None:
         name = source_id(record["source"])
         public, scope = trusted(client, name, key)

@@ -78,6 +78,13 @@ unset _escreen_env_self _escreen_env_home _escreen_sdk_home \
 #     pgs clean          删除整个 build 目录
 #     pgs clean nes      只删 nes 的产物(自动转成 make clean-nes)
 pgs() {
+    # Keep all Make targets (including install/clean) on the original path.
+    case "${1:-}" in
+        capabilities|doctor|device|package|--json|--version|--help|-h)
+            "$ESCREEN_HOME/tools/escreen" "$@"
+            return $?
+            ;;
+    esac
     if [ ! -x "$ESCREEN_CC" ]; then
         echo "pgs: 工具链不存在: $ESCREEN_CC (source env.sh 后 SDK 是否已构建?)" >&2
         return 1
@@ -105,6 +112,8 @@ escreen 交叉编译环境已就绪:
   staging          = $ESCREEN_STAGING
 
 用 pgs 命令构建:
+  pgs capabilities --json                   # 编译端 CLI 能力（不访问设备）
+  pgs device --help                         # 已授权的 BoardDuet 设备
   pgs                                       # 全量(默认应用)
   pgs nes                                   # 单应用
   pgs clean                                 # 删除整个 build 目录
