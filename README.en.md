@@ -1,6 +1,6 @@
 # PhageStudio EScreen
 
-[![CI Build](https://github.com/PhageStudioEscreen/escreen/actions/workflows/cibuild.yml/badge.svg?branch=master)](https://github.com/PhageStudioEscreen/escreen/actions/workflows/cibuild.yml)
+[![CI Build](https://github.com/PhageStudioEscreen/escreen/actions/workflows/cibuild.yml/badge.svg)](https://github.com/PhageStudioEscreen/escreen/actions/workflows/cibuild.yml)
 [简体中文](README.md) · [Bundled apps](docs/apps.md) · [Create an app](docs/new-app.md) · [Packages and updates](docs/packages.md) · [CI and releases](docs/ci.md)
 
 EScreen is a multi-process desktop for the **Rockchip RK3506**, built on Buildroot Linux and [LVGL](https://github.com/lvgl/lvgl) v9. The `pgs_menu` launcher reads each app's `info.json` to display icons and localized names. It uses the session D-Bus to launch apps and switch between them. Each app runs in its own process and can be built, installed and rolled back independently.
@@ -111,13 +111,13 @@ sudo apt install -y build-essential cmake pkg-config libsdl2-dev libdbus-1-dev \
     libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev
 ```
 
-**With a desktop:** run `make sim-run PGS_APPS=setting PGS_SHARE_DIR="$PWD"` to preview settings using resources from the checkout. Omit `PGS_APPS` for the launcher. Use `make sim` to build without launching.
+**With a desktop:** run `env -u PGS_PKG_ROOT make sim-run PGS_APPS=setting PGS_SHARE_DIR="$PWD" PGS_DATA_DIR="$(mktemp -d)"` to preview settings using resources from the checkout. Omit `PGS_APPS` for the launcher. Use `make sim` to build without launching.
 
-**On a headless host:** install the web viewer, then start the simulator in the background. The setup script installs Xvfb, x11vnc, noVNC and websockify, not the build dependencies listed above.
+**On a headless host:** use an [isolated session](docs/development/agents.md#3-隔离预览) on a shared host. On a dedicated host, install the web viewer, then start the simulator in the background. The setup script installs Xvfb, x11vnc, noVNC and websockify, not the build dependencies listed above.
 
 ```bash
 sudo bash sim/install-sim-deps.sh
-make sim-web-detach PGS_APPS=setting
+env -u PGS_PKG_ROOT make sim-web-detach PGS_APPS=setting PGS_DATA_DIR="$(mktemp -d)"
 make sim-status
 ```
 
@@ -127,7 +127,9 @@ Open the printed noVNC URL (default: `http://<host>:6080/vnc.html`) in your loca
 
 ## Apps and runtime
 
-The top-level [CMake configuration](CMakeLists.txt) uses `PGS_APPS` to select the default apps: `menu`, `helloworld`, `keyboard`, `setting`, `flappybird`, `sushi` and `nes`. The `benchmark` and [template](apps/template/) targets are opt-in, so default CI and releases exclude them. See [creating an app](docs/new-app.md) to get started.
+The top-level [CMake configuration](CMakeLists.txt) uses `PGS_APPS` to select the default apps: `menu`, `helloworld`, `keyboard`, `setting`, `flappybird`, `sushi` and `nes`. [Pomodoro](apps/pomodoro/README.md), `benchmark` and the [template](apps/template/) are opt-in builds. They are checked alongside the default apps but are not in the default ARM build or release.
+
+Run `tools/escreen check --all` with Python 3.10+ and Pillow to validate app structure, manifests, icons, JSON and resource references without an SDK. [Formatting checks](docs/ci.md#本地复测) use clang-format and Prettier separately. Put runtime files under `resources/`; the `assets/` directory is not installed. See [app rules](apps/AGENTS.md) and [creating an app](docs/new-app.md).
 
 - **On the device:** DRM/KMS drives the display. libinput and xkbcommon handle input and keyboard mapping. Buildroot supplies the ARM dependencies, including D-Bus, FreeType, PNG, JPEG, cJSON, ALSA and FFmpeg. When adding a system library, update both the development files in `staging/` and the runtime libraries in the firmware.
 - **Shared core:** each app pins `dependencies.pgs_core.version` in its [manifest](apps/setting/base/info.json). The default apps currently share `pgs_core 0.1.1`. Apps reuse a library only when the version and LVGL profile match. Multiple versions can coexist. App and core versions are independent.
@@ -141,7 +143,7 @@ Local packaging requires Python 3.10+ and OpenSSL 3. Use your own test key and p
 
 | Trigger in the official repository | Result |
 | --- | --- |
-| Branch push, PR or manual [CI Build](.github/workflows/cibuild.yml) | A self-hosted runner cross-compiles each default library and app, checks the install tree and tests package management. A GitHub-hosted runner runs static analysis and headless Settings tests in parallel |
+| Branch push, PR or manual [CI Build](.github/workflows/cibuild.yml) | A self-hosted runner cross-compiles each default library and app, checks the install tree and tests package management. GitHub-hosted jobs check app content, formatting, keyboard themes and Settings, including static analysis and headless tests |
 | Manual [Release](https://github.com/PhageStudioEscreen/escreen/actions/workflows/release.yml) | Rebuilds and verifies packages with a disposable key. Does not create a tag or publish |
 | Administrator pushes a release tag | A self-hosted runner rebuilds the ARM binaries. A GitHub-hosted job signs packages with the official key and prepares the catalog, checksums and recent commits. It downloads and verifies the draft assets before [publishing](https://github.com/PhageStudioEscreen/escreen/releases) |
 

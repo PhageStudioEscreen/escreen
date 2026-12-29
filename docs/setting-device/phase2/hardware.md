@@ -61,13 +61,13 @@ fdtget -t bx "$dt" "$panel" panel-init-sequence
 
 ### 先排除其他控制者
 
-1. [键盘应用](../../../apps/keyboard/src/pgs_app_keyboard.c)处理 `id_scr_get_sleep` 时原先通过 shell 向固定节点写 0/1；[查询入口](../../../apps/keyboard/src/keyboard_hidraw.c)会请求该状态。**本次已移除这两处写入分支的副作用**，保留其他 HID 功能。两条命令字符串也在第一阶段目标树的 `pgs_keyboard` ELF 中，不能仅凭固定路径可能不存在就忽略。0x26 表示键盘电源状态，不等同于屏幕用户活动；本期不据此关屏，后续串行查询归第三阶段。键盘应用单独回滚也要复查这一行为：若旧包会命中实际节点，先关闭显示执行或一并更新键盘包；不能让两个进程反复覆盖。
+1. [键盘应用](../../../apps/keyboard/src/pgs_app_keyboard.c)处理 `id_scr_get_sleep` 时原先通过 shell 向固定节点写 0/1；[查询入口](../../../apps/keyboard/src/keyboard_hidraw.c)会请求该状态。**现已移除这两处写入分支的副作用**，保留其他 HID 功能。两条命令字符串也在第一阶段目标树的 `pgs_keyboard` ELF 中，不能仅凭固定路径可能不存在就忽略。0x26 表示键盘电源状态，不等同于屏幕用户活动；不据此关屏，串行查询由[设置服务](../phase3/lifecycle.md)负责。键盘应用单独回滚也要复查这一行为：若旧包会命中实际节点，先关闭显示执行或一并更新键盘包；不能让两个进程反复覆盖。
 2. 第一阶段最终根镜像（SHA-256 前缀 `6bb88bf6aa28`）含 `S99input-event-daemon` 和 `/etc/input-event-daemon.conf` 的 90 分钟 `vbetool dpms` 规则，但 `/usr/bin` 和 `/usr/sbin` 未见对应工具。本次在 Rockchip 的后置 overlay 安装时，仅对已装 settingsd 的目标移除对应两条命令，保留电源键等独立处理。重点核对 `buildroot/package/input-event-daemon/` 与 `device/rockchip/common/overlays/rootfs/input-event-daemon/` 的安装次序。不能只改暂存树，不能把 MUTE、POWER 短长按或关机改成普通唤醒。
 3. 固件只允许设置服务作**常规用户态写入者**。内核在面板 enable/disable 时仍可改变输出。应用不自行写 sysfs，不新增任意路径、命令、原始输入或帧缓冲控制接口。开发镜像同 UID 的进程仍可能绕过约定，这不是安全隔离。
 
 ### 上板先做只读盘点
 
-在 RK-Bench 核对板别名、绑定和串口后，将 [inspect-display.sh](../../../tools/inspect-display.sh) 放到测试板临时目录，**板端**用 `sh /tmp/inspect-display.sh` 运行。脚本只读机型、挂载、背光属性和旧规则，不改偏好或触发 D-Bus 设备操作。退出码 0 只表示有一个符合初筛条件的候选，1 表示节点、路由、电源属性或旧规则仍需排查，2 表示机型不可用。按具体诊断区分内核节点和用户态冲突；脚本不要求私有 DT 标志或额外就绪属性。
+先在 [BoardDuet](../../development/pgs-cli.md#连接-boardduet) 核对目标绑定与授权。获准传输测试工具后，将 [inspect-display.sh](../../../tools/inspect-display.sh) 放到测试板临时目录，**板端**用 `sh /tmp/inspect-display.sh` 运行。脚本只读机型、挂载、背光属性和旧规则，不改偏好或触发 D-Bus 设备操作。退出码 0 只表示有一个符合初筛条件的候选，1 表示节点、路由、电源属性或旧规则仍需排查，2 表示机型不可用。按具体诊断区分内核节点和用户态冲突；脚本不要求私有 DT 标志或额外就绪属性。
 
 需要逐项排查时使用下列板端只读命令。这里故意不读取 `actual_brightness`：在 1.91 上读它也可能发起 DSI 传输。先证实驱动读路径可靠，再将其纳入例行采样。
 

@@ -2,9 +2,9 @@
 
 | 应用 | 说明 | 默认构建 | 备注 |
 |---|---|---|---|
-| **menu** | 桌面启动器 | ✅ | 扫描 `info.json` 生成应用列表;唯一常驻前台的应用 |
+| **menu** | 桌面启动器 | ✅ | 扫描清单并检查运行库；[交接前台](architecture.md#d-bus-协调协议)时释放显示，不保证常驻 |
 | **setting** | [系统设置](settings.md) | ✅ | UART-HID 诊断、应用更新与回滚、电池偏好、分区和系统管理；部分硬件设置仍为模拟 |
-| **keyboard** | 屏幕键盘 | ✅ | HID 方式向主机发送按键;含按键主题/配色配置 |
+| **keyboard** | 键盘主题 | ✅ | [只读监听键盘报告](../apps/keyboard/src/keyboard_hidraw.c)，展示按键、状态和主题；主动查询由设置服务负责 |
 | **helloworld** | 音频播放 + 实时频谱 | ✅ | 播放 PCM、2048 点 FFT，不采集麦克风 |
 | **flappybird** | Flappy Bird 复刻 | ✅ | 触屏/按键小游戏 |
 | **sushi** | Magic Sushi | ✅ | 移植自 [Magic-Sushi](https://github.com/OneLab/Magic-Sushi) LVGL 示例,屏幕方向宏 `_536x240` |
@@ -21,7 +21,7 @@
   LV_COLOR_DEPTH=32)`,私有目录 `nes_lib/`(模拟器内核)与 `assets/`（编译进程序的图标等），卡带在 `resources/roms/`;
 - **sushi**:`pgs_app_def(_536x240)` 适配屏幕方向,私有目录 `src/Magic-Sushi/`;
 - **keyboard**:`pgs_app_inc(src/widgets)` 私有控件目录;
-- **setting**：横屏首页为两行五列。键盘诊断从「键盘 → 详细信息」进入，与独立的屏幕键盘应用不同。
+- **setting**：横屏首页为两行五列。键盘诊断从「键盘 → 详细信息」进入，与独立的键盘主题应用不同。
   「应用」用于[安装、更新和回滚](packages.md#回滚刚更新的应用)；「更多设置 → 系统管理 → 升级模式」则让实板重启至 USB Loader。
   查看[设置使用指南](settings.md)了解操作和数据影响，[模拟器指南](../sim/README.md)了解 WLAN、蓝牙、USB、显示和音频等交互，
   [架构指南](setting-architecture.md)说明页面、后端与硬件配置如何对应。

@@ -82,10 +82,9 @@ pgs_app_src(src/pgs_app_myapp.c)
 
 程序及其资源统一安装在 `/usr/lib/pgs/apps/myapp/`，上面的配置文件对应 `/userdata/pgs/apps/myapp/config.json`。在 `resources/defaults.json` 中提供只读出厂模板（无偏好时可用 `{}`）。只把可重置的偏好写入用户配置，存档和日志另存。首次启动或用户清除配置后，下次启动自动初始化。调用 `pgs_startup_begin("myapp")` 后，用 [pgs_paths()](../utils/pgs_paths.h) 获取目录，`pgs_read_config` / `pgs_write_config` 读写私有配置。包内资源只读，其他私有文件使用 `pgs_write_data`。详见[路径约定](architecture.md#应用元数据)。
 
-第一步的脚本已经同步修改入口与初始化函数，清单仍需填写名称、作者和未占用的排序号。
+复制脚本会同步改名入口、头文件保护宏和初始化函数。填写新应用的名称和作者，保留[模板清单](../apps/template/base/info.json)的 core 依赖；应用版本单独维护，不能用它代替运行库版本。
 
-`main.c` 骨架已处理好消息:非桌面应用以背景态启动,等待桌面指派前台后才开始
-渲染;ESC 键经 backlist 面板回桌面。
+实板应用由桌面指派前台，PC 模拟器可直接启动。按 Esc 后选择 MENU，实板返回桌面，独立模拟进程则退出。
 
 ### 应用启动：先显示图标，首页就绪后再接收输入
 
@@ -113,21 +112,20 @@ tools/ci/check-format.sh
 
 PGS 只校验内容，无需 SDK。排版由独立的 clang-format（C/H）和 Prettier（JSON）检查，按[应用规则](../apps/AGENTS.md)调整后复查差异。
 
-应用默认**不在** `PGS_APPS` 里,构建时需显式选择:
+新应用不会自动加入默认构建。无需登记 Make 快捷目标，在仓库根目录显式指定 ID 即可：
 
-```sh
-# 整树子集构建
-make PGS_APPS="menu myapp"
-
-# 或只构建它(会自动带上它所在配置组的 core)
-make PGS_APPS=myapp
-
-# 或独立目录构建
-cd apps/myapp && cmake -B build . && cmake --build build
+```bash
+# PC：使用源码资源和独立数据启动；只编译时将 sim-run 换成 sim
+env -u PGS_PKG_ROOT make sim-run PGS_APPS=myapp PGS_SHARE_DIR="$PWD" PGS_DATA_DIR="$(mktemp -d)"
 ```
 
-要让 `make`(默认)或 Buildroot 镜像包含它,把应用名加进顶层
-`CMakeLists.txt` 的 `PGS_APPS` 默认值。需要 `make myapp` 快捷目标时也在顶层 `Makefile` 的 `APPS` 中登记。Buildroot 自动同步所选应用，无需另列安装文件。
+```bash
+# ARM：使用已构建的同级 SDK，在另一个 Bash 终端中执行
+source ./env.sh
+pgs PGS_APPS=myapp build
+```
+
+[Makefile](../Makefile) 的 `APPS` 只提供已登记的简写。不要为了测试改动[默认构建集](../CMakeLists.txt)，它还决定官方 ARM 构建和发布范围。
 
 ## 5. 发布应用
 
