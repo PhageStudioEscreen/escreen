@@ -1,5 +1,8 @@
 #define _FILE_OFFSET_BITS 64
 #include "storage.h"
+#include "pgs_mount.h"
+#include <fcntl.h>
+#include <unistd.h>
 #include "pgs_paths.h"
 
 #include <errno.h>
@@ -9,33 +12,45 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 
-#if !defined(PC_SIM) || !PC_SIM
-static storage_partition_t read_partition(const char * path)
+storage_partition_t platform_capacity(uint64_t blocks, uint64_t free_blocks, uint64_t unit)
 {
-    struct statvfs fs;
-    if(statvfs(path, &fs) || !fs.f_frsize || fs.f_bfree > fs.f_blocks || fs.f_blocks > UINT64_MAX / fs.f_frsize)
-        return (storage_partition_t){0};
-    uint64_t total = (uint64_t)fs.f_blocks * fs.f_frsize >> 20;
+    if(!unit || free_blocks > blocks || blocks > UINT64_MAX / unit) return (storage_partition_t){0};
+    uint64_t total = blocks * unit >> 20;
     if(!total || total > UINT32_MAX) return (storage_partition_t){0};
-    /* Reserved free blocks are not occupied. Subtract before rounding to MiB. */
-    uint64_t used = (uint64_t)(fs.f_blocks - fs.f_bfree) * fs.f_frsize >> 20;
+    uint64_t used = (blocks - free_blocks) * unit >> 20;
     return (storage_partition_t){.used_mib = used, .total_mib = total};
+}
+
+#if(!defined(PC_SIM) || !PC_SIM) && !defined(PGS_SETTING_TESTS_ONLY)
+static storage_partition_t read_partition(const char * path, bool user)
+{
+    const int flags            = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+    storage_partition_t result = {0};
+    int fd                     = open(path, flags);
+    if(fd < 0) return result;
+    uint64_t id = pgs_mount_id(fd);
+    struct statvfs fs;
+    if(id && (!user || pgs_userdata_mount(fd)) && !fstatvfs(fd, &fs)) {
+        int fresh = open(path, flags);
+        if(fresh >= 0) {
+            if(id == pgs_mount_id(fresh) && (!user || pgs_userdata_mount(fresh)))
+                result = platform_capacity(fs.f_blocks, fs.f_bfree, fs.f_frsize);
+            close(fresh);
+        }
+    }
+    close(fd);
+    return result;
 }
 #endif
 
 void platform_read_partitions(storage_partition_t partitions[PARTITION_COUNT])
 {
-#if defined(PC_SIM) && PC_SIM
-    /* A desktop preview usually has one volume for both directories. */
+#if(defined(PC_SIM) && PC_SIM) || defined(PGS_SETTING_TESTS_ONLY)
     partitions[PARTITION_SYSTEM] = (storage_partition_t){.used_mib = 438, .total_mib = 1434};
     partitions[PARTITION_USER]   = (storage_partition_t){.used_mib = 102, .total_mib = 2150};
 #else
-    partitions[PARTITION_SYSTEM] = read_partition("/");
-    partitions[PARTITION_USER]   = (storage_partition_t){0};
-    /* An unmounted /userdata is just a directory on the system partition. */
-    struct stat root, user;
-    if(!stat("/", &root) && !stat("/userdata", &user) && root.st_dev != user.st_dev)
-        partitions[PARTITION_USER] = read_partition("/userdata");
+    partitions[PARTITION_SYSTEM] = read_partition("/", false);
+    partitions[PARTITION_USER]   = read_partition("/userdata", true);
 #endif
 }
 

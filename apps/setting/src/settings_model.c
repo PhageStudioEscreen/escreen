@@ -58,7 +58,7 @@ uint8_t settings_number(const settings_model_t * m, setting_id_t key)
 const char * settings_text(const settings_model_t * m, setting_id_t key)
 {
     const char * text = m->data.values[key].text;
-    return text ? text : "--";
+    return text && *text ? text : "--";
 }
 
 static const char * choice_label(const settings_item_t * item, unsigned value)
@@ -181,6 +181,8 @@ static void edit_input(settings_model_t * m, settings_key_t key)
 
 bool settings_tick(settings_model_t * m, uint32_t elapsed_ms)
 {
+    m->data.info_watched        = m->page == PAGE_MORE || m->page == PAGE_ABOUT || m->page == PAGE_STORAGE;
+    m->data.preferences_changed = m->data.info_changed = m->data.display_changed = false;
     bool changed = m->backend->poll && m->backend->poll(&m->data, elapsed_ms);
     /* A skipped test can still have a child to reap after leaving WLAN. */
     if(m->page != PAGE_WLAN && m->wifi.state.poll_pending) settings_wifi_tick(&m->wifi, elapsed_ms);
@@ -192,8 +194,11 @@ bool settings_tick(settings_model_t * m, uint32_t elapsed_ms)
         m->mic_filter       = m->data.preferences.mic;
         if(m->page == PAGE_BATTERY && m->battery_internal && m->tile == BATTERY_READ_ONLY) m->tile = BATTERY_WARNING;
         if(m->page == PAGE_DISPLAY && !display_row_enabled(m, m->tile)) m->tile = DISPLAY_BRIGHTNESS;
-        changed = m->page == PAGE_HOME || m->page == PAGE_DISPLAY || m->page == PAGE_SOUND || m->page == PAGE_BATTERY ||
-                  (m->page == PAGE_SYSTEM && !m->system.confirm);
+        bool prefs = m->page == PAGE_HOME || m->page == PAGE_DISPLAY || m->page == PAGE_SOUND ||
+                     m->page == PAGE_BATTERY || (m->page == PAGE_SYSTEM && !m->system.confirm);
+        changed = (m->data.preferences_changed && prefs) || (m->data.display_changed && m->page == PAGE_DISPLAY) ||
+                  (m->data.info_changed &&
+                   (m->data.info_watched || (m->page == PAGE_HOME && settings_home[m->home] == PAGE_MORE)));
     }
     if(controller && controller->tick) return controller->tick(m, elapsed_ms) || (changed && m->backend->stage);
     return changed;
@@ -204,6 +209,7 @@ static void open_page(settings_model_t * m, settings_page_t page)
     if(!supported(m, page)) return;
     m->page = page;
     m->tile = 0;
+    if(page == PAGE_MORE || page == PAGE_STORAGE || page == PAGE_ABOUT) m->data.request_info = true;
     if((page == PAGE_MORE || page == PAGE_STORAGE) && m->backend->read_partitions)
         m->backend->read_partitions(m->data.partitions);
     const settings_controller_t * controller = settings_pages[page]->controller;

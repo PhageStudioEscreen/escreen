@@ -26,7 +26,7 @@ endif()
 if(backend STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/src/backend/device" OR
    backend STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/src/backend/mock")
     file(GLOB setting_common CONFIGURE_DEPENDS "src/backend/common/*.c")
-    list(APPEND setting_provider ${setting_common})
+    list(APPEND setting_provider ${setting_common} ../../utils/pgs_mount.c)
 endif()
 file(GLOB_RECURSE setting_pages CONFIGURE_DEPENDS
     "src/menus/page.c" "src/menus/controller.c")
@@ -41,6 +41,7 @@ if(PGS_SETTING_TESTS_ONLY AND NOT DEFINED PGS_CONFIG_INCLUDED)
         src/core/battery_config.c ${setting_model} ${setting_provider})
     add_executable(test_uart_hid ../../sim/tools/test_uart_hid.c src/backend/common/uart_hid.c
         src/backend/common/hid_reports.c src/backend/common/hid_version.c)
+    target_include_directories(test_uart_hid PRIVATE ../../utils)
     add_executable(test_setting_bluetooth ../../sim/tools/test_setting_bluetooth.c ${setting_model} ${setting_provider})
     add_executable(test_setting_usb ../../sim/tools/test_setting_usb.c ${setting_model} ${setting_provider})
     add_executable(test_setting_microphone ../../sim/tools/test_setting_microphone.c

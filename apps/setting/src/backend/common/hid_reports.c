@@ -1,4 +1,5 @@
 #include "uart_hid.h"
+#include "pgs_escreen_reports.h"
 
 /* Parse HID short items, including padding, per-ID bit counts and nested
  * collections. A malformed descriptor means unknown, never eight "no"s. */
@@ -22,7 +23,7 @@ bool uart_hid_reports(keyboard_reports_t * reports, const uint8_t * data, size_t
         uint32_t usage;
         unsigned collection;
     } app          = {0}, parents[16];
-    unsigned depth = 0, sp = 0;
+    unsigned depth = 0, sp = 0, monitor_bits = 0;
     uint16_t bits[KBD_DIRECTIONS][256] = {0};
     unsigned via[KBD_DIRECTIONS] = {0}, screen[KBD_DIRECTIONS] = {0};
     for(size_t i = 0; i < len;) {
@@ -90,6 +91,9 @@ bool uart_hid_reports(keyboard_reports_t * reports, const uint8_t * data, size_t
                 /* The fixed-size command starts immediately after the ID.
                  * Padding or another field before it would change the wire layout. */
                 if(!first || !(value & 2) || g.size != 8) break;
+                if(dir == KBD_RX && app.usage == 0xffb000b1 && usage == 0xffb000b2 &&
+                   g.id == ESCREEN_REPORT_ID_MONITOR_INPUT && (g.count == 7 || g.count == 8))
+                    monitor_bits = g.count * 8;
                 if(app.usage == 0xff600061 && usage == (dir == KBD_RX ? 0xff600062 : 0xff600063) &&
                    g.id == (dir == KBD_RX ? VIA_IN : VIA_OUT))
                     via[dir] = app.collection;
@@ -114,6 +118,7 @@ bool uart_hid_reports(keyboard_reports_t * reports, const uint8_t * data, size_t
     if(!out.bytes[KBD_RX]) return false;
     out.supported[KBD_VIA]     = via[KBD_RX] && via[KBD_RX] == via[KBD_TX];
     out.supported[KBD_ESCREEN] = screen[KBD_RX] && screen[KBD_RX] == screen[KBD_TX];
+    out.monitor_input          = monitor_bits && bits[KBD_RX][ESCREEN_REPORT_ID_MONITOR_INPUT] == monitor_bits;
     out.known                  = true;
     *reports                   = out;
     return true;

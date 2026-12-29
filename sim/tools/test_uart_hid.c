@@ -37,6 +37,19 @@ static void check_reports(void)
     assert(uart_hid_reports(&r, desc, sizeof(desc)) && r.known);
     assert(r.bytes[KBD_RX] == 33 && r.bytes[KBD_TX] == 23 && r.numbered[KBD_RX] && r.numbered[KBD_TX]);
     assert(r.supported[KBD_STANDARD] && r.supported[KBD_NKRO] && r.supported[KBD_ESCREEN] && !r.supported[KBD_VIA]);
+    assert(!r.monitor_input);
+    /* Monitor ID 15 is meaningful only in the FFB0:B1 collection. */
+    uint8_t monitor[] = {0x06, 0xb0, 0xff, 0x09, 0xb1, 0xa1, 1, 0x85, 15,
+                         0x09, 0xb2, 0x95, 8, 0x75, 8, 0x81, 2, 0xc0};
+    assert(uart_hid_reports(&r, monitor, sizeof(monitor)) && r.monitor_input);
+    for(unsigned i = 0; i < 4; i++) {
+        unsigned offset = (unsigned[]){1, 8, 10, 12}[i];
+        monitor[offset]++;
+        assert(uart_hid_reports(&r, monitor, sizeof(monitor)) && !r.monitor_input);
+        monitor[offset]--;
+    }
+    monitor[12] = 7;
+    assert(uart_hid_reports(&r, monitor, sizeof(monitor)) && r.monitor_input);
     uint8_t other[sizeof(desc)];
     memcpy(other, desc, sizeof(desc));
     other[sizeof(desc) - 6] = 0xa4; /* Same report ID but a different vendor usage. */

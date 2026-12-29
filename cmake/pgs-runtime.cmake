@@ -1,6 +1,6 @@
 # Release of the core sources in this tree, independent of the app releases.
 # Never compile these sources under a different name to satisfy an old pin.
-set(PGS_CORE_VERSION "0.1.0")
+set(PGS_CORE_VERSION "0.1.1")
 set(PGS_CORE_ARCHIVE "" CACHE PATH "Previous releases: <root>/pgs_core/<version>/<soname>")
 add_custom_target(pgs_libs)
 
@@ -47,6 +47,9 @@ function(pgs_link_core target app version)
             target_compile_options(${_core} PRIVATE ${PGS_REG_OPTS} ${PGS_C_FLAGS})
             target_link_directories(${_core} PRIVATE ${PGS_STAGING_LINK_DIR})
             target_link_options(${_core} PRIVATE ${PGS_LINK_OPTIONS})
+            if(NOT PC_SIM)
+                target_link_options(${_core} PRIVATE "LINKER:--wrap=libinput_get_event")
+            endif()
             target_link_libraries(${_core} ${PGS_EXTERNAL_LIBS})
             add_dependencies(pgs_libs ${_core})
             install(TARGETS ${_core} LIBRARY DESTINATION "${_install}" COMPONENT pgs_libs NAMELINK_SKIP)
