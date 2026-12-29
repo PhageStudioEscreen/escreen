@@ -37,10 +37,9 @@ static void check_reports(void)
     assert(uart_hid_reports(&r, desc, sizeof(desc)) && r.known);
     assert(r.bytes[KBD_RX] == 33 && r.bytes[KBD_TX] == 23 && r.numbered[KBD_RX] && r.numbered[KBD_TX]);
     assert(r.supported[KBD_STANDARD] && r.supported[KBD_NKRO] && r.supported[KBD_ESCREEN] && !r.supported[KBD_VIA]);
-    assert(!r.monitor_input);
+    assert(!r.monitor_input && r.query_v1);
     /* Monitor ID 15 is meaningful only in the FFB0:B1 collection. */
-    uint8_t monitor[] = {0x06, 0xb0, 0xff, 0x09, 0xb1, 0xa1, 1, 0x85, 15,
-                         0x09, 0xb2, 0x95, 8, 0x75, 8, 0x81, 2, 0xc0};
+    uint8_t monitor[] = {0x06, 0xb0, 0xff, 0x09, 0xb1, 0xa1, 1, 0x85, 15, 0x09, 0xb2, 0x95, 8, 0x75, 8, 0x81, 2, 0xc0};
     assert(uart_hid_reports(&r, monitor, sizeof(monitor)) && r.monitor_input);
     for(unsigned i = 0; i < 4; i++) {
         unsigned offset = (unsigned[]){1, 8, 10, 12}[i];
@@ -52,18 +51,26 @@ static void check_reports(void)
     assert(uart_hid_reports(&r, monitor, sizeof(monitor)) && r.monitor_input);
     uint8_t other[sizeof(desc)];
     memcpy(other, desc, sizeof(desc));
+    /* A capability label alone does not authorize v1. */
+    other[sizeof(desc) - 4] = 21;
+    assert(uart_hid_reports(&r, other, sizeof(other)) && r.supported[KBD_ESCREEN] && !r.query_v1);
+    other[sizeof(desc) - 4] = 22;
+    uint8_t tail[sizeof(desc) + 4];
+    memcpy(tail, desc, sizeof(desc) - 1);
+    memcpy(tail + sizeof(desc) - 1, (uint8_t[]){0x95, 1, 0x91, 1, 0xc0}, 5);
+    assert(uart_hid_reports(&r, tail, sizeof(tail)) && r.supported[KBD_ESCREEN] && !r.query_v1);
     other[sizeof(desc) - 6] = 0xa4; /* Same report ID but a different vendor usage. */
-    assert(uart_hid_reports(&r, other, sizeof(other)) && !r.supported[KBD_ESCREEN]);
+    assert(uart_hid_reports(&r, other, sizeof(other)) && !r.supported[KBD_ESCREEN] && !r.query_v1);
     /* The IDs alone must not authorize a version request. */
     static const uint8_t split[] = {0x06, 0xa0, 0xff, 0x09, 0xa1, 0xa1, 1,    0x75, 8,    0x85, 13,
                                     0x09, 0xa2, 0x95, 32,   0x81, 2,    0xc0, 0x09, 0xa1, 0xa1, 1,
                                     0x85, 14,   0x09, 0xa3, 0x95, 22,   0x91, 2,    0xc0};
-    assert(uart_hid_reports(&r, split, sizeof(split)) && !r.supported[KBD_ESCREEN]);
+    assert(uart_hid_reports(&r, split, sizeof(split)) && !r.supported[KBD_ESCREEN] && !r.query_v1);
     /* The same pair remains unrelated even inside a shared outer collection. */
     uint8_t nested[sizeof(split) + 3] = {0xa1, 2};
     memcpy(nested + 2, split, sizeof(split));
     nested[sizeof(nested) - 1] = 0xc0;
-    assert(uart_hid_reports(&r, nested, sizeof(nested)) && !r.supported[KBD_ESCREEN]);
+    assert(uart_hid_reports(&r, nested, sizeof(nested)) && !r.supported[KBD_ESCREEN] && !r.query_v1);
     /* Two physical collections in one application, on the other hand, are valid. */
     static const uint8_t physical[] = {0x06, 0xa0, 0xff, 0x09, 0xa1, 0xa1, 1,    0x75, 8,    0xa1, 0,
                                        0x85, 13,   0x09, 0xa2, 0x95, 32,   0x81, 2,    0xc0, 0xa1, 0,
@@ -72,7 +79,7 @@ static void check_reports(void)
     static const uint8_t padded[] = {0x06, 0xa0, 0xff, 0x09, 0xa1, 0xa1, 1,  0x75, 8,  0x85,
                                      13,   0x09, 0xa2, 0x95, 32,   0x81, 2,  0x85, 14, 0x95,
                                      1,    0x91, 1,    0x09, 0xa3, 0x95, 22, 0x91, 2,  0xc0};
-    assert(uart_hid_reports(&r, padded, sizeof(padded)) && !r.supported[KBD_ESCREEN]);
+    assert(uart_hid_reports(&r, padded, sizeof(padded)) && !r.supported[KBD_ESCREEN] && !r.query_v1);
     assert(r.bytes[KBD_TX] == 24);
     assert(!uart_hid_reports(&r, desc, sizeof(desc) - 1) && !r.known && !r.bytes[KBD_RX]);
     static const uint8_t oversized[] = {0x05, 1,    0x09, 2,    0xa1, 1,    0x75, 32,

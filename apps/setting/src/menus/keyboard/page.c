@@ -110,7 +110,10 @@ static bool refresh(settings_model_t * m)
     settings_keyboard_t * k = &m->keyboard;
     k->elapsed_ms           = 0;
     keyboard_info_t next    = {0};
-    if(m->backend->read_keyboard) m->backend->read_keyboard(&next);
+    if(m->backend->stage)
+        next = m->data.keyboard_info;
+    else if(m->backend->read_keyboard)
+        m->backend->read_keyboard(&next);
     if(same_reading(&next, &k->info)) return false;
     k->info = next;
     format_page(k);
@@ -119,6 +122,7 @@ static bool refresh(settings_model_t * m)
 
 static void enter(settings_model_t * m)
 {
+    if(m->backend->stage) m->data.request_keyboard = true;
     m->keyboard.page = KEYBOARD_DEVICE;
     if(!refresh(m)) format_page(&m->keyboard);
 }
@@ -137,6 +141,7 @@ static bool input(settings_model_t * m, settings_key_t key)
         int page = settings_cycle(m->keyboard.page, KEYBOARD_PAGES, key == NAV_LEFT ? -1 : 1);
         select_item(m, KEYBOARD_TAB_BASE + page);
     } else if(key == NAV_SCAN || key == NAV_ENTER) {
+        if(m->backend->stage) m->data.request_keyboard = true;
         refresh(m);
     }
     return key != NAV_BACK;
@@ -144,6 +149,7 @@ static bool input(settings_model_t * m, settings_key_t key)
 
 static bool tick(settings_model_t * m, uint32_t elapsed_ms)
 {
+    if(m->backend->stage) return m->data.keyboard_changed && refresh(m);
     if(elapsed_ms >= 1000 - m->keyboard.elapsed_ms) return refresh(m);
     m->keyboard.elapsed_ms += elapsed_ms;
     return false;

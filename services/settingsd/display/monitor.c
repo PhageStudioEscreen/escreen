@@ -126,7 +126,6 @@ void monitor_update(activity_t * a, int64_t now)
             a->monitor_retry = now + G_USEC_PER_SEC;
             return;
         }
-        if((n == 8 || n == 9) && report[0] == ESCREEN_REPORT_ID_MONITOR_INPUT && report[7] <= 1)
-            a->last = MAX(a->last, now);
+        if(escreen_monitor(report, n)) a->last = MAX(a->last, now);
     }
 }

@@ -62,8 +62,6 @@ int main(void)
     gmain = lv_group_create();
     gback = lv_group_create();
 
-    keyboard_hidraw_init();
-
     lv_obj_set_style_bg_color(lv_screen_active(), lv_color_hex(0x000000), LV_PART_MAIN);
 
     pgs_backlist_init(lv_layer_top(), gback, back_key_cb);

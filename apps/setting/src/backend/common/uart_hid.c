@@ -1,3 +1,4 @@
+#define _FILE_OFFSET_BITS 64
 #include "uart_hid.h"
 
 #include <dirent.h>
@@ -124,19 +125,34 @@ static void diagnostics(keyboard_info_t * info, int port)
 
 /* input/inputN and hidraw/hidrawN are assigned dynamically. Only look
  * below the matching HID parent, never at a global device number. */
-static bool child_node(int hid, const char * prefix, char * name, size_t size)
+static bool child_node(int hid, const char * prefix, char * name, size_t size, bool * ambiguous)
 {
     DIR * dir = directory(hid, prefix);
     if(!dir) return false;
     size_t len = strlen(prefix);
     struct dirent * entry;
     bool found = false;
-    while((entry = readdir(dir))) {
+    for(;;) {
+        errno = 0;
+        entry = readdir(dir);
+        if(!entry) {
+            if(errno) {
+                found   = false;
+                name[0] = 0;
+            }
+            break;
+        }
         const char * s = entry->d_name;
         if(strncmp(s, prefix, len) || !s[len] || s[len + strspn(s + len, "0123456789")] || strlen(s) >= size) continue;
+        if(found) {
+            if(ambiguous) *ambiguous = true;
+            name[0] = 0;
+            closedir(dir);
+            return false;
+        }
         strcpy(name, s);
         found = true;
-        break;
+        if(!strcmp(prefix, "input")) break;
     }
     closedir(dir);
     return found;
@@ -145,7 +161,7 @@ static bool child_node(int hid, const char * prefix, char * name, size_t size)
 static bool read_version(int hid, uint16_t * version)
 {
     char input[24], path[48], text[8] = {0};
-    if(!child_node(hid, "input", input, sizeof(input))) return false;
+    if(!child_node(hid, "input", input, sizeof(input), NULL)) return false;
     snprintf(path, sizeof(path), "input/%s/id/version", input);
     ssize_t n = attribute(hid, path, text, sizeof(text));
     if(n == 5 && text[4] == '\n') text[--n] = 0;
@@ -173,16 +189,32 @@ static bool read_hid(keyboard_info_t * info, int hid)
        sscanf(id, "%4x:%8x:%8x%c", &bus, &vendor, &product, &extra) != 3 || bus != BUS_RS232 || vendor > UINT16_MAX ||
        product > UINT16_MAX)
         return false;
-    info->state   = KBD_ENUMERATED;
     info->vendor  = vendor;
     info->product = product;
     if(name && strlen(name) < sizeof(info->name)) strcpy(info->name, name);
     info->has_version = read_version(hid, &info->version);
-    child_node(hid, "hidraw", info->hidraw, sizeof(info->hidraw));
+    struct stat st;
+    if(fstat(hid, &st)) return false;
+    info->hid_inode = st.st_ino;
+    bool multiple   = false;
+    if(child_node(hid, "hidraw", info->hidraw, sizeof(info->hidraw), &multiple)) {
+        char path[48];
+        snprintf(path, sizeof(path), "hidraw/%s", info->hidraw);
+        if(!fstatat(hid, path, &st, 0))
+            info->raw_inode = st.st_ino;
+        else
+            info->hidraw[0] = 0;
+    }
+    if(multiple) {
+        *info = (keyboard_info_t){.state = KBD_AMBIGUOUS};
+        return true;
+    }
     uint8_t * descriptor = malloc(4097);
     if(descriptor) {
         ssize_t size = attribute(hid, "report_descriptor", descriptor, 4097);
-        if(size > 0) uart_hid_reports(&info->reports, descriptor, size);
+        if(size > 0 && uart_hid_reports(&info->reports, descriptor, size)) {
+            for(ssize_t i = 0; i < size; i++) info->descriptor_tag = info->descriptor_tag * 33u + descriptor[i];
+        }
         free(descriptor);
     }
     return true;
@@ -193,17 +225,41 @@ static void read_port(keyboard_info_t * info, DIR * port)
     info->state    = KBD_NOT_ENUMERATED;
     info->baudrate = port_speed(dirfd(port));
     struct dirent * entry;
-    while((entry = readdir(port))) {
-        if(strncmp(entry->d_name, "0013:", 5) || strlen(entry->d_name) >= sizeof(info->instance)) continue;
-        int hid = openat(dirfd(port), entry->d_name, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-        if(hid < 0) continue;
-        bool found = read_hid(info, hid);
-        close(hid);
+    bool found = false;
+    for(;;) {
+        errno = 0;
+        entry = readdir(port);
+        if(!entry) {
+            if(errno) *info = (keyboard_info_t){.state = KBD_UNAVAILABLE};
+            break;
+        }
+        const char * name = entry->d_name;
+        if(strncmp(name, "0013:", 5)) continue;
         if(found) {
-            strcpy(info->instance, entry->d_name);
-            diagnostics(info, dirfd(port));
+            *info = (keyboard_info_t){.state = KBD_AMBIGUOUS};
             return;
         }
+        found = true;
+        if(strlen(name) < 19 || strlen(name) >= sizeof(info->instance) ||
+           name[15 + strspn(name + 15, "0123456789abcdefABCDEF")])
+            continue;
+        int hid = openat(dirfd(port), name, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if(hid < 0) continue;
+        keyboard_info_t next = *info;
+        bool ok              = read_hid(&next, hid);
+        close(hid);
+        if(!ok) continue;
+        if(next.state == KBD_AMBIGUOUS) {
+            *info = next;
+            return;
+        }
+        char prefix[16];
+        snprintf(prefix, sizeof(prefix), "0013:%04X:%04X.", next.vendor, next.product);
+        if(strncasecmp(name, prefix, 15)) continue;
+        next.state = KBD_ENUMERATED;
+        strcpy(next.instance, name);
+        diagnostics(&next, dirfd(port));
+        *info = next;
     }
 }
 
@@ -219,23 +275,45 @@ void uart_hid_read(keyboard_info_t * info, const char * sysfs)
     }
     info->state = KBD_NO_INTERFACE;
     struct dirent * entry;
-    while((entry = readdir(devices))) {
+    for(;;) {
+        errno = 0;
+        entry = readdir(devices);
+        if(!entry) {
+            if(errno) *info = (keyboard_info_t){.state = KBD_UNAVAILABLE};
+            break;
+        }
         const char * name = entry->d_name;
-        if(strncmp(name, "serial", 6) || !strchr(name, '-') || strlen(name) >= sizeof(info->port)) continue;
+        if(strncmp(name, "serial", 6) || strlen(name) >= sizeof(info->port)) continue;
+        const char * dash = name + 6 + strspn(name + 6, "0123456789");
+        if(dash == name + 6 || *dash != '-' || !dash[1] || dash[1 + strspn(dash + 1, "0123456789")]) continue;
         DIR * port = directory(dirfd(devices), name);
-        if(!port) continue;
+        if(!port) {
+            *info = (keyboard_info_t){.state = KBD_UNAVAILABLE};
+            break;
+        }
         if(is_keyboard_port(dirfd(port))) {
-            keyboard_info_t next = {0};
-            strcpy(next.port, name);
-            uart_alias(root, dirfd(port), next.uart);
-            read_port(&next, port);
-            if(next.state == KBD_ENUMERATED || info->state == KBD_NO_INTERFACE) *info = next;
+            if(info->state != KBD_NO_INTERFACE) {
+                *info = (keyboard_info_t){.state = KBD_AMBIGUOUS};
+                closedir(port);
+                break;
+            }
+            strcpy(info->port, name);
+            uart_alias(root, dirfd(port), info->uart);
+            read_port(info, port);
         }
         closedir(port);
-        if(info->state == KBD_ENUMERATED) break;
     }
     closedir(devices);
     close(root);
+}
+
+bool uart_hid_same(const keyboard_info_t * a, const keyboard_info_t * b)
+{
+    return a->state == b->state && a->vendor == b->vendor && a->product == b->product && a->hid_inode == b->hid_inode &&
+           a->raw_inode == b->raw_inode && a->descriptor_tag == b->descriptor_tag &&
+           a->reports.query_v1 == b->reports.query_v1 &&
+           !memcmp(a->reports.bytes, b->reports.bytes, sizeof(a->reports.bytes)) && !strcmp(a->port, b->port) &&
+           !strcmp(a->instance, b->instance) && !strcmp(a->hidraw, b->hidraw);
 }
 
 void platform_read_keyboard(keyboard_info_t * info)
@@ -271,6 +349,5 @@ void platform_read_keyboard(keyboard_info_t * info)
                               .hidraw              = "hidraw0"};
 #else
     uart_hid_read(info, "/sys");
-    uart_hid_probe_version(info);
 #endif
 }

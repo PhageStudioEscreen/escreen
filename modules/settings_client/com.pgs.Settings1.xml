@@ -12,6 +12,11 @@
       <arg direction="out" name="writable_keys" type="as"/>
       <arg direction="out" name="can_reset" type="b"/>
     </method>
+    <method name="RequestKeyboardRefresh">
+      <arg direction="in" name="epoch" type="s"/>
+      <arg direction="in" name="generation" type="t"/>
+      <arg direction="in" name="scope" type="s"/>
+    </method>
     <method name="Apply">
       <arg direction="in" name="epoch" type="s"/>
       <arg direction="in" name="expected_revision" type="u"/>

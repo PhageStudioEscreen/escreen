@@ -103,7 +103,8 @@ void pgs_widgets_output_set_state(struct pgs_widgets_output * output, uint8_t st
 
     pgs_animation_stop(output->disconnected);
     pgs_animation_stop(output->connected);
-    pgs_animation_stop(output->searching);
+    /* A NULL object would cancel every animation on the screen. */
+    if(output->searching) pgs_animation_stop(output->searching);
 
     if(select) {
         lv_obj_set_style_opa(output->disconnected, LV_OPA_0, 0);
@@ -113,6 +114,7 @@ void pgs_widgets_output_set_state(struct pgs_widgets_output * output, uint8_t st
         }
 
         switch(state) {
+            case PGS_WIDGETS_OUTPUT_STATE_UNKNOWN: break;
             case PGS_WIDGETS_OUTPUT_STATE_SUSPEND:
                 pgs_animation_blink_fade(output->connected, 1000, 1000, LV_ANIM_REPEAT_INFINITE,
                                          output->_output->opa / 2);
@@ -158,6 +160,7 @@ void pgs_widgets_output_set_state(struct pgs_widgets_output * output, uint8_t st
         }
 
         switch(state) {
+            case PGS_WIDGETS_OUTPUT_STATE_UNKNOWN: break;
             case PGS_WIDGETS_OUTPUT_STATE_SUSPEND:
                 lv_obj_set_style_opa(output->connected, output->_output->opa / 2, 0);
                 break;

@@ -1,147 +1,168 @@
-#include <stdio.h>
-#include <stdlib.h>
-#include <fcntl.h>
-#include <unistd.h>
-#include <linux/hidraw.h>
-#include <sys/ioctl.h>
-#include <string.h>
-#include <errno.h>
-#include <poll.h>
 #include "keyboard_hidraw.h"
 
-pthread_mutex_t hidraw_mutex = PTHREAD_MUTEX_INITIALIZER;
-chry_ringbuffer_t hidraw_rxrb;
-static uint8_t keyboard_hidraw_rx_mempool[4096];
-
-static void * write_thread(void * arg)
+#if defined(PC_SIM) && PC_SIM
+void keyboard_hidraw_init(void)
+{}
+void keyboard_hidraw_close(void)
+{}
+void keyboard_hidraw_take(keyboard_batch_t * batch)
 {
-    int fd;
-    const char * path = "/dev/hidraw0";
-    struct hidraw_devinfo info;
-    uint8_t buff[2];
+    *batch = (keyboard_batch_t){0};
+}
+#else
+#include "backend/common/uart_hid.h"
+#include "pgs_settings.h"
+#include <errno.h>
+#include <glib.h>
+#include <poll.h>
+#include <sys/eventfd.h>
+#include <unistd.h>
 
-    fd = open(path, O_WRONLY);
-    if(fd < 0) {
-        printf("write open %s failed\n", path);
-        return NULL;
+static GMutex lock;
+static GThread * thread;
+static int quit_fd = -1;
+static keyboard_batch_t pending;
+
+void keyboard_hidraw_take(keyboard_batch_t * batch)
+{
+    g_mutex_lock(&lock);
+    *batch  = pending;
+    pending = (keyboard_batch_t){0};
+    g_mutex_unlock(&lock);
+}
+
+static void invalidate(void)
+{
+    g_mutex_lock(&lock);
+    pending = (keyboard_batch_t){.reset = true};
+    g_mutex_unlock(&lock);
+}
+
+static void receive(const keyboard_reports_t * caps, const uint8_t * report, size_t size)
+{
+    if(!((caps->monitor_input && escreen_monitor(report, size)) || (caps->query_v1 && escreen_status(report, size))))
+        return;
+    g_mutex_lock(&lock);
+    keyboard_batch_receive(&pending, report, size);
+    g_mutex_unlock(&lock);
+}
+
+static void battery(unsigned state, unsigned level)
+{
+    unsigned i = id_scr_get_bat - id_scr_get_macro;
+    g_mutex_lock(&lock);
+    pending.fields[i][0] = state;
+    pending.fields[i][1] = level;
+    pending.updated |= 1u << i;
+    g_mutex_unlock(&lock);
+}
+
+static gpointer reader(gpointer unused)
+{
+    (void)unused;
+    pgs_settings_t * client              = pgs_settings_open();
+    g_autofree pgs_snapshot_t * snapshot = g_new0(pgs_snapshot_t, 1);
+    keyboard_info_t selected             = {0};
+    int fd                               = -1;
+    gint64 scan = 0, refresh = 0;
+    bool requested       = false;
+    unsigned last_charge = 0, last_level = 0;
+    for(;;) {
+        gint64 now = g_get_monotonic_time();
+        if(now >= scan) {
+            keyboard_info_t info;
+            uart_hid_read(&info, "/sys");
+            scan = now + G_USEC_PER_SEC;
+            if(!uart_hid_same(&selected, &info)) {
+                if(fd >= 0) close(fd);
+                fd       = -1;
+                selected = info;
+                invalidate();
+                requested   = false;
+                last_charge = last_level = 0;
+            }
+            if(fd < 0 && selected.state == KBD_ENUMERATED) fd = uart_hid_open(&selected, false);
+        }
+        if(now >= refresh) {
+            pgs_settings_refresh(client);
+            refresh = now + 5 * G_USEC_PER_SEC;
+        }
+        pgs_settings_event_t event;
+        while(pgs_settings_poll(client, &event)) {
+            if(strcmp(event.snapshot.epoch, snapshot->epoch) ||
+               snapshot->keyboard.generation != event.snapshot.keyboard.generation) {
+                if(snapshot->keyboard.valid && event.snapshot.keyboard.valid) {
+                    invalidate();
+                    last_charge = last_level = 0;
+                }
+                requested = false;
+            }
+            *snapshot = event.snapshot;
+        }
+        const pgs_keyboard_t * k = &snapshot->keyboard;
+        bool match               = fd >= 0 && k->valid && pgs_settings_recent(client) && !strcmp(k->link, "Ready") &&
+                     !strcmp(selected.port, k->port) && !strcmp(selected.instance, k->instance);
+        if(match && !requested) {
+            /* The local read queue exists BEFORE initial queries are issued. */
+            pgs_settings_keyboard_refresh(client, snapshot, PGS_KBD_THEME);
+            requested = true;
+        }
+        unsigned charge = match && k->has_level ? k->charge : 0;
+        unsigned level  = charge ? k->level : 0;
+        if(charge != last_charge || level != last_level) {
+            battery(charge, level);
+            last_charge = charge;
+            last_level  = level;
+        }
+        struct pollfd fds[] = {{quit_fd, POLLIN, 0}, {fd, POLLIN, 0}};
+        if(poll(fds, 2, 100) < 0) {
+            if(errno == EINTR) continue;
+            break;
+        }
+        if(fds[0].revents) break;
+        if(!fds[1].revents) continue;
+        bool lost = fds[1].revents & (POLLERR | POLLHUP | POLLNVAL);
+        for(int i = 0; i < 64 && !lost; i++) {
+            uint8_t data[ESCREEN_READ_SIZE];
+            ssize_t n = read(fd, data, sizeof(data));
+            if(n < 0 && errno == EINTR) continue;
+            if(n < 0 && errno == EAGAIN) break;
+            if(n <= 0)
+                lost = true;
+            else
+                receive(&selected.reports, data, (size_t)n);
+        }
+        if(lost) {
+            close(fd);
+            fd          = -1;
+            scan        = now + G_USEC_PER_SEC;
+            requested   = false;
+            last_charge = last_level = 0;
+            invalidate();
+        }
     }
-
-    if(ioctl(fd, HIDIOCGRAWINFO, &info) < 0) {
-        printf("write get %s info failed\n", path);
-        close(fd);
-        return NULL;
-    }
-
-    printf("write %s vendor=0x%04hx, product=0x%04hx\n", path, info.vendor, info.product);
-
-    buff[0] = ESCREEN_REPORT_ID_ESCREEN_OUTPUT;
-    buff[1] = id_scr_get_protocol_version;
-
-    if(sizeof(buff) != write(fd, buff, sizeof(buff))) {
-        printf("write %d %s failed %d\n", sizeof(buff), path, errno);
-    } else {
-        printf("write %d %s success\n", sizeof(buff), path);
-    }
-
-    usleep(100 * 1000);
-
-    buff[1] = id_scr_get_macro;
-    write(fd, buff, sizeof(buff));
-    usleep(100 * 1000);
-
-    buff[1] = id_scr_get_layer;
-    write(fd, buff, sizeof(buff));
-    usleep(100 * 1000);
-
-    buff[1] = id_scr_get_led;
-    write(fd, buff, sizeof(buff));
-    usleep(100 * 1000);
-
-    buff[1] = id_scr_get_output;
-    write(fd, buff, sizeof(buff));
-    usleep(100 * 1000);
-
-    buff[1] = id_scr_get_bat;
-    write(fd, buff, sizeof(buff));
-    usleep(100 * 1000);
-
-    buff[1] = id_scr_get_wpm;
-    write(fd, buff, sizeof(buff));
-    usleep(100 * 1000);
-
-    buff[1] = id_scr_get_sleep;
-    write(fd, buff, sizeof(buff));
-    usleep(100 * 1000);
-
-    close(fd);
-
+    if(fd >= 0) close(fd);
+    pgs_settings_close(client);
     return NULL;
 }
 
-static void * poll_thread(void * arg)
+void keyboard_hidraw_close(void)
 {
-    int fd;
-    int ret;
-    const char * path = "/dev/hidraw0";
-    struct hidraw_devinfo info;
-    unsigned char buf[512];
-    struct pollfd fds[1];
-
-    fd = open(path, O_RDONLY);
-    if(fd < 0) {
-        printf("poll open %s failed\n", path);
-        return NULL;
+    if(!thread) return;
+    while(eventfd_write(quit_fd, 1) < 0 && errno == EINTR) {
     }
-
-    if(ioctl(fd, HIDIOCGRAWINFO, &info) < 0) {
-        printf("poll get %s info failed\n", path);
-        close(fd);
-        return NULL;
-    }
-
-    printf("poll %s vendor=0x%04hx, product=0x%04hx\n", path, info.vendor, info.product);
-
-    fds[0].fd     = fd;
-    fds[0].events = POLLIN;
-
-    while(1) {
-        ret = poll(fds, 1, -1);
-        if(ret < 0) {
-            printf("poll %s failed\n", path);
-            break;
-        }
-
-        if(fds[0].revents & POLLIN) {
-            ssize_t len = read(fd, buf, sizeof(buf));
-            if(len < 0) {
-                printf("poll read %s failed\n", path);
-                continue;
-            } else if(len == 0) {
-                continue;
-            }
-
-            // for(uint8_t i = 0; i < len; i++) {
-            //     printf("%02x ", buf[i]);
-            // }
-            // printf("\n");
-
-            pthread_mutex_lock(&hidraw_mutex);
-            chry_ringbuffer_write(&hidraw_rxrb, buf, len);
-            pthread_mutex_unlock(&hidraw_mutex);
-        }
-    }
-
-    return NULL;
+    g_thread_join(thread);
+    thread = NULL;
+    close(quit_fd);
+    quit_fd = -1;
 }
 
 void keyboard_hidraw_init(void)
 {
-    pthread_t tid;
-    pthread_t tid2;
-
-    chry_ringbuffer_init(&hidraw_rxrb, keyboard_hidraw_rx_mempool, sizeof(keyboard_hidraw_rx_mempool));
-
-    pthread_create(&tid, NULL, poll_thread, NULL);
-
-    pthread_create(&tid2, NULL, write_thread, NULL);
+    if(thread) return;
+    quit_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    if(quit_fd < 0) return;
+    thread = g_thread_new("theme-reader", reader, NULL);
+    atexit(keyboard_hidraw_close);
 }
+#endif

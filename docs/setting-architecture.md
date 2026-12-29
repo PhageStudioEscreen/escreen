@@ -2,18 +2,30 @@
 
 适用于 [apps/setting](../apps/setting/)。页面操作和截图见[设置使用指南](settings.md)，部署和验收见[设置交接](setting-handoff.md)。
 
-> [设备设置服务](../services/settingsd/)已接入系统总线。已保存 [10 项偏好](setting-device-phase1.md#字段和界面转换)，1.91 已启用主亮度、空闲变暗和受保护的自动息屏，音频和电源仍只保存偏好。详见[第二阶段显示实现](setting-device-phase2.md)与[八阶段计划](setting-device-plan.md)。
+> [设备设置服务](../services/settingsd/)已接入系统总线。已保存 [10 项偏好](setting-device/phase1/preferences.md#字段和界面转换)，1.91 已启用主亮度、空闲变暗和受保护的自动息屏，音频和电源仍只保存偏好。详见[第二阶段显示实现](setting-device/phase2/README.md)与[八阶段计划](setting-device/README.md)。[第三阶段键盘与共享电池](setting-device/phase3/README.md)已接入独立查询线程、系统总线快照和两个只读应用。
 
 PC 默认使用[模拟后端](../apps/setting/src/backend/mock/)，ARM 默认使用[设备后端](../apps/setting/src/backend/device/)，两者复用[平台代码](../apps/setting/src/backend/common/)。PC 与实板共用模型和 LVGL 视图，差别在于编译选项和可用服务：
 
 | 功能 | PC 模拟器 | 实板默认实现 |
 | --- | --- | --- |
 | 键盘、存储空间 | 键盘样例或指定测试目录；分区使用示例容量 | UART-HID 枚举、可选协议查询与驱动计数；读取实际分区 |
-| 电池 | 示例读数可通过环境变量覆盖 | 采样未接入，缺失时显示未知；两端都会保存内置电池偏好 |
+| 电池 | 示例读数可通过环境变量覆盖 | 共享版使用键盘样本，缺失时显示未知；内置版仅保存偏好，不把键盘当屏幕电池 |
 | 文件与包 | 重置、清除会写入测试目录；配置包管理根后可实际安装和回滚测试包 | 配套包管理器操作安装目录，私有配置独立保存 |
 | 重新启动、升级模式 | 仅预览，不能调用主机重启命令 | 确认后请求设备重启或进入 Loader |
 | 显示、声音 | 交互模拟 | 服务保存偏好并按机型执行显示策略；声音只保存，无服务时只读 |
 | WLAN、蓝牙、USB、麦克风、语言和时间 | 交互模拟；连通性检测可能实际发起 ping | 暂不提供模拟连接、模拟采集或写入；未实现的入口显示不可用 |
+
+### 实板功能与后续设计
+
+这一页以代码当前行为为准。第 4–8 阶段共享[模块接入与兼容约定](setting-device/contracts.md#6-后续阶段共用契约)，不修改已有 10 项偏好的含义。下列链接指向待实现的设备控制，不表示相应页面已在实板开放。
+
+| 当前能复用的 UI / 数据 | 实板仍缺少的部分 |
+| --- | --- |
+| [WLAN 连接、密码、地址编辑](#wlan按流程拆分) | [第四阶段](setting-device/phase4/README.md)：真实无线事件、凭据、DHCP、路由和 DNS |
+| [USB 组合与静态 IPv4](#usb通过电脑共享的网络上网) | [第五阶段](setting-device/phase5/README.md)：单一 Gadget 控制者、主机验证、断线恢复 |
+| [蓝牙列表、配对界面](#蓝牙中心设备) | [第六阶段](setting-device/phase6/README.md)：BlueZ 身份、Agent 请求、真实连接与忘记 |
+| [声音偏好](#声音音量与输出设备)及[麦克风规则](#麦克风机型排除规则与设备设置) | [第七阶段](setting-device/phase7/README.md)：实际 PCM、静音、输入输出路由和处理链路 |
+| [更多设置](#更多设置)与[内置电池偏好](#电池共享与内置) | [第八阶段](setting-device/phase8/README.md)：跨应用语言与时间、RTC、内置电量计和省电执行 |
 
 ## 先找修改位置
 
@@ -72,7 +84,7 @@ main.c → pgs_app_setting.c            LVGL 生命周期、分发按键/点击�
 
 ## 键盘：UART-HID 枚举信息
 
-[键盘页](../apps/setting/src/menus/keyboard/page.c)只有一行「详细信息」，点击整行或按 Enter 才开始读取设备信息。每次进入详情从「设备信息」开始，左右键或横向滑动循环翻页，点底部圆点可直接跳转。详情打开期间每秒复查一次，Enter 或 R 立即刷新。Esc 或点击左侧图标返回键盘入口并停止轮询，再返回设置首页。
+[键盘页](../apps/setting/src/menus/keyboard/page.c)只有一行「详细信息」，点击整行或按 Enter 才开始本页的 sysfs 详情复查。服务端查询和电池采样不依赖详情页打开。每次进入详情从「设备信息」开始，左右键或横向滑动循环翻页，点底部圆点可直接跳转。详情打开期间每秒复查一次，Enter 或 R 立即刷新。Esc 或点击左侧图标返回键盘入口并停止本页轮询，再返回设置首页。
 
 | 页面 | 显示内容与来源 |
 | --- | --- |
@@ -83,9 +95,11 @@ main.c → pgs_app_setting.c            LVGL 生命周期、分发按键/点击�
 
 [读取后端](../apps/setting/src/backend/common/uart_hid.c)只使用设备树 `compatible` 匹配 `pgs,hid-over-uart` 的串口和它下面的 `BUS_RS232`（0013）HID 子设备。串口存在但没有 HID 子设备时，第二页只给出接口和配置波特率。SDK 驱动在注册 HID 前校验波特率，191 设备树配置 UART3、1000000 baud；缺少 `baudrate` 属性时采用驱动默认的 115200，格式错误不猜值。枚举状态不是在线探测结果。
 
-[协议版本查询](../apps/setting/src/backend/common/hid_version.c)仅在板端确认 EScreen 读写报告都以预期的非固定字节字段起始、且收发上限分别至少为 4 B 和 2 B（含 ID）时执行。后台线程使用对应的 `hidrawN`，再次核对总线、VID/PID、物理接口后发送一次只读查询 `0E 01`，仅接受 `0D 01` 开头的响应（小端版本号，等待 350 ms）。若设备节点尚未创建，下次刷新可重试打开。查询后按 HID 实例缓存结果，不因刷新反复发送，不设置参数，不直接打开串口或占用系统按键输入。PC 模拟器不发送查询，可用[模拟目录](../sim/README.md#环境变量覆盖)复现读数。
+**查询所有权**：只有[设置服务的查询线程](../services/settingsd/keyboard/keyboard.c)根据固件规则主动查询。[设备校验](../apps/setting/src/backend/common/hid_transport.c)复核总线、VID/PID、端口、字符设备与 sysfs 父子关系、已打开节点的描述符。遇到多个候选、异常布局或已知上限不足（收 22 B、发 2 B）不写。先发 `0E 01` 识别协议，确认 `0001` 后才能查询电池与主题；[报告契约](setting-device/phase3/protocol.md#报告契约)区分 2 B 请求、22 B 状态、描述符长度和传输上限。不能再用 4 B 缓冲截断读取。模拟器不打开真实设备。
 
-**Monitor Input**：键盘输出至其他主机时，设置服务可以通过同一 UART-HID 的独立只读队列接收报告 `0x0F`。仅更新显示活动时间，不触发协议查询，也不依赖键盘主题应用常驻。详见[报告校验与唤醒](setting-device-phase2.md#monitor-input-唤醒)。
+**应用**：[设备后端](../apps/setting/src/backend/device/device.c)在详情可见时异步读取 sysfs，按同一端口和实例合并[服务快照](../modules/settings_client/pgs_keyboard.h)；刷新不重查已确认的版本。键盘主题先就绪[只读队列](../apps/keyboard/src/keyboard_hidraw.c)，再请求服务补齐初始状态，动画事件仅供本地消费。两个应用从同一键盘快照取电池，断开、换代或过期清除旧值；状态变更不增加偏好修订号。详见[验证记录](setting-device/phase3/verification.md#当前验证基线)。
+
+**Monitor Input**：键盘输出至其他主机时，设置服务可以通过同一 UART-HID 的独立只读队列接收报告 `0x0F`。仅更新显示活动时间，不触发协议查询，也不依赖键盘主题应用常驻。详见[报告校验与唤醒](setting-device/phase2/wake.md#monitor-input-唤醒)。
 
 **SDK 驱动接口**：使用配套的 `kernel-6.1/drivers/hid/uart-hid/uart-hid-core.c` 构建并加载 UART-HID 模块后，串口设备目录下的 `uart_hid/` 提供只读属性。仅升级设置应用不会更新驱动。按设备树端口累计，核心模块卸载或重启后清零。
 
@@ -108,7 +122,7 @@ main.c → pgs_app_setting.c            LVGL 生命周期、分发按键/点击�
 
 [系统管理](../apps/setting/src/menus/more/system/page.c)依次列出「重置设置」「重新启动」「升级模式」。点击整行或按 Enter 打开[确认对话框](../apps/setting/src/menus/more/system/view.c)，默认选中「取消」。←→ 选择，Enter 确认；Esc 只关闭弹窗，保留原选中行。对话框打开时不能选底层项目。软件包更新和回滚仍在「应用」中操作。
 
-- **重置设置**：实板确认后用打开弹窗时的代次和修订号请求[系统服务](setting-device-phase1.md#保存与重置)，仅重置显示、声音和电池偏好，清除旧备份。PC [模拟后端](../apps/setting/src/backend/mock/values.c)先校验出厂模板中的亮度及变暗上限、音量和开关。允许旧模板缺少电池分组；若存在，该组必须提供有效提醒档位和省电开关。成功原子替换私有配置后才应用新快照；模板无效或写入失败时保持原配置。不会清空用户分区、其他应用的配置、存档或包内硬件规则。模拟器也会实际重置自己的设置偏好。
+- **重置设置**：实板确认后用打开弹窗时的代次和修订号请求[系统服务](setting-device/phase1/storage.md#保存与重置)，仅重置显示、声音和电池偏好，清除旧备份。PC [模拟后端](../apps/setting/src/backend/mock/values.c)先校验出厂模板中的亮度及变暗上限、音量和开关。允许旧模板缺少电池分组；若存在，该组必须提供有效提醒档位和省电开关。成功原子替换私有配置后才应用新快照；模板无效或写入失败时保持原配置。不会清空用户分区、其他应用的配置、存档或包内硬件规则。模拟器也会实际重置自己的设置偏好。
 - **重新启动 / 升级模式**：仅设备构建启用[电源命令](../apps/setting/src/backend/common/system.c)。通过 SDK 的 BusyBox 分别请求 `/sbin/reboot` 和 `/sbin/reboot loader`，不使用强制重启。异步等待命令退出时禁止重复提交；命令成功仅表示请求已发送，本页不再接受第二次提交。进入 Loader 模式后需用 USB 连接电脑，不会自动刷写固件。PC 模拟器和无屏测试不调用主机重启命令。
 
 ## 电池：共享与内置
@@ -128,7 +142,7 @@ main.c → pgs_app_setting.c            LVGL 生命周期、分发按键/点击�
 
 ## 显示：亮度与空闲时间
 
-[显示页](../apps/setting/src/menus/display/page.c)沿用 USB 的双分组列表。上组为屏幕亮度和息屏时间，下组为变暗亮度和变暗时间。[视图](../apps/setting/src/menus/display/view.c)左侧图标固定显示，模拟器右上角提供时间摘要和限制提示，设备端显示执行能力、故障或保存进度。前端不直接写背光。[显示控制器](../services/settingsd/display/display.c)独立计算亮度和空闲截止。1.91 走原版 DCS，2.29 只匹配 PWM，未标定时仅保存偏好。当前正式参数和逐项结果以[第二阶段实板记录](setting-device-phase2.md#191-第二阶段实板联调)为准。
+[显示页](../apps/setting/src/menus/display/page.c)沿用 USB 的双分组列表。上组为屏幕亮度和息屏时间，下组为变暗亮度和变暗时间。[视图](../apps/setting/src/menus/display/view.c)左侧图标固定显示，模拟器右上角提供时间摘要和限制提示，设备端显示执行能力、故障或保存进度。前端不直接写背光。[显示控制器](../services/settingsd/display/display.c)独立计算亮度和空闲截止。1.91 走原版 DCS，2.29 只匹配 PWM，未标定时仅保存偏好。当前正式参数和逐项结果以[第二阶段实板记录](setting-device/phase2/evidence.md#191-第二阶段实板联调)为准。
 
 [前台输入保护](../utils/pgs_wake.c)用短生命周期进程锁协调，core 0.1.1 在 libinput 入队前过滤唤醒动作，直接读取 evdev 的两款游戏也使用相同截止时间；不独占带 POWER 的 UART 键盘。激活息屏还要求输入源完整、前台已接入、监护存活以及固件明确允许。任一条件缺失都不能把新偏好当作已经熄光。
 
@@ -148,7 +162,7 @@ main.c → pgs_app_setting.c            LVGL 生命周期、分发按键/点击�
 
 [麦克风页](../apps/setting/src/menus/microphone/page.c)直接列出可用输入，左侧保留独立于播放的麦克风静音开关。↑↓ 选行，点按未选用的设备或按 Enter 切换输入；点齿轮或按 → 打开该设备的设置，不切换输入。当前输入也可按 Enter 进入设置。Esc 返回列表并保留焦点。
 
-- **配置位置**：[config.json](../apps/setting/resources/config.json) 随应用资源安装。由[清单](../apps/setting/base/info.json)的 `paths.hardware` 指定，启动时从只读包 `/usr/lib/pgs/apps/setting/` 读取。修改后实板重启服务，模拟器重启应用。读取失败或规则无效时不列出本机采集端，已连接且支持输入的蓝牙设备仍然可用。
+- **配置位置**：[硬件规则源](../apps/setting/resources/config.json)既用于构建固件，也随应用安装供模拟器按[清单](../apps/setting/base/info.json)读取。实板由[设置服务](../services/settingsd/config/store.c)读取 `/etc/pgs/hardware.json`，按机型过滤后发布给客户端；只换应用资源不能改变运行中的固件规则。修改对应文件后分别重启服务或模拟应用。规则无效时禁用本机采集；蓝牙输入是否可用需独立确认。
 - **排除规则**：[解析器](../apps/setting/src/core/mic_config.c)读取 `microphone.excluded_inputs`。按 `card` 精确匹配稳定声卡名称或 ID，不用枚举序号或界面昵称。可选的 `device` 指定采集 PCM 号，省略时排除该卡全部采集端。可选的 `model` 精确匹配设备树型号；省略时对所有机型生效。读取不到型号时保守应用全部排除规则。每个机型最多 8 条有效规则，卡名最多 63 字节。仅过滤输入，不影响播放。
 - **191 硬件限制**：[模拟清单](../apps/setting/src/backend/mock/values.c)保留硬件能枚举的原始端点。所有机型排除 ES8311 的 AEC 回环和 Loopback。仅 `PhageStudio EScreen 1.91` 另行排除存在硬件缺陷的 `rk3506-acodec-mic` 和 `rk3506acodecmic`，不能因为设备树有此节点就把它当成可用话筒。板端读取 `/proc/device-tree/model`；PC 模拟器默认 191，可用 `PGS_ESCREEN_MODEL=229` 模拟另一机型的输入策略。
 - **[设备设置](../apps/setting/src/menus/microphone/view.c)**：增益范围 0–100%，默认 60%，步长 5 个百分点。只有后端明确标记 `built_in` 的本机输入有回声消除（AEC）、噪声抑制（ANS）、自动增益（AGC）开关；启用 AGC 时跳过手动增益，关闭后恢复原值。蓝牙和其他外接输入只有增益。每次通过 `write_mic` 指定目标设备槽位和参数，不使用全局增益或全局 3A。调整非当前设备不会改变输入、输出或静音。当前只做模拟，不录音、不运行 DSP。
@@ -248,7 +262,7 @@ main.c → pgs_app_setting.c            LVGL 生命周期、分发按键/点击�
 
 ## 回归验证
 
-设备服务和客户端有[独立的隔离测试](setting-device-phase1.md#主机与实板分开验收)，使用临时根和私有 D-Bus。
+设备服务和客户端有[独立的隔离测试](setting-device/phase1/verification.md#主机与实板分开验收)，使用临时根和私有 D-Bus。
 
 [CI Build](ci.md#怎样看-pr-检查结果) 对设置模型和后端执行 GCC 静态分析，并用 AddressSanitizer 和 UBSan 运行 10 项无屏测试。其中[系统管理测试](../sim/tools/test_setting_system.c)检查损坏模板不会覆盖有效配置、重置不改硬件规则或存档，以及重启和升级只走预览。[应用测试](../sim/tools/test_setting_apps.c)与[包管理测试](../sim/tools/test_pgs_packages.py)分别检查界面行为和实际目录切换。
 

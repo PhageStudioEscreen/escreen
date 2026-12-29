@@ -37,13 +37,21 @@ static bool write_target(display_t * d, pgs_display_t * s, unsigned raw)
     s->requested_raw = raw;
     /* A short write or a failed readback can still leave the panel dark.
      * Keep this obligation even when a later probe clears the snapshot. */
-    if(!raw) d->blank_pending = true;
+    if(!raw) {
+        /* Do not wait for the next D-Bus notification tick to disarm
+         * background queries; the writer never takes our display mutex. */
+        g_atomic_int_set(d->inhibit_queries, 1);
+        d->blank_pending = true;
+    }
     const char * error = panel_write(&d->panel, d->rule, raw, s);
     if(error) {
         failed(s, error);
         return false;
     }
-    if(raw) d->blank_pending = false;
+    if(raw) {
+        d->blank_pending = false;
+        g_atomic_int_set(d->inhibit_queries, 0);
+    }
     SET(s->status, d->rule.readback == READ_HARDWARE && raw ? "Verified" : "Accepted");
     s->reason[0] = 0;
     return true;
@@ -242,16 +250,18 @@ static gpointer runtime(gpointer data)
     return NULL;
 }
 
-void display_start(display_t * d, const store_t * s, int heartbeat)
+void display_start(display_t * d, const store_t * s, int heartbeat, gint * inhibit_queries)
 {
-    *d = (display_t){.wake_fd       = -1,
-                     .panel.dir     = -1,
-                     .input.changes = -1,
-                     .input.monitor = -1,
-                     .input.gate    = -1,
-                     .rule          = s->panel,
-                     .heartbeat     = heartbeat,
-                     .supervised    = heartbeat >= 0};
+    g_atomic_int_set(inhibit_queries, 0);
+    *d = (display_t){.inhibit_queries = inhibit_queries,
+                     .wake_fd         = -1,
+                     .panel.dir       = -1,
+                     .input.changes   = -1,
+                     .input.monitor   = -1,
+                     .input.gate      = -1,
+                     .rule            = s->panel,
+                     .heartbeat       = heartbeat,
+                     .supervised      = heartbeat >= 0};
     g_mutex_init(&d->mutex);
     configure(d, s);
     pgs_display_t * state = &d->snapshot;

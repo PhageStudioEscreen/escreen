@@ -99,6 +99,8 @@ void pgs_widgets_macro_set_state(struct pgs_widgets_macro * macro, uint8_t state
     pgs_animation_stop(macro->macro_play);
     pgs_animation_stop(macro->macro_record);
 
+    lv_obj_set_style_opa(macro->macro1, LV_OPA_0, 0);
+    lv_obj_set_style_opa(macro->macro2, LV_OPA_0, 0);
     if(macro1) {
         lv_obj_set_style_opa(macro->macro1, macro->_macro1->opa, 0);
     }
@@ -151,11 +153,6 @@ void pgs_widgets_macro_set_state(struct pgs_widgets_macro * macro, uint8_t state
             lv_obj_set_style_opa(macro->macro_record, LV_OPA_0, 0);
             lv_obj_set_style_opa(macro->macro1, LV_OPA_0, 0);
             lv_obj_set_style_opa(macro->macro2, LV_OPA_0, 0);
-            pgs_animation_blink_fade(macro->macro_pause, 100, 100, LV_ANIM_REPEAT_INFINITE, macro->_macro->opa);
-            pgs_animation_blink_fade(macro->macro_play, 100, 100, LV_ANIM_REPEAT_INFINITE, macro->_macro->opa);
-            pgs_animation_blink_fade(macro->macro_record, 100, 100, LV_ANIM_REPEAT_INFINITE, macro->_macro->opa);
-            pgs_animation_blink_fade(macro->macro1, 100, 100, LV_ANIM_REPEAT_INFINITE, macro->_macro1->opa);
-            pgs_animation_blink_fade(macro->macro2, 100, 100, LV_ANIM_REPEAT_INFINITE, macro->_macro2->opa);
             break;
     }
 }
