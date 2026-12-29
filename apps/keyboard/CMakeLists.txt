@@ -15,6 +15,7 @@ pgs_app_inc(src)
 pgs_app_src(main.c)
 
 pgs_app_inc(src/widgets)
+pgs_app_inc(../../modules/settings_client)
 
 pgs_app_src(
     src/pgs_app_keyboard.c
@@ -31,9 +32,6 @@ if(STAGING_DIR AND NOT PC_SIM)
     if(NOT TARGET pgs_settings)
         add_subdirectory(../../modules/settings_client "${CMAKE_BINARY_DIR}/settings-client")
     endif()
-    pgs_app_inc(../setting/src)
-    pgs_app_src(../setting/src/backend/common/uart_hid.c ../setting/src/backend/common/hid_reports.c
-                ../setting/src/backend/common/hid_transport.c)
     target_link_libraries(pgs_keyboard pgs_settings)
 endif()
 
@@ -44,15 +42,9 @@ if(PC_SIM)
     target_compile_options(test_keyboard_params PRIVATE ${PGS_C_FLAGS} -UNDEBUG)
     target_link_libraries(test_keyboard_params PRIVATE $<TARGET_PROPERTY:pgs_keyboard,LINK_LIBRARIES>)
 
-    # Exercise the device reader with packet sockets and a fake settings client.
-    # Do not link either real transport or require GLib for normal PC builds.
-    pkg_check_modules(KEYBOARD_GLIB QUIET IMPORTED_TARGET glib-2.0)
-    if(KEYBOARD_GLIB_FOUND)
-        add_executable(test_keyboard_feed EXCLUDE_FROM_ALL
-            tests/test_feed.c src/keyboard_hidraw.c src/keyboard_batch.c)
-        target_include_directories(test_keyboard_feed PRIVATE
-            src ../setting/src ../../utils ../../modules/settings_client)
-        target_compile_options(test_keyboard_feed PRIVATE -Wall -Wextra -Werror -UNDEBUG)
-        target_link_libraries(test_keyboard_feed PRIVATE PkgConfig::KEYBOARD_GLIB)
-    endif()
+    # No transport is linked: exercise the same projection with a fake client.
+    add_executable(test_keyboard_feed EXCLUDE_FROM_ALL
+        tests/test_feed.c src/keyboard_hidraw.c src/keyboard_batch.c)
+    target_include_directories(test_keyboard_feed PRIVATE src ../../modules/settings_client)
+    target_compile_options(test_keyboard_feed PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 endif()

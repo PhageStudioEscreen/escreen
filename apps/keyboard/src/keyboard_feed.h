@@ -1,4 +1,5 @@
 #pragma once
+#include "pgs_keyboard.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -20,11 +21,11 @@ enum {
     KEYBOARD_WPM     = 1u << 5
 };
 
-enum { KEYBOARD_KEY_CAPACITY = 64 };
+enum { KEYBOARD_KEY_CAPACITY = PGS_KBD_KEY_LIMIT };
 
 typedef struct
 {
-    bool reset;
+    bool reset, reset_live;
     unsigned updated;
     uint8_t macro, layer, wpm, charge, level;
     bool slot1, slot2, caps_lock, num_lock;

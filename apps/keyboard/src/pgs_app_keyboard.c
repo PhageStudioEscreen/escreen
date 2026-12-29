@@ -212,6 +212,13 @@ lv_obj_t * pgs_app_keyboard_init(lv_obj_t * obj, lv_group_t * group, void (*key_
     return ui_container;
 }
 
+static void reset_live_widgets(void)
+{
+    if(keyboard_inst.wpmlabel) lv_label_set_text(keyboard_inst.wpmlabel->text, "N/A");
+    pgs_widgets_keyroll_reset(keyboard_inst.keyroll);
+    pgs_widgets_keyanim_reset(keyboard_inst.keyanim);
+}
+
 static void reset_widgets(void)
 {
     pgs_widgets_macro_set_state(keyboard_inst.macro, PGS_WIDGETS_MACRO_STATE_UNKNOWN, false, false);
@@ -232,9 +239,7 @@ static void reset_widgets(void)
     pgs_widgets_output_set_state(keyboard_inst.usb, PGS_WIDGETS_OUTPUT_STATE_UNKNOWN, false);
     pgs_widgets_output_set_state(keyboard_inst.scr, PGS_WIDGETS_OUTPUT_STATE_UNKNOWN, false);
     pgs_widgets_bat_set_state(keyboard_inst.bat, PGS_WIDGETS_BAT_STATE_UNKNOWN, 0);
-    if(keyboard_inst.wpmlabel) lv_label_set_text(keyboard_inst.wpmlabel->text, "N/A");
-    pgs_widgets_keyroll_reset(keyboard_inst.keyroll);
-    pgs_widgets_keyanim_reset(keyboard_inst.keyanim);
+    reset_live_widgets();
 }
 
 void pgs_app_keyboard_update(void)
@@ -263,7 +268,10 @@ void pgs_app_keyboard_update(void)
 
     keyboard_frame_t frame;
     keyboard_feed_take(&frame);
-    if(frame.reset) reset_widgets();
+    if(frame.reset)
+        reset_widgets();
+    else if(frame.reset_live)
+        reset_live_widgets();
     if(frame.updated & KEYBOARD_MACRO)
         pgs_widgets_macro_set_state(keyboard_inst.macro,
                                     frame.macro < PGS_WIDGETS_MACRO_STATE_MAX ? frame.macro
