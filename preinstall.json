@@ -1,0 +1,12 @@
+{
+  "menu": true,
+  "keyboard": true,
+  "setting": true,
+  "pomodoro": true,
+  "helloworld": true,
+  "flappybird": true,
+  "sushi": true,
+  "nes": true,
+  "benchmark": false,
+  "template": false
+}
