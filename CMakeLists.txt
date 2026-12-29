@@ -26,11 +26,17 @@ if(PGS_BUILD_SETTINGSD)
     add_subdirectory(services/settingsd)
 endif()
 
-# ---- applications to build (override with -DPGS_APPS="nes sushi") -------------
-set(PGS_APPS "menu;helloworld;keyboard;setting;flappybird;sushi;nes"
-    CACHE STRING "Applications to build (space-separated names)")
-string(REPLACE " " ";" PGS_APPS "${PGS_APPS}")
-set(PGS_APPS "${PGS_APPS}" CACHE STRING "" FORCE)
+# Firmware selection is independent of the CI/release catalog and of
+# explicit single-app builds. Never cache the resolved manifest contents.
+option(PGS_PREINSTALL "Build the firmware apps selected by preinstall.json" OFF)
+if(PGS_PREINSTALL)
+    include(pgs-preinstall)
+    pgs_preinstall_apps(PGS_APPS)
+else()
+    set(PGS_APPS "menu;helloworld;keyboard;setting;flappybird;sushi;nes"
+        CACHE STRING "Applications to build (space-separated names)")
+    string(REPLACE " " ";" PGS_APPS "${PGS_APPS}")
+endif()
 
 # Each app requests its own exact version and LVGL profile. The first consumer
 # creates that shared target; later consumers link the identical target.

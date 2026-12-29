@@ -52,6 +52,7 @@ pgs_app_src_glob("nes_lib/*.c")
 ```sh
 make                        # 配置 + 构建默认 7 个应用(build/ 目录)
 make nes                    # 只构建 nes(等价于 -DPGS_APPS="nes" 重新配置)
+make PGS_APPS="menu helloworld"  # 一次配置两个应用；make menu helloworld 会分别配置
 PGS_APPS="nes benchmark" make   # 环境变量方式指定子集
 stage="$(mktemp -d)" && make install DESTDIR="$stage" PREFIX=/usr  # 仅暂存到新目录
 make rebuild                # 清空本地构建目录后重建
@@ -78,6 +79,14 @@ pgs install DESTDIR="$stage"
 需要限定应用时，在同一条命令中指定，例如 `pgs install PGS_APPS=keyboard DESTDIR="$stage"`。用全新目录核对安装结果，避免混入其他构建的文件。普通应用构建不含独立设置服务；需要时追加 `PGS_BUILD_SETTINGSD=ON`。
 
 直接调用 Make 时也须在安装命令中传入交叉编译参数。单独执行没有这些参数的 `make install` 会按主机环境重新配置。
+
+```sh
+O="$(realpath ../sdk/buildroot/output/rockchip_rk3506_pgs)" &&
+stage="$(mktemp -d)" &&
+make install CMAKE="$O/host/bin/cmake" \
+    CC="$O/host/bin/arm-buildroot-linux-gnueabihf-gcc" \
+    STAGING_DIR="$O/staging" PREFIX=/usr DESTDIR="$stage"
+```
 
 产物布局:
 
@@ -135,25 +144,41 @@ pgs PGS_APPS=keyboard build
 
 先核对同级 SDK。`device/rockchip/.chips/rk3506/` 下应有[对应机型的板级配置](../README.md#2-首次构建-sdk)，Buildroot 还需提供 `configs/rockchip_rk3506_pgs_defconfig` 和下面的包。若缺失，请核对 SDK 版本及配套补丁，不要用另一机型的配置替代。
 
-包定义位于 `sdk/buildroot/package/pgs-escreen/pgs-escreen.mk`。Buildroot 从同级 EScreen 仓库同步输入，在临时目录安装，再按包更新生成的 `target/`，不会访问实板。旧布局的备份留在包构建目录的 `legacy.*` 下，不进入新镜像。
+### 固件预装应用
 
-以该 SDK 的 `PGS_ESCREEN_MAKE_ARGS` 和 `PGS_ESCREEN_DEPENDENCIES` 为准。固件构建需要 `PGS_BUILD_SETTINGSD=ON`，并提供设置服务、包管理与应用依赖。不能只检查编译用的 sysroot，还要核对实际安装树。
+在 EScreen 根目录的 [preinstall.json](../preinstall.json) 中按应用 ID 设置 JSON 布尔值。
+例如 `"pomodoro": true` 预装番茄钟，改为 `false` 后下一版固件不再预装。不要把
+`true`、`false` 写成字符串。新增应用不会因为目录存在而自动加入，请在清单内显式启用。
+`menu` 是启动入口，必须为 `true`。启动设置服务不依赖是否预装设置界面。
 
-在 EScreen 根目录重建 Buildroot 包。以下命令会写入同级 SDK 输出，不要与其他构建并发：
+从同级 SDK 根目录运行（首次先用 `./build.sh lunch` 选板）：
 
 ```sh
-br="$(realpath ../sdk/buildroot/output/rockchip_rk3506_pgs)" &&
-make -C ../sdk/buildroot O="$br" ARCH=arm pgs-escreen-rebuild
+./build.sh rootfs    # 更新系统盘，输出 rockdev/rootfs.img
+# 或
+./build.sh           # 构建整套板级固件，含出厂 userdata 镜像
 ```
+
+`pgs-escreen` 每次检查同级 EScreen 工作区的构建输入，包含未提交的源码、资源和清单。
+只同步发生变化的文件，CMake 复用已有对象。新安装树在临时目录生成，再更新 Buildroot
+的 `target/`；取消预装时一并移除旧包和对应 D-Bus 链接。无需先手动执行
+`pgs-escreen-rebuild`。这不会操作实机，也不会清除用户分区。只重打应用包、执行
+`./build.sh firmware` 或更改设备上的文件都不能代替重新构建 rootfs。
+
+在 EScreen 根目录可用 `pgs PGS_PREINSTALL=ON PGS_BUILD_SETTINGSD=ON build` 单独复核
+固件选择。普通 `make`、显式 `PGS_APPS`、模拟器和 CI/Release 仍按原有规则选应用，
+预装开关不代表上传或发布。新增构建依赖应同时更新 SDK 的
+`buildroot/package/pgs-escreen/{Config.in,pgs-escreen.mk}`。不要并发写同一个 Buildroot 输出。
 
 在 `escreen/` 根目录可用[安装检查](../sim/tools/test_pgs_install.py)核对生成的目录、清单、可执行权限、服务链接和启动入口。迁移回归只使用临时目录，不改动指定的安装树：
 
 ```sh
-python3 sim/tools/test_pgs_install.py ../sdk/buildroot/output/rockchip_rk3506_pgs/target \
-    menu helloworld keyboard setting flappybird sushi nes
+python3 sim/tools/test_pgs_install.py ../sdk/buildroot/output/rockchip_rk3506_pgs/target
+python3 -B -m unittest tools.tests.test_preinstall
 ```
 
-链接使用 `-Wl,--as-needed`，只有实际引用的库才进入 ELF 的 `DT_NEEDED`。核对运行库时以生成的程序为准。
+依赖由 `.mk` 的 `PGS_ESCREEN_DEPENDENCIES` 声明，除原有图形、输入与多媒体库外，还包括设置服务所需的 libglib2、D-Bus、cJSON 和包管理所需的 Python 3、OpenSSL、CA 证书。链接采用 `-Wl,--as-needed`，只有
+真正被引用的库会进入可执行文件的 `DT_NEEDED`。
 
 ## 新增/调整构建声明
 
