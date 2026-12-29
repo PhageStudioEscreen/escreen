@@ -240,6 +240,60 @@ class Service(unittest.TestCase):
         self.assertFalse(self.backup.exists())
         self.snapshot(revision=1)
 
+    def test_keyboard_live_stream(self):
+        self.keyboard()
+        monitor = bytes.fromhex("06 b0 ff 09 b1 a1 01 85 0f 09 b2 95 08 75 08 81 02 c0")
+        self.descriptor.write_bytes(self.descriptor.read_bytes() + monitor)
+        self.start()
+        self.connect_keyboard()
+        self.query(36)
+        self.report(36, 1, 68)
+        self.kb("Fresh")
+        before = self.main.read_bytes()
+        for epoch, mask, error in ((self.epoch, 0, "InvalidArgs"), (self.epoch, 4, "InvalidArgs"),
+                                   ("old", 1, "Conflict"), (self.epoch, 1, "AccessDenied")):
+            self.call("OpenKeyboardStream", epoch, self.generation, mask, error=error)
+        self.quiet()
+        pressed = bytes([15, 4, 0, 0, 0, 0, 0, 1])
+        self.peer.send(pressed)  # must not be replayed to a later subscriber
+        exe = CLIENT.with_name("test_keyboard_live")
+        with subprocess.Popen([exe], env=self.env, cwd=self.root, stdout=subprocess.PIPE, text=True) as child:
+            try:
+                replies = {32: (1, 1, 0), 33: (3,), 34: (3,), 35: (1, 3, 2, 2, 3, 2, 2, 2), 37: (77,)}
+                self.peer.settimeout(4)
+                while replies:
+                    query = self.peer.recv(64)
+                    self.assertEqual(len(query), 2)
+                    self.assertEqual(query[0], 14)
+                    self.assertIn(query[1], replies)
+                    self.report(query[1], *replies.pop(query[1]))
+                self.assertEqual(child.stdout.readline().strip(), "initialized")
+                public = self.snapshot(revision=1)
+                self.assertIn("status-v1", public)
+                self.assertNotIn("wpm", public.lower())
+                self.assertNotIn("0x4d", public.lower())
+                # A second consumer reads the already-populated indicators.
+                self.advance(1100)
+                self.hint("indicators")
+                self.quiet()
+                self.call("OpenKeyboardStream", self.epoch, self.generation, 1, error="AccessDenied")
+                self.peer.send(pressed[:-1])
+                self.peer.send(pressed[:-1] + bytes([0]))
+                self.peer.send(pressed)
+                self.assertEqual(child.stdout.readline().strip(), "released")
+                self.peer.send(pressed)
+                self.assertEqual(child.stdout.readline().strip(), "reclaimed")
+                self.query(37)
+                self.report(37, 0)
+                self.assertEqual(child.stdout.readline().strip(), "reopened")
+                self.peer.close()
+                self.assertEqual(child.stdout.readline().strip(), "retired")
+                self.assertEqual(child.wait(timeout=5), 0)
+                self.assertEqual(before, self.main.read_bytes())
+            finally:
+                if child.poll() is None:
+                    child.terminate()
+
     def test_keyboard_battery(self):
         self.keyboard()
         self.start()

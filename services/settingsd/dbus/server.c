@@ -2,6 +2,7 @@
 #include "display.h"
 #include "guard.h"
 #include "keyboard.h"
+#include "keyboard_stream.h"
 #include "wire.h"
 #include "interface.h"
 
@@ -20,6 +21,7 @@ typedef struct
     uint64_t display_sequence, keyboard_sequence, keyboard_generation;
     keyboard_t keyboard;
     gint64 keyboard_notify;
+    pgs_keyboard_indicators_t indicators;
     GAsyncQueue * requests;
     /* Dispatch context only, bounded even if clients continually reconnect. */
     GHashTable * hint_counts;
@@ -174,15 +176,42 @@ static void notify_changes(server_t * server, unsigned mask, bool storage_change
     pgs_keyboard_t keyboard = keyboard_snapshot(&server->keyboard);
     gint64 now              = g_get_monotonic_time();
     bool changed            = keyboard.sequence != server->keyboard_sequence;
-    bool urgent             = keyboard.generation != server->keyboard_generation || strcmp(keyboard.sample, "Fresh");
+    bool urgent             = keyboard.generation != server->keyboard_generation || strcmp(keyboard.sample, "Fresh") ||
+                  memcmp(&server->indicators, &keyboard.indicators, sizeof(server->indicators));
     if(!mask && !storage_changed && display.sequence == server->display_sequence &&
        !(changed && (urgent || now >= server->keyboard_notify)))
         return;
     server->display_sequence    = display.sequence;
     server->keyboard_sequence   = keyboard.sequence;
     server->keyboard_generation = keyboard.generation;
+    server->indicators          = keyboard.indicators;
     if(changed) server->keyboard_notify = now + G_USEC_PER_SEC;
     notify(server, mask);
+}
+
+/* Only an authenticated bus peer can receive the read endpoint. The
+ * descriptor travels in the unicast reply, never in a public signal. */
+static const char * open_stream(server_t * server, GDBusMethodInvocation * call)
+{
+    const char * epoch;
+    guint64 generation;
+    guint streams;
+    g_variant_get(g_dbus_method_invocation_get_parameters(call), "(&stu)", &epoch, &generation, &streams);
+    if(strcmp(epoch, server->epoch)) return "Conflict";
+    if(!(g_dbus_connection_get_capabilities(server->bus) & G_DBUS_CAPABILITY_FLAGS_UNIX_FD_PASSING)) return "NotReady";
+    g_autoptr(GVariant) reply = g_dbus_connection_call_sync(
+        server->bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+        "GetConnectionUnixProcessID", g_variant_new("(s)", g_dbus_method_invocation_get_sender(call)),
+        G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 1000, NULL, NULL);
+    if(!reply) return "AccessDenied";
+    guint32 pid;
+    g_variant_get(reply, "(u)", &pid);
+    int fd             = -1;
+    const char * error = keyboard_stream_open(&server->keyboard, pid, generation, streams, &fd);
+    if(error) return error;
+    g_autoptr(GUnixFDList) fds = g_unix_fd_list_new_from_array(&fd, 1);
+    g_dbus_method_invocation_return_value_with_unix_fd_list(call, g_variant_new("(h)", 0), fds);
+    return NULL;
 }
 
 static void complete(server_t * server, GDBusMethodInvocation * call)
@@ -202,6 +231,9 @@ static void complete(server_t * server, GDBusMethodInvocation * call)
     else if(!strcmp(method, "GetSnapshot")) {
         g_dbus_method_invocation_return_value(call, snapshot(server, access));
         return;
+    } else if(!strcmp(method, "OpenKeyboardStream")) {
+        error = access.query ? open_stream(server, call) : "AccessDenied";
+        if(!error) return;
     } else if(!strcmp(method, "RequestKeyboardRefresh")) {
         const char *epoch, *scope;
         guint64 generation;
@@ -268,7 +300,8 @@ static void dispatch(GDBusConnection * bus, const char * sender, const char * pa
     (void)params;
     server_t * server = data;
     if(g_async_queue_length(server->requests) >= 32 ||
-       (!strcmp(method, "RequestKeyboardRefresh") && !admit_hint(server, sender))) {
+       ((!strcmp(method, "RequestKeyboardRefresh") || !strcmp(method, "OpenKeyboardStream")) &&
+        !admit_hint(server, sender))) {
         g_dbus_method_invocation_return_dbus_error(call, SETTINGS_ERROR "NotReady", "NotReady");
         return;
     }

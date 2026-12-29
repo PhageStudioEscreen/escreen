@@ -1,59 +1,50 @@
-#include "keyboard_hidraw.h"
+#include "keyboard_batch.h"
 #include <string.h>
 
-/* Only the defined payload prefix is meaningful. There is deliberately
- * no battery, sleep, version or VIA entry in this passive state map. */
-static const struct
+static uint8_t charge(const pgs_keyboard_t * k)
 {
-    uint8_t indicator, size;
-} fields[] = {
-    [id_scr_get_macro - id_scr_get_macro]  = {KEYBOARD_MACRO, 3},
-    [id_scr_get_layer - id_scr_get_macro]  = {KEYBOARD_LAYER, 1},
-    [id_scr_get_led - id_scr_get_macro]    = {KEYBOARD_LOCKS, 1},
-    [id_scr_get_output - id_scr_get_macro] = {KEYBOARD_OUTPUT, 8},
-    [id_scr_get_wpm - id_scr_get_macro]    = {KEYBOARD_WPM, 1},
-};
-
-unsigned keyboard_indicator(uint8_t command)
-{
-    if(command < id_scr_get_macro || command > id_scr_get_wpm) return 0;
-    return fields[command - id_scr_get_macro].indicator;
+    return k->has_level && !strcmp(k->sample, "Fresh") ? k->charge : PGS_CHARGE_UNKNOWN;
 }
 
-void keyboard_batch_receive(keyboard_batch_t * batch, const uint8_t * report, size_t size)
+/* Apply only changed groups: a new battery reading must not restart a
+ * blinking output icon. Missing status is distinct from a measured zero. */
+void keyboard_project(keyboard_frame_t * f, keyboard_needs_t needs, const pgs_keyboard_t * previous,
+                      const pgs_keyboard_t * current)
 {
-    if(escreen_monitor(report, size)) {
-        if(report[7] && batch->count < sizeof(batch->keys)) batch->keys[batch->count++] = report[1];
-        return;
+    const pgs_keyboard_indicators_t * a = &previous->indicators;
+    const pgs_keyboard_indicators_t * b = &current->indicators;
+    uint8_t power                       = charge(current);
+    if(needs.battery && (charge(previous) != power || (power && previous->level != current->level))) {
+        f->updated |= KEYBOARD_BATTERY;
+        f->charge = power;
+        f->level  = f->charge ? current->level : 0;
     }
-    if(!escreen_status(report, size) || !keyboard_indicator(report[1])) return;
-    unsigned i = report[1] - id_scr_get_macro;
-    memcpy(batch->fields[i], report + 2, fields[i].size);
-    batch->updated |= fields[i].indicator;
-}
-
-void keyboard_batch_export(const keyboard_batch_t * batch, keyboard_frame_t * frame)
-{
-    const uint8_t * macro  = batch->fields[0];
-    const uint8_t * output = batch->fields[id_scr_get_output - id_scr_get_macro];
-    uint8_t leds           = batch->fields[id_scr_get_led - id_scr_get_macro][0];
-
-    *frame = (keyboard_frame_t){
-        .reset     = batch->reset,
-        .updated   = batch->updated,
-        .macro     = macro[0],
-        .slot1     = macro[1] == 1,
-        .slot2     = macro[2] == 1,
-        .layer     = batch->fields[id_scr_get_layer - id_scr_get_macro][0],
-        .caps_lock = (leds & 2) != 0,
-        .num_lock  = (leds & 1) != 0,
-        .mode      = output[0],
-        .target    = output[1],
-        .charge    = batch->charge,
-        .level     = batch->level,
-        .wpm       = batch->fields[id_scr_get_wpm - id_scr_get_macro][0],
-        .count     = batch->count,
-    };
-    memcpy(frame->outputs, output + 2, sizeof(frame->outputs));
-    memcpy(frame->keys, batch->keys, frame->count);
+    if(!current->has_indicators) return;
+    unsigned added = b->known & ~a->known;
+    if((needs.indicators & KEYBOARD_MACRO) && (b->known & PGS_KBD_MACRO) &&
+       ((added & PGS_KBD_MACRO) || a->macro != b->macro || a->slot1 != b->slot1 || a->slot2 != b->slot2)) {
+        f->updated |= KEYBOARD_MACRO;
+        f->macro = b->macro;
+        f->slot1 = b->slot1;
+        f->slot2 = b->slot2;
+    }
+    if((needs.indicators & KEYBOARD_LAYER) && (b->known & PGS_KBD_LAYER) &&
+       ((added & PGS_KBD_LAYER) || a->layer != b->layer)) {
+        f->updated |= KEYBOARD_LAYER;
+        f->layer = b->layer;
+    }
+    if((needs.indicators & KEYBOARD_LOCKS) && (b->known & PGS_KBD_LOCKS) &&
+       ((added & PGS_KBD_LOCKS) || a->leds != b->leds)) {
+        f->updated |= KEYBOARD_LOCKS;
+        f->caps_lock = (b->leds & 2) != 0;
+        f->num_lock  = (b->leds & 1) != 0;
+    }
+    if((needs.indicators & KEYBOARD_OUTPUT) && (b->known & PGS_KBD_OUTPUT) &&
+       ((added & PGS_KBD_OUTPUT) || a->mode != b->mode || a->target != b->target ||
+        memcmp(a->outputs, b->outputs, sizeof(b->outputs)))) {
+        f->updated |= KEYBOARD_OUTPUT;
+        f->mode   = b->mode;
+        f->target = b->target;
+        memcpy(f->outputs, b->outputs, sizeof(f->outputs));
+    }
 }

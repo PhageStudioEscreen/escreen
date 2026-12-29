@@ -1,6 +1,8 @@
 #define _GNU_SOURCE
 #include "keyboard.h"
 #include "sample.h"
+#include "reports.h"
+#include "pgs_wake.h"
 #include "wire.h"
 #include "activity.h"
 #include "backend/common/uart_hid.h"
@@ -18,7 +20,7 @@
 #define HINT(scope) (1u << (scope))
 
 /* The order is the priority. Only this table can originate a HID write. */
-enum { VERSION, BATTERY, FIRST_THEME, COMMANDS = FIRST_THEME + 5 };
+enum { VERSION, BATTERY, FIRST_THEME, WPM = FIRST_THEME + 4, COMMANDS };
 static const uint8_t commands[COMMANDS] = {
     id_scr_get_protocol_version, id_scr_get_bat, id_scr_get_macro, id_scr_get_layer, id_scr_get_led,
     id_scr_get_output,           id_scr_get_wpm};
@@ -36,12 +38,13 @@ typedef struct
     pgs_keyboard_t state;
     int fd, flight;
     int64_t deadline, next_scan, next_hint_scan, next_open, sample_time, next_theme;
-    bool internal, observed, theme, battery, bound, awaiting_write, version_written;
+    bool internal, observed, theme, indicators, battery, bound, awaiting_write, version_written;
+    bool private_wpm;
     int64_t write_retry;
     command_t command[COMMANDS];
 } session_t;
 
-static void wake(keyboard_t * k)
+void keyboard_wake(keyboard_t * k)
 {
     if(k->wake < 0) return;
     while(eventfd_write(k->wake, 1) < 0 && errno == EINTR) {
@@ -87,7 +90,7 @@ const char * keyboard_request(keyboard_t * k, uint64_t generation, const char * 
     bool current = generation == k->published.generation;
     if(current && k->thread && k->enabled && (!k->internal || scope != PGS_KBD_BATTERY)) {
         k->requested |= HINT(scope);
-        wake(k);
+        keyboard_wake(k);
     }
     g_mutex_unlock(&k->lock);
     return current ? NULL : "Conflict";
@@ -186,7 +189,9 @@ static void receive(session_t * s, const uint8_t * data, int64_t now)
             s->state.protocol     = version;
             if(version == 1) {
                 link_state(s, "Ready", "");
-                s->battery = !s->internal;
+                s->state.has_indicators     = true;
+                s->state.indicators.streams = PGS_KBD_WPM | (s->device.reports.monitor_input ? PGS_KBD_KEYS : 0);
+                s->battery                  = !s->internal;
             } else
                 link_state(s, "Unsupported", "ProtocolVersion");
         }
@@ -226,29 +231,41 @@ static void timeout(session_t * s, int cmd, int64_t now, const char * reason)
 
 /* Bound each pass so a continuously readable device cannot starve
  * cancellation, deadlines or the next permitted query. */
-static void read_batch(session_t * s, int64_t now)
+static bool read_batch(session_t * s, int64_t now, unsigned streams, pgs_keyboard_events_t * events)
 {
     for(unsigned n = 0; n < 64 && s->fd >= 0; n++) {
         uint8_t data[ESCREEN_READ_SIZE];
         ssize_t bytes = read(s->fd, data, sizeof(data));
         if(bytes < 0 && errno == EINTR) continue;
-        if(bytes < 0 && errno == EAGAIN) return;
+        if(bytes < 0 && errno == EAGAIN) return true;
         if(bytes <= 0) {
             disconnect_device(s);
-            return;
+            return false;
         }
         if(escreen_status(data, (size_t)bytes)) receive(s, data, now);
+        if(s->state.has_indicators) keyboard_decode(&s->state.indicators, events, streams, data, (size_t)bytes);
     }
+    return false;
 }
 
 static void schedule(session_t * s, int64_t now)
 {
     if(!s->state.has_protocol || s->state.protocol != 1) return;
-    if(s->theme && now >= s->next_theme) {
-        for(int i = FIRST_THEME; i < COMMANDS; i++) s->command[i].pending = true;
+    if((s->theme || s->indicators) && now >= s->next_theme) {
+        /* Preserve the five-query legacy theme group. New subscriptions
+         * request WPM only on a private stream, never as public state. */
+        static const uint8_t groups[] = {PGS_KBD_MACRO, PGS_KBD_LAYER, PGS_KBD_LOCKS, PGS_KBD_OUTPUT};
+        for(int i = FIRST_THEME; i < WPM; i++) {
+            if(s->theme || (s->flight != i && !(s->state.indicators.known & groups[i - FIRST_THEME])))
+                s->command[i].pending = true;
+        }
+        if(s->theme) {
+            s->private_wpm          = false;
+            s->command[WPM].pending = true;
+        }
         s->next_theme = now + SECOND;
-        s->theme      = false;
-        s->battery    = true;
+        s->battery |= s->theme;
+        s->theme = s->indicators = false;
     }
     if(s->flight != BATTERY &&
        ((s->battery && (strcmp(s->state.sample, "Fresh") || now - s->sample_time >= 5 * SECOND)) ||
@@ -314,7 +331,7 @@ static int wait_ms(const session_t * s, int64_t now, bool off)
     if(!off && s->awaiting_write) next = MIN(next, s->write_retry);
     if(!strcmp(s->state.sample, "Fresh")) next = MIN(next, s->sample_time + TTL);
     if(!off && s->fd >= 0 && s->flight < 0) {
-        if(s->theme && s->state.protocol == 1) next = MIN(next, s->next_theme);
+        if((s->theme || s->indicators) && s->state.protocol == 1) next = MIN(next, s->next_theme);
         if(!s->internal && s->state.protocol == 1 && !s->command[BATTERY].pending)
             next = MIN(next, s->sample_time + 30 * SECOND);
         for(int i = 0; i < COMMANDS; i++)
@@ -342,8 +359,8 @@ static gpointer worker(gpointer data)
 {
     keyboard_t * k = data;
     session_t s    = {.fd = -1, .flight = -1};
-    uint64_t reset = 0;
-    int watch      = -1;
+    uint64_t reset = 0, armed = 0;
+    int watch = -1;
 #ifndef SETTINGS_TEST
     watch = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
     if(watch >= 0 && inotify_add_watch(watch, "/dev", IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO) < 0) {
@@ -356,9 +373,11 @@ static gpointer worker(gpointer data)
         g_mutex_lock(&k->lock);
         bool stop = k->stop, enabled = k->enabled, off = g_atomic_int_get(&k->off);
         uint64_t serial = k->reset, hinted_generation = k->published.generation;
-        bool internal  = k->internal;
-        unsigned hints = k->requested;
-        k->requested   = 0;
+        bool internal    = k->internal;
+        uint64_t channel = k->stream_serial;
+        unsigned streams = k->streams;
+        unsigned hints   = k->requested;
+        k->requested     = 0;
         g_mutex_unlock(&k->lock);
         if(stop) break;
         if(reset != serial) {
@@ -381,11 +400,31 @@ static gpointer worker(gpointer data)
              * before discover() runs, not just during enumeration. */
             if(s.state.generation != hinted_generation) hints = 0;
             if(hints & HINT(PGS_KBD_THEME)) s.theme = true;
+            if(hints & HINT(PGS_KBD_INDICATORS)) s.indicators = true;
             if(hints & HINT(PGS_KBD_BATTERY)) s.battery = true;
             pgs_keyboard_t last_checked = s.state;
-            read_batch(&s, now);
+            /* Never give a new subscriber the pre-existing HID backlog.
+             * Drain in bounded passes before arming its private channel. */
+            pgs_keyboard_events_t events = {0};
+            bool drained                 = read_batch(&s, now, !off && armed == channel ? streams : 0, &events);
+            if(drained && streams && armed != channel && s.state.generation == hinted_generation) {
+                armed = channel;
+                if((streams & PGS_KBD_WPM) && !s.command[WPM].pending && s.flight != WPM) {
+                    s.private_wpm          = true;
+                    s.command[WPM].pending = true;
+                }
+            }
             now = display_time();
             if(s.flight >= 0 && now >= s.deadline) timeout(&s, s.flight, now, "Timeout");
+            /* Do not continue retrying a private initial WPM query after
+             * the subscriber left. Already written requests may finish. */
+            if(s.private_wpm && !(streams & PGS_KBD_WPM)) {
+                s.command[WPM].pending = false;
+                if(s.flight == WPM && s.awaiting_write) {
+                    s.flight         = -1;
+                    s.awaiting_write = false;
+                }
+            }
             expire(&s.state, now, s.sample_time);
             g_mutex_lock(&k->lock);
             bool allowed = k->reset == reset && !k->stop && !g_atomic_int_get(&k->off);
@@ -401,11 +440,15 @@ static gpointer worker(gpointer data)
             g_mutex_lock(&k->lock);
             if(k->reset == reset) {
                 if(!pgs_keyboard_equal(&s.state, &k->published)) {
-                    if(k->published.generation != s.state.generation) k->requested = 0;
+                    if(k->published.generation != s.state.generation) {
+                        k->requested = 0;
+                        keyboard_stream_close(k);
+                    }
                     s.state.sequence = k->published.sequence + 1;
                     k->published     = s.state;
                 }
                 k->sampled_at = s.sample_time;
+                keyboard_stream_send(k, channel, &events);
             }
             g_mutex_unlock(&k->lock);
         }
@@ -425,7 +468,11 @@ static gpointer worker(gpointer data)
 void keyboard_init(keyboard_t * k)
 {
     g_mutex_init(&k->lock);
-    k->wake = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    /* Open once before display_start and close only after display_stop:
+     * closing a descriptor mid-session would release POSIX wake locks. */
+    k->gate   = pgs_wake_open();
+    k->stream = -1;
+    k->wake   = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
 }
 
 void keyboard_reset(keyboard_t * k, bool enabled, bool internal)
@@ -434,13 +481,14 @@ void keyboard_reset(keyboard_t * k, bool enabled, bool internal)
     k->enabled  = enabled && k->wake >= 0;
     k->internal = internal;
     k->reset++;
+    keyboard_stream_close(k);
     k->requested  = 0;
     k->sampled_at = 0;
     k->published  = (pgs_keyboard_t){.valid = true, .sequence = 1, .generation = 1, .sample = "Empty"};
     SET(k->published.link, !enabled ? "Disabled" : k->wake < 0 ? "Unavailable" : "Waiting");
     SET(k->published.reason, !enabled ? "PolicyDisabled" : k->wake < 0 ? "MonitorUnavailable" : "NotEnumerated");
     if(k->enabled && !k->thread) k->thread = g_thread_new("keyboard", worker, k);
-    wake(k);
+    keyboard_wake(k);
     g_mutex_unlock(&k->lock);
 }
 
@@ -448,9 +496,11 @@ void keyboard_close(keyboard_t * k)
 {
     g_mutex_lock(&k->lock);
     k->stop = true;
-    wake(k);
+    keyboard_wake(k);
     g_mutex_unlock(&k->lock);
     if(k->thread) g_thread_join(k->thread);
+    keyboard_stream_close(k);
+    if(k->gate >= 0) close(k->gate);
     if(k->wake >= 0) close(k->wake);
     g_mutex_clear(&k->lock);
 }

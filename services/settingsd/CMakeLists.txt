@@ -25,7 +25,7 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/defaults.json" "${defaults}\n")
 
 add_executable(pgs-settingsd dbus/server.c config/config.c config/store.c
     "${root}/utils/pgs_mount.c" "${root}/utils/pgs_wake.c" display/panel.c display/activity.c display/monitor.c display/display.c display/guard.c
-    keyboard/keyboard.c "${app}/src/backend/common/hid_reports.c"
+    keyboard/keyboard.c keyboard/stream.c "${app}/src/backend/common/hid_reports.c"
     "${app}/src/backend/common/uart_hid.c" "${app}/src/backend/common/hid_transport.c"
     "${app}/src/core/battery_config.c" "${app}/src/core/mic_config.c")
 target_include_directories(pgs-settingsd PRIVATE config display keyboard "${root}/utils" "${app}/src" "${CMAKE_CURRENT_BINARY_DIR}")
@@ -55,6 +55,11 @@ if(NOT STAGING_DIR AND CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     target_compile_definitions(test_device PRIVATE PGS_SETTING_TESTS_ONLY=1 PC_SIM=1)
     target_compile_options(test_device PRIVATE -Wall -Wextra -Werror -UNDEBUG)
     target_link_libraries(test_device PRIVATE pgs_settings m pthread)
+    add_executable(test_keyboard_live tests/test_keyboard_live.c "${root}/utils/pgs_wake.c"
+        "${root}/apps/keyboard/src/keyboard_hidraw.c" "${root}/apps/keyboard/src/keyboard_batch.c")
+    target_include_directories(test_keyboard_live PRIVATE "${root}/utils" "${root}/apps/keyboard/src")
+    target_compile_options(test_keyboard_live PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+    target_link_libraries(test_keyboard_live PRIVATE pgs_settings)
     add_test(NAME settings_service COMMAND dbus-run-session -- python3
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration.py" "$<TARGET_FILE:pgs-settingsd>" "$<TARGET_FILE:test_device>"
         "${CMAKE_CURRENT_BINARY_DIR}/defaults.json" "${app}/resources/config.json")
@@ -68,8 +73,8 @@ if(NOT STAGING_DIR AND CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     target_compile_options(test_display PRIVATE -Wall -Wextra -Werror -UNDEBUG)
     target_link_libraries(test_display PRIVATE pgs_settings_wire m)
     add_test(NAME display_contract COMMAND test_display)
-    add_executable(test_keyboard tests/test_keyboard.c "${root}/apps/keyboard/src/keyboard_batch.c")
-    target_include_directories(test_keyboard PRIVATE keyboard "${root}/utils" "${root}/apps/keyboard/src")
+    add_executable(test_keyboard tests/test_keyboard.c keyboard/stream.c "${root}/utils/pgs_wake.c")
+    target_include_directories(test_keyboard PRIVATE keyboard "${root}/utils")
     target_compile_options(test_keyboard PRIVATE -Wall -Wextra -Werror -UNDEBUG)
     target_link_libraries(test_keyboard PRIVATE pgs_settings_wire)
     add_test(NAME keyboard_contract COMMAND test_keyboard)
