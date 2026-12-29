@@ -45,3 +45,37 @@ tools/escreen check keyboard
 - 独立 Xvfb + 虚拟音频，临时测试链接模拟设置快照、键盘报告和前后台切换，注入首次订阅失败。两套主题均验证延迟重试、前台显示、后台退订及清除、恢复不重放、再次响应、Esc / 方向键 / 确认 / 点击返回和切换主题。未验证实机出声。
 - **范围边界**：本轮尚未改公共客户端、系统服务和总线策略。现有服务只共享版本和电量等遥测，仍需经校验的只读 HID 队列接收其他状态与动画。字段过滤发生在应用接收侧，不会把服务已有的 theme 初始化组变成单项设备查询。公共侧仍需扩展低频状态快照、受限 WPM 和前台按键事件通道，并验证权限撤销、背压和旧服务降级后才可移除应用端 HID 监听。
 - 本次 BoardDuet 入口仍不可用，未安装、未通知验收。源码恢复到上轮可在本分支撤销 fd41ce1；没有设备变更。
+
+## 2026-12-29 · 第二阶段完成（源码、模拟与隔离 ARM）
+
+本节替代历史的“仍需应用只读打开”结论。独立分支 agent/keyboard-hid，起点 f752291；仅修改 keyboard、settings_client 和 settingsd。应用 0.2.0，作者 Egahp，core 0.1.1。
+
+- ebc33dc：[客户端](../../../modules/settings_client/client.c)通过可选的 [status-v1](../../../modules/settings_client/keyboard_wire.c) 读取四组状态。收到变化通知后更新快照；键盘订阅者定期复查服务可达性，不等于轮询硬件。新增[私有事件接收](../../../modules/settings_client/keyboard_stream.c)，按当前 epoch 和 generation 提取事件。
+- 7be375f：[设备线程](../../../services/settingsd/keyboard/keyboard.c)复用既有的读写描述符处理上报与查询。公开状态按组缓存；独立唤醒监听仍留在服务内。新增[单向通道](../../../services/settingsd/keyboard/stream.c)，经 D-Bus 定向返回 SOCK_SEQPACKET 的接收端，不把按键或 WPM 写入快照或信号。[主题适配器](../src/keyboard_hidraw.c)沿用文件名以兼容静态检查入口，不再枚举、打开或解析 HID，也不再编入其他应用的传输源码。
+- b696e35：保留文档引用的[原适配器头文件路径](../src/keyboard_hidraw.h)，只声明服务数据投影。再次通过 ARM、应用单测和静态分析，私有事件联调连续 3 次通过。
+- 当前固件以受信 UID 为基础。私有订阅额外核对调用 PID、前台锁、已安装主题程序的设备号和 inode、设备代次及能力，发送前复查前台及程序身份。一个前台主题通道，不宣称可隔离恶意 root。无前台、屏幕关闭、失联、换代或慢读者堵塞时停止发送；私有通道失效不撤下仍有效的公共状态。
+
+### 测试与证据
+
+| 项目 | 结果 |
+| --- | --- |
+| 应用和协议单测 | [主题字段映射](../tests/test_feed.c)、[参数和指示器](../tests/test_params.c)、[服务协议及背压](../../../services/settingsd/tests/test_keyboard.c)通过 ASan/UBSan。覆盖空订阅、已知零值、旧能力、非法报文、过期、满队列、只读方向、错代、非前台、屏幕关闭和堵塞时断开。 |
+| 私有 D-Bus | CTest 3/3 通过，含 57 项系统服务集成用例。[新增用例](../../../services/settingsd/tests/integration.py)连接[真实主题适配和客户端](../../../services/settingsd/tests/test_keyboard_live.c)，使用模拟硬件及真实前台锁，验证第二个调用者读取缓存无额外请求、非前台拒绝、收回及重新获得前台权限、断开、不重放旧事件、偏好内容不变。 |
+| 新旧交叉 | 与改造前的服务、客户端分别联测：新应用在旧服务上只收到有效电量，未触发一组主题查询；旧客户端可读新服务协议和电量。 |
+| 536×240 模拟 | Xvfb、SDL2、FFmpeg、独立数据。临时测试链接将标准 PC 空数据源替换为本版客户端与服务，合成硬件报告。默认主题 77 WPM → 停服 N/A → 重启后 0 WPM，旧键帽不重放；蒜皮小鸟停服重启后恢复电量和按键动画。Esc、方向、确认、点击 BACK、切换重进通过。虚拟音频，无新增按键音；跟踪两套界面未见访问宿主 hidraw、串口 sysfs、系统总线或声卡。 |
+| ARM 与静态检查 | 隔离交叉构建 keyboard 和 pgs-settingsd，均为 ARM EABI5、链接 GIO、无测试入口；应用符号表含新客户端，不含 uart_hid。仅在新建本地临时根安装所需运行库和 keyboard 组件，`tools/escreen check keyboard --root` 通过，应用暂存根不含服务。GCC -fanalyzer -Werror、clang-format 14、Prettier、应用校验和 git 差异检查通过。 |
+
+在仓库根目录复测服务（主机 GLib 开发包、dbus-run-session、gdbus、Python 3；应用构建见上文）：
+
+```sh
+build=$(mktemp -d)
+cmake -S services/settingsd -B "$build" \
+  -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer" \
+  -DCMAKE_EXE_LINKER_FLAGS="-no-pie"
+cmake --build "$build" --parallel 4
+ctest --test-dir "$build" --output-on-failure --no-tests=error
+```
+
+### 实机仍待验证
+
+指定 BoardDuet 入口仍缺失，未改用其他设备入口，未远程预览、签包、部署或发送验收提示。主机测试不代替生产系统总线策略、已安装程序身份、真实键盘、热插拔、休眠唤醒和实际声音验证。完整能力需先由固件侧提供配套服务与 [D-Bus 策略](../../../services/settingsd/dbus/com.pgs.Settings1.conf)；旧服务上只安装新版主题不会得到实时数据。服务不随应用升级。未改设备，无须板端回退；源码回退可按 b696e35、7be375f、ebc33dc 顺序撤销并重新构建，保留用户选择和资源。
