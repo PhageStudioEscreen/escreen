@@ -131,8 +131,7 @@ static void build_home(lv_obj_t * screen)
     char path[PGS_PATH_MAX];
     const char * files[PHASES] = {"resources/focus.png", "resources/short.png", "resources/long.png"};
     for(int i = 0; i < PHASES; i++) {
-        if(pgs_path_join(path, pgs_paths()->dir, files[i]))
-            logos[i] = pgs_libpng_decode(path);
+        if(pgs_path_join(path, pgs_paths()->dir, files[i])) logos[i] = pgs_libpng_decode(path);
     }
     logo = lv_image_create(home);
     lv_image_set_scale(logo, 104);

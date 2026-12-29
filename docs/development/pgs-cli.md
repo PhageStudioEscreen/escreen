@@ -4,6 +4,21 @@
 
 这是 Linux 编译端的开发工具，不是板端安装程序。使用 Python 3.10+。在 EScreen 工程目录直接运行 `tools/escreen`；已执行 `source env.sh` 时，可把下文的 `tools/escreen` 换成 `pgs`。原有 `pgs <应用>`、`pgs clean <应用>` 和 `pgs install DESTDIR=…` 仍走 Make。**本机的 install 不是向远端屏幕安装应用。**
 
+## 校验应用（CLI 0.6.0）
+
+无需 SDK、设备或签名。Linux 直接使用 `tools/escreen`；已加载交叉环境时可改用 `pgs`。图标校验需要系统 Python 的 Pillow（Ubuntu 包 `python3-pil`）。校验不需要 clang-format、Node.js 或 Prettier，不会重写文件。
+
+```bash
+tools/escreen check                        # 默认所有应用，含示例和模板
+tools/escreen check keyboard template --json
+tools/escreen check --all                  # 检查跨应用排序冲突
+tools/escreen check keyboard --root "$STAGE" # 额外对照该应用的干净 ARM DESTDIR
+```
+
+`check` 不执行应用或构建脚本。它检查目录、双语元数据、运行库版本、图标解码、JSON、配置模板、已知资源引用和所选应用间的序号。源码不手填 soname。使用归档 core 时以 `--root` 核实已构建的依赖。只传目标应用 ID；不传 ID 时，安装树也需包含所有源码应用。对于只打包应用、不含库和共享字体的精简目录，请先准备完整暂存树。
+
+JSON 输出保留 `status/errors/result/artifacts`；失败返回 2，文件问题报告 `code/app/path/hint`。例如 `APP-06` 指向不会安装的文件。缩进、空格、换行等排版交给[独立的 CI 作业](../ci.md#本地复测新增检查)，不影响 PGS 校验结果。完整编号、自动检查边界和手工验收见[应用规则](../../apps/AGENTS.md)。不要把 `assets/` 里的文件当作已安装资源。
+
 ## 先分清三种检查
 
 ```bash
@@ -55,17 +70,17 @@ tools/escreen device screenshot "${TARGET[@]}" --request-id "$REQUEST_ID" \
 
 ## 单应用构建与暂存
 
-### 开发测试：专注时钟
+### 开发测试：番茄钟
 
-`focus` 是独立样例，不在默认固件中。在 BoardDuet 首页选择本工程，再选「专注时钟」启动 noVNC 模拟器。不接键盘也能测试：左右键调时、确认键开始或暂停、Esc 退出。模拟图不能代替实机截图。
+[番茄钟](../../apps/pomodoro/README.md)是独立示例，不在默认固件中。在 BoardDuet 首页选择本工程，再选「番茄钟」启动模拟。左右选模式、↑ 设置、↓ 重置、确认键开始或暂停，Esc 打开返回面板。模拟图不能代替实机截图。
 
 PGS CLI 0.5.0 支持按应用分开的开发签名：
 
 ```bash
-tools/escreen dev-package focus --out out-focus-01 --json
+tools/escreen dev-package pomodoro --out out-pomodoro-01 --json
 ```
 
-也可通过支持 `build.progress` 的直连入口执行 `python3 -I -B "$ENTRY" build focus --out out-focus-01`，工作台会显示编译端报告。二选一，不重复打包。仅在首次构建时生成 Ed25519 私钥，保存在当前账户的 `~/.config/escreen/development/`，不要提交或发送。输出只包含带签名的应用、对应运行库、索引和公钥，返回完整公钥指纹。升级时提高应用版本并使用新的空目录，不切换该应用的密钥。
+也可通过支持 `build.progress` 的直连入口执行 `python3 -I -B "$ENTRY" build pomodoro --out out-pomodoro-01`，工作台会显示编译端报告。二选一，不重复打包。仅在首次构建时生成 Ed25519 私钥，保存在当前账户的 `~/.config/escreen/development/`，不要提交或发送。输出只包含带签名的应用、对应运行库、索引和公钥，返回完整公钥指纹。升级时提高应用版本并使用新的空目录，不切换该应用的密钥。
 
 **打包不意味着信任。** 先通过独立可信来源核对完整指纹。新版包管理器可在单独的测试根中验证，以下操作不触碰正式设备：
 
@@ -73,7 +88,7 @@ tools/escreen dev-package focus --out out-focus-01 --json
 TEST_ROOT="$(mktemp -d)"
 mkdir -p "$TEST_ROOT/usr/lib/pgs/apps"
 read -r -p '输入已独立核对的完整公钥指纹：' PIN
-tools/pgs-pkg --root "$TEST_ROOT" source trust-dev focus out-focus-01/index.json --fingerprint "$PIN"
+tools/pgs-pkg --root "$TEST_ROOT" source trust-dev pomodoro out-pomodoro-01/index.json --fingerprint "$PIN"
 ```
 
 仅接受签名有效、只含指定应用的开发索引，不允许替换桌面。真实设备需要所有者单独确认来源及原生代码风险；不要自行省略测试根参数。精确指针需配套运行库；普通安装不会替换已有同名 core。

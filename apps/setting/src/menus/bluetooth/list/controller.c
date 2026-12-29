@@ -92,7 +92,8 @@ bool bt_list_select(settings_bt_t * b, int index)
     if(index == BT_POWER || index == BT_SETTINGS) {
         if(b->page != BT_LIST) return false;
         if(row_of(b, b->focus) >= 0) b->return_id = b->focus;
-    } else if(row_of(b, index) < 0) return false;
+    } else if(row_of(b, index) < 0)
+        return false;
     b->focus = index;
     follow_focus(b);
     return true;

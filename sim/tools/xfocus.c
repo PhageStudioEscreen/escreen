@@ -18,10 +18,9 @@ static Window find_window(Display * d, const char * substr)
     Window root = RootWindow(d, DefaultScreen(d));
     Window r, p;
     Window * children = NULL;
-    unsigned n = 0, i;
+    unsigned n        = 0, i;
 
-    if(!XQueryTree(d, root, &r, &p, &children, &n))
-        return 0;
+    if(!XQueryTree(d, root, &r, &p, &children, &n)) return 0;
 
     for(i = 0; i < n; i++) {
         char * name = NULL;
@@ -41,9 +40,9 @@ static Window find_window(Display * d, const char * substr)
 
 int main(int argc, char ** argv)
 {
-    const char * disp = NULL;
+    const char * disp   = NULL;
     const char * substr = "LVGL";
-    int wait_seconds = 0;
+    int wait_seconds    = 0;
 
     for(int i = 1; i < argc; i++) {
         if(!strcmp(argv[i], "--wait") && i + 1 < argc) {
@@ -55,13 +54,12 @@ int main(int argc, char ** argv)
         }
     }
     if(!disp) {
-        fprintf(stderr, "usage: %s <display> [title-substring] [--wait s]\n",
-                argv[0]);
+        fprintf(stderr, "usage: %s <display> [title-substring] [--wait s]\n", argv[0]);
         return 2;
     }
 
     Display * d = NULL;
-    Window w = 0;
+    Window w    = 0;
     for(int t = 0; t <= wait_seconds * 2; t++) {
         if(!d) d = XOpenDisplay(disp);
         if(d) {
@@ -72,8 +70,7 @@ int main(int argc, char ** argv)
     }
 
     if(!w) {
-        fprintf(stderr, "xfocus: no window matching \"%s\" on %s\n",
-                substr, disp);
+        fprintf(stderr, "xfocus: no window matching \"%s\" on %s\n", substr, disp);
         if(d) XCloseDisplay(d);
         return 1;
     }
@@ -83,7 +80,6 @@ int main(int argc, char ** argv)
     XSync(d, False);
     XCloseDisplay(d);
 
-    printf("xfocus: focused window 0x%lx (\"%s\")\n",
-           (unsigned long)w, substr);
+    printf("xfocus: focused window 0x%lx (\"%s\")\n", (unsigned long)w, substr);
     return 0;
 }

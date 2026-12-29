@@ -1,0 +1,11 @@
+{
+  "name": "escreen-dev-tools",
+  "private": true,
+  "scripts": {
+    "check:json": "prettier --check \"apps/*/{base,resources,src,tests}/**/*.json\"",
+    "format:json": "prettier --write \"apps/*/{base,resources,src,tests}/**/*.json\""
+  },
+  "devDependencies": {
+    "prettier": "3.10.3"
+  }
+}

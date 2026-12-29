@@ -1,0 +1,2 @@
+# GitHub-hosted Linux x86-64 worker. Use the same clang-format major as local development.
+clang-format==14.0.6 --hash=sha256:d7c1c5e404c58e55f0170f01b3c5611dce6c119e62b5d1020347e0ad97d5a047

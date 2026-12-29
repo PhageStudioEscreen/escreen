@@ -66,13 +66,15 @@ typedef enum {
     FLAPPY_STATE_GAME_OVER,
 } flappy_state_t;
 
-typedef struct {
+typedef struct
+{
     float x;
     float gap_y;
     bool scored;
 } flappy_pipe_t;
 
-typedef struct {
+typedef struct
+{
     const lv_image_dsc_t * background;
     const lv_image_dsc_t * background_day;
     const lv_image_dsc_t * background_night;
@@ -86,7 +88,8 @@ typedef struct {
     const lv_image_dsc_t * splash;
 } flappy_assets_t;
 
-typedef struct {
+typedef struct
+{
     lv_obj_t * root;
     lv_obj_t * image;
     lv_group_t * group;
@@ -151,7 +154,7 @@ static void save_best_score(uint32_t value)
 static void flappy_log(const char * fmt, ...)
 {
     FILE * f = pgs_open_log("flappybird.log");
-    if (!f) {
+    if(!f) {
         return;
     }
 
@@ -165,7 +168,7 @@ static void flappy_log(const char * fmt, ...)
 
 static void key_event_cb(lv_event_t * event)
 {
-    if (lv_event_get_code(event) == LV_EVENT_KEY && g_app.key_cb) {
+    if(lv_event_get_code(event) == LV_EVENT_KEY && g_app.key_cb) {
         g_app.key_cb(lv_indev_get_key(lv_indev_active()));
     }
 }
@@ -182,45 +185,42 @@ static const lv_image_dsc_t * load_png(const char * name)
 static bool load_assets(void)
 {
     static const char * digit_names[10] = {
-        "0.png", "1.png", "2.png", "3.png", "4.png",
-        "5.png", "6.png", "7.png", "8.png", "9.png",
+        "0.png", "1.png", "2.png", "3.png", "4.png", "5.png", "6.png", "7.png", "8.png", "9.png",
     };
 
     memset(&g_app.assets, 0, sizeof(g_app.assets));
 
-    g_app.assets.background_day = load_png("background-day.png");
+    g_app.assets.background_day   = load_png("background-day.png");
     g_app.assets.background_night = load_png("background-night.png");
-    g_app.assets.background = g_app.assets.background_day;
-    g_app.assets.base = load_png("base.png");
-    g_app.assets.pipe = load_png("pipe-green.png");
-    g_app.assets.bird[0] = load_png("yellowbird-upflap.png");
-    g_app.assets.bird[1] = load_png("yellowbird-midflap.png");
-    g_app.assets.bird[2] = load_png("yellowbird-downflap.png");
-    g_app.assets.message = load_png("message.png");
-    g_app.assets.game_over = load_png("gameover.png");
-    g_app.assets.score_panel = load_png("score.png");
-    g_app.assets.splash = load_png("splash.png");
+    g_app.assets.background       = g_app.assets.background_day;
+    g_app.assets.base             = load_png("base.png");
+    g_app.assets.pipe             = load_png("pipe-green.png");
+    g_app.assets.bird[0]          = load_png("yellowbird-upflap.png");
+    g_app.assets.bird[1]          = load_png("yellowbird-midflap.png");
+    g_app.assets.bird[2]          = load_png("yellowbird-downflap.png");
+    g_app.assets.message          = load_png("message.png");
+    g_app.assets.game_over        = load_png("gameover.png");
+    g_app.assets.score_panel      = load_png("score.png");
+    g_app.assets.splash           = load_png("splash.png");
 
-    for (uint32_t i = 0; i < 10; i++) {
+    for(uint32_t i = 0; i < 10; i++) {
         g_app.assets.digits[i] = load_png(digit_names[i]);
     }
 
-    if (!g_app.assets.background_day || !g_app.assets.background_night ||
-        !g_app.assets.base || !g_app.assets.pipe ||
-        !g_app.assets.bird[0] || !g_app.assets.bird[1] || !g_app.assets.bird[2] ||
-        !g_app.assets.message || !g_app.assets.game_over ||
-        !g_app.assets.score_panel || !g_app.assets.splash) {
-        flappy_log("asset load failed: day=%p night=%p base=%p pipe=%p bird0=%p bird1=%p bird2=%p message=%p gameover=%p",
-                   g_app.assets.background_day, g_app.assets.background_night, g_app.assets.base, g_app.assets.pipe,
-                   g_app.assets.bird[0], g_app.assets.bird[1], g_app.assets.bird[2],
-                   g_app.assets.message, g_app.assets.game_over);
-        flappy_log("asset load failed: score_panel=%p splash=%p",
-                   g_app.assets.score_panel, g_app.assets.splash);
+    if(!g_app.assets.background_day || !g_app.assets.background_night || !g_app.assets.base || !g_app.assets.pipe ||
+       !g_app.assets.bird[0] || !g_app.assets.bird[1] || !g_app.assets.bird[2] || !g_app.assets.message ||
+       !g_app.assets.game_over || !g_app.assets.score_panel || !g_app.assets.splash) {
+        flappy_log(
+            "asset load failed: day=%p night=%p base=%p pipe=%p bird0=%p bird1=%p bird2=%p message=%p gameover=%p",
+            g_app.assets.background_day, g_app.assets.background_night, g_app.assets.base, g_app.assets.pipe,
+            g_app.assets.bird[0], g_app.assets.bird[1], g_app.assets.bird[2], g_app.assets.message,
+            g_app.assets.game_over);
+        flappy_log("asset load failed: score_panel=%p splash=%p", g_app.assets.score_panel, g_app.assets.splash);
         return false;
     }
 
-    for (uint32_t i = 0; i < 10; i++) {
-        if (!g_app.assets.digits[i]) {
+    for(uint32_t i = 0; i < 10; i++) {
+        if(!g_app.assets.digits[i]) {
             flappy_log("asset load failed: digit %u missing", i);
             return false;
         }
@@ -243,7 +243,7 @@ static uint32_t image_height(const lv_image_dsc_t * img)
 
 static void fill_rect(int32_t x, int32_t y, int32_t w, int32_t h, uint8_t b, uint8_t g, uint8_t r, uint8_t a)
 {
-    if (!g_app.framebuffer || w <= 0 || h <= 0) {
+    if(!g_app.framebuffer || w <= 0 || h <= 0) {
         return;
     }
 
@@ -252,14 +252,14 @@ static void fill_rect(int32_t x, int32_t y, int32_t w, int32_t h, uint8_t b, uin
     int32_t x1 = x + w > FLAPPY_SCREEN_WIDTH ? FLAPPY_SCREEN_WIDTH : x + w;
     int32_t y1 = y + h > FLAPPY_SCREEN_HEIGHT ? FLAPPY_SCREEN_HEIGHT : y + h;
 
-    for (int32_t py = y0; py < y1; py++) {
+    for(int32_t py = y0; py < y1; py++) {
         uint8_t * row = g_app.framebuffer + (size_t)py * FLAPPY_SCREEN_WIDTH * 4U;
-        for (int32_t px = x0; px < x1; px++) {
+        for(int32_t px = x0; px < x1; px++) {
             uint8_t * dst = row + (size_t)px * 4U;
-            dst[0] = b;
-            dst[1] = g;
-            dst[2] = r;
-            dst[3] = a;
+            dst[0]        = b;
+            dst[1]        = g;
+            dst[2]        = r;
+            dst[3]        = a;
         }
     }
 }
@@ -273,11 +273,11 @@ static void blend_bgra_pixel(uint8_t * dst, const uint8_t * src)
 {
     uint32_t alpha = src[3];
 
-    if (alpha == 0) {
+    if(alpha == 0) {
         return;
     }
 
-    if (alpha == 255) {
+    if(alpha == 255) {
         dst[0] = src[0];
         dst[1] = src[1];
         dst[2] = src[2];
@@ -286,38 +286,38 @@ static void blend_bgra_pixel(uint8_t * dst, const uint8_t * src)
     }
 
     uint32_t inv = 255U - alpha;
-    dst[0] = (uint8_t)((src[0] * alpha + dst[0] * inv) / 255U);
-    dst[1] = (uint8_t)((src[1] * alpha + dst[1] * inv) / 255U);
-    dst[2] = (uint8_t)((src[2] * alpha + dst[2] * inv) / 255U);
-    dst[3] = 0xFF;
+    dst[0]       = (uint8_t)((src[0] * alpha + dst[0] * inv) / 255U);
+    dst[1]       = (uint8_t)((src[1] * alpha + dst[1] * inv) / 255U);
+    dst[2]       = (uint8_t)((src[2] * alpha + dst[2] * inv) / 255U);
+    dst[3]       = 0xFF;
 }
 
 static void draw_image_scaled(const lv_image_dsc_t * img, int32_t dx, int32_t dy, int32_t dw, int32_t dh, bool flip_y)
 {
-    if (!img || !img->data || dw <= 0 || dh <= 0) {
+    if(!img || !img->data || dw <= 0 || dh <= 0) {
         return;
     }
 
-    int32_t clip_x0 = dx < 0 ? 0 : dx;
-    int32_t clip_y0 = dy < 0 ? 0 : dy;
-    int32_t clip_x1 = dx + dw > FLAPPY_SCREEN_WIDTH ? FLAPPY_SCREEN_WIDTH : dx + dw;
-    int32_t clip_y1 = dy + dh > FLAPPY_SCREEN_HEIGHT ? FLAPPY_SCREEN_HEIGHT : dy + dh;
-    int32_t src_w = (int32_t)img->header.w;
-    int32_t src_h = (int32_t)img->header.h;
+    int32_t clip_x0          = dx < 0 ? 0 : dx;
+    int32_t clip_y0          = dy < 0 ? 0 : dy;
+    int32_t clip_x1          = dx + dw > FLAPPY_SCREEN_WIDTH ? FLAPPY_SCREEN_WIDTH : dx + dw;
+    int32_t clip_y1          = dy + dh > FLAPPY_SCREEN_HEIGHT ? FLAPPY_SCREEN_HEIGHT : dy + dh;
+    int32_t src_w            = (int32_t)img->header.w;
+    int32_t src_h            = (int32_t)img->header.h;
     const uint8_t * src_data = img->data;
 
-    for (int32_t py = clip_y0; py < clip_y1; py++) {
+    for(int32_t py = clip_y0; py < clip_y1; py++) {
         int32_t local_y = py - dy;
-        int32_t sy = (local_y * src_h) / dh;
-        if (flip_y) {
+        int32_t sy      = (local_y * src_h) / dh;
+        if(flip_y) {
             sy = src_h - 1 - sy;
         }
 
-        for (int32_t px = clip_x0; px < clip_x1; px++) {
-            int32_t local_x = px - dx;
-            int32_t sx = (local_x * src_w) / dw;
+        for(int32_t px = clip_x0; px < clip_x1; px++) {
+            int32_t local_x     = px - dx;
+            int32_t sx          = (local_x * src_w) / dw;
             const uint8_t * src = src_data + ((size_t)sy * src_w + (size_t)sx) * 4U;
-            uint8_t * dst = g_app.framebuffer + ((size_t)py * FLAPPY_SCREEN_WIDTH + (size_t)px) * 4U;
+            uint8_t * dst       = g_app.framebuffer + ((size_t)py * FLAPPY_SCREEN_WIDTH + (size_t)px) * 4U;
             blend_bgra_pixel(dst, src);
         }
     }
@@ -328,7 +328,7 @@ static int32_t scaled_width_for_height(const lv_image_dsc_t * img, int32_t targe
     uint32_t src_w = image_width(img);
     uint32_t src_h = image_height(img);
 
-    if (!src_w || !src_h || target_h <= 0) {
+    if(!src_w || !src_h || target_h <= 0) {
         return 0;
     }
 
@@ -337,41 +337,41 @@ static int32_t scaled_width_for_height(const lv_image_dsc_t * img, int32_t targe
 
 static void spawn_pipe(float x)
 {
-    if (g_app.pipe_count >= FLAPPY_MAX_PIPES) {
+    if(g_app.pipe_count >= FLAPPY_MAX_PIPES) {
         return;
     }
 
     float gap_range = FLAPPY_PIPE_GAP_MAX - FLAPPY_PIPE_GAP_MIN;
-    float gap_y = FLAPPY_PIPE_GAP_MIN;
+    float gap_y     = FLAPPY_PIPE_GAP_MIN;
 
-    if (gap_range > 0.0f) {
+    if(gap_range > 0.0f) {
         gap_y += ((float)rand() / (float)RAND_MAX) * gap_range;
     }
 
-    g_app.pipes[g_app.pipe_count].x = x;
-    g_app.pipes[g_app.pipe_count].gap_y = gap_y;
+    g_app.pipes[g_app.pipe_count].x      = x;
+    g_app.pipes[g_app.pipe_count].gap_y  = gap_y;
     g_app.pipes[g_app.pipe_count].scored = false;
     g_app.pipe_count++;
 }
 
 static void reset_round(void)
 {
-    if (rand() % 2 == 0) {
+    if(rand() % 2 == 0) {
         g_app.assets.background = g_app.assets.background_day;
     } else {
         g_app.assets.background = g_app.assets.background_night;
     }
-    g_app.state = FLAPPY_STATE_SPLASH;
-    g_app.splash_time = 0.0f;
-    g_app.bird_base_y = 72.0f;
-    g_app.bird_y = g_app.bird_base_y;
-    g_app.bird_velocity = 0.0f;
-    g_app.bird_rotation = 0.0f;
-    g_app.base_offset = 0.0f;
+    g_app.state           = FLAPPY_STATE_SPLASH;
+    g_app.splash_time     = 0.0f;
+    g_app.bird_base_y     = 72.0f;
+    g_app.bird_y          = g_app.bird_base_y;
+    g_app.bird_velocity   = 0.0f;
+    g_app.bird_rotation   = 0.0f;
+    g_app.base_offset     = 0.0f;
     g_app.game_over_delay = 0.0f;
-    g_app.score = 0;
-    g_app.frame_counter = 0;
-    g_app.pipe_count = 0;
+    g_app.score           = 0;
+    g_app.frame_counter   = 0;
+    g_app.pipe_count      = 0;
 
     spawn_pipe(FLAPPY_SCREEN_WIDTH + 80.0f);
     spawn_pipe(FLAPPY_SCREEN_WIDTH + 80.0f + FLAPPY_PIPE_SPACING);
@@ -380,7 +380,7 @@ static void reset_round(void)
 
 static void start_playing(void)
 {
-    g_app.state = FLAPPY_STATE_PLAYING;
+    g_app.state         = FLAPPY_STATE_PLAYING;
     g_app.bird_velocity = FLAPPY_BIRD_FLAP_VELOCITY;
     g_app.bird_rotation = -18.0f;
 }
@@ -389,11 +389,11 @@ static void trigger_game_over(void)
 {
     play_sound("hit.wav");
     play_sound("die.wav");
-    if (g_app.score > g_app.best_score) {
+    if(g_app.score > g_app.best_score) {
         g_app.best_score = g_app.score;
         save_best_score(g_app.best_score);
     }
-    g_app.state = FLAPPY_STATE_GAME_OVER;
+    g_app.state           = FLAPPY_STATE_GAME_OVER;
     g_app.game_over_delay = 0.0f;
 }
 
@@ -401,9 +401,9 @@ static void compact_pipes(void)
 {
     uint32_t write_idx = 0;
 
-    for (uint32_t i = 0; i < g_app.pipe_count; i++) {
-        if (g_app.pipes[i].x + FLAPPY_PIPE_WIDTH > -8.0f) {
-            if (write_idx != i) {
+    for(uint32_t i = 0; i < g_app.pipe_count; i++) {
+        if(g_app.pipes[i].x + FLAPPY_PIPE_WIDTH > -8.0f) {
+            if(write_idx != i) {
                 g_app.pipes[write_idx] = g_app.pipes[i];
             }
             write_idx++;
@@ -417,8 +417,8 @@ static float rightmost_pipe_x(void)
 {
     float x = 0.0f;
 
-    for (uint32_t i = 0; i < g_app.pipe_count; i++) {
-        if (g_app.pipes[i].x > x) {
+    for(uint32_t i = 0; i < g_app.pipe_count; i++) {
+        if(g_app.pipes[i].x > x) {
             x = g_app.pipes[i].x;
         }
     }
@@ -428,11 +428,11 @@ static float rightmost_pipe_x(void)
 
 static void update_pipes(float dt)
 {
-    for (uint32_t i = 0; i < g_app.pipe_count; i++) {
+    for(uint32_t i = 0; i < g_app.pipe_count; i++) {
         flappy_pipe_t * pipe = &g_app.pipes[i];
         pipe->x -= FLAPPY_PIPE_SPEED * dt;
 
-        if (!pipe->scored && pipe->x + FLAPPY_PIPE_WIDTH < FLAPPY_BIRD_X) {
+        if(!pipe->scored && pipe->x + FLAPPY_PIPE_WIDTH < FLAPPY_BIRD_X) {
             pipe->scored = true;
             g_app.score++;
             play_sound("point.wav");
@@ -441,9 +441,9 @@ static void update_pipes(float dt)
 
     compact_pipes();
 
-    while (g_app.pipe_count < 3) {
+    while(g_app.pipe_count < 3) {
         float x = rightmost_pipe_x();
-        if (x < FLAPPY_SCREEN_WIDTH * 0.5f) {
+        if(x < FLAPPY_SCREEN_WIDTH * 0.5f) {
             x = FLAPPY_SCREEN_WIDTH + 80.0f;
         }
         spawn_pipe(x + FLAPPY_PIPE_SPACING);
@@ -452,17 +452,17 @@ static void update_pipes(float dt)
 
 static bool bird_hits_pipe(const flappy_pipe_t * pipe)
 {
-    int32_t bird_w = scaled_width_for_height(g_app.assets.bird[1], FLAPPY_BIRD_DRAW_H);
-    float bird_left = FLAPPY_BIRD_X + 4.0f;
-    float bird_right = FLAPPY_BIRD_X + (float)bird_w - 4.0f;
-    float bird_top = g_app.bird_y + 4.0f;
+    int32_t bird_w    = scaled_width_for_height(g_app.assets.bird[1], FLAPPY_BIRD_DRAW_H);
+    float bird_left   = FLAPPY_BIRD_X + 4.0f;
+    float bird_right  = FLAPPY_BIRD_X + (float)bird_w - 4.0f;
+    float bird_top    = g_app.bird_y + 4.0f;
     float bird_bottom = g_app.bird_y + FLAPPY_BIRD_DRAW_H - 4.0f;
-    float pipe_left = pipe->x;
-    float pipe_right = pipe->x + FLAPPY_PIPE_WIDTH;
-    float gap_top = pipe->gap_y;
-    float gap_bottom = pipe->gap_y + FLAPPY_PIPE_GAP;
+    float pipe_left   = pipe->x;
+    float pipe_right  = pipe->x + FLAPPY_PIPE_WIDTH;
+    float gap_top     = pipe->gap_y;
+    float gap_bottom  = pipe->gap_y + FLAPPY_PIPE_GAP;
 
-    if (bird_right <= pipe_left || bird_left >= pipe_right) {
+    if(bird_right <= pipe_left || bird_left >= pipe_right) {
         return false;
     }
 
@@ -473,30 +473,30 @@ static void update_playing(float dt)
 {
     g_app.base_offset += FLAPPY_BASE_SPEED * dt;
     g_app.bird_velocity += FLAPPY_BIRD_GRAVITY * dt;
-    if (g_app.bird_velocity > FLAPPY_BIRD_MAX_FALL_SPEED) {
+    if(g_app.bird_velocity > FLAPPY_BIRD_MAX_FALL_SPEED) {
         g_app.bird_velocity = FLAPPY_BIRD_MAX_FALL_SPEED;
     }
 
     g_app.bird_y += g_app.bird_velocity * dt;
     g_app.bird_rotation += 160.0f * dt;
-    if (g_app.bird_rotation > 75.0f) {
+    if(g_app.bird_rotation > 75.0f) {
         g_app.bird_rotation = 75.0f;
     }
 
     update_pipes(dt);
 
-    if (g_app.bird_y < 0.0f) {
+    if(g_app.bird_y < 0.0f) {
         g_app.bird_y = 0.0f;
     }
 
-    if (g_app.bird_y + FLAPPY_BIRD_DRAW_H >= FLAPPY_PLAY_HEIGHT) {
+    if(g_app.bird_y + FLAPPY_BIRD_DRAW_H >= FLAPPY_PLAY_HEIGHT) {
         g_app.bird_y = FLAPPY_PLAY_HEIGHT - FLAPPY_BIRD_DRAW_H;
         trigger_game_over();
         return;
     }
 
-    for (uint32_t i = 0; i < g_app.pipe_count; i++) {
-        if (bird_hits_pipe(&g_app.pipes[i])) {
+    for(uint32_t i = 0; i < g_app.pipe_count; i++) {
+        if(bird_hits_pipe(&g_app.pipes[i])) {
             trigger_game_over();
             return;
         }
@@ -506,18 +506,18 @@ static void update_playing(float dt)
 static void update_game_over(float dt)
 {
     g_app.game_over_delay += dt;
-    if (g_app.bird_y + FLAPPY_BIRD_DRAW_H < FLAPPY_PLAY_HEIGHT) {
+    if(g_app.bird_y + FLAPPY_BIRD_DRAW_H < FLAPPY_PLAY_HEIGHT) {
         g_app.bird_velocity += FLAPPY_BIRD_GRAVITY * dt;
-        if (g_app.bird_velocity > FLAPPY_BIRD_MAX_FALL_SPEED) {
+        if(g_app.bird_velocity > FLAPPY_BIRD_MAX_FALL_SPEED) {
             g_app.bird_velocity = FLAPPY_BIRD_MAX_FALL_SPEED;
         }
         g_app.bird_y += g_app.bird_velocity * dt;
-        if (g_app.bird_y + FLAPPY_BIRD_DRAW_H > FLAPPY_PLAY_HEIGHT) {
+        if(g_app.bird_y + FLAPPY_BIRD_DRAW_H > FLAPPY_PLAY_HEIGHT) {
             g_app.bird_y = FLAPPY_PLAY_HEIGHT - FLAPPY_BIRD_DRAW_H;
         }
     }
     g_app.bird_rotation += 220.0f * dt;
-    if (g_app.bird_rotation > 90.0f) {
+    if(g_app.bird_rotation > 90.0f) {
         g_app.bird_rotation = 90.0f;
     }
 }
@@ -536,22 +536,24 @@ static void draw_background(void)
 
 static void draw_pipes(void)
 {
-    for (uint32_t i = 0; i < g_app.pipe_count; i++) {
-        int32_t x = (int32_t)lroundf(g_app.pipes[i].x);
+    for(uint32_t i = 0; i < g_app.pipe_count; i++) {
+        int32_t x     = (int32_t)lroundf(g_app.pipes[i].x);
         int32_t gap_y = (int32_t)lroundf(g_app.pipes[i].gap_y);
-        draw_image_scaled(g_app.assets.pipe, x, gap_y - FLAPPY_PIPE_HEIGHT, FLAPPY_PIPE_WIDTH, FLAPPY_PIPE_HEIGHT, true);
-        draw_image_scaled(g_app.assets.pipe, x, gap_y + (int32_t)FLAPPY_PIPE_GAP, FLAPPY_PIPE_WIDTH, FLAPPY_PIPE_HEIGHT, false);
+        draw_image_scaled(g_app.assets.pipe, x, gap_y - FLAPPY_PIPE_HEIGHT, FLAPPY_PIPE_WIDTH, FLAPPY_PIPE_HEIGHT,
+                          true);
+        draw_image_scaled(g_app.assets.pipe, x, gap_y + (int32_t)FLAPPY_PIPE_GAP, FLAPPY_PIPE_WIDTH, FLAPPY_PIPE_HEIGHT,
+                          false);
     }
 }
 
 static void draw_base(void)
 {
     int32_t base_w = scaled_width_for_height(g_app.assets.base, FLAPPY_FLOOR_HEIGHT);
-    int32_t x = -(int32_t)fmodf(g_app.base_offset, (float)base_w);
+    int32_t x      = -(int32_t)fmodf(g_app.base_offset, (float)base_w);
 
     fill_rect(0, FLAPPY_FLOOR_Y, FLAPPY_SCREEN_WIDTH, FLAPPY_FLOOR_HEIGHT, 0x7E, 0xF0, 0xDE, 0xFF);
 
-    while (x < FLAPPY_SCREEN_WIDTH) {
+    while(x < FLAPPY_SCREEN_WIDTH) {
         draw_image_scaled(g_app.assets.base, x, FLAPPY_FLOOR_Y, base_w, FLAPPY_FLOOR_HEIGHT, false);
         x += base_w;
     }
@@ -560,9 +562,9 @@ static void draw_base(void)
 static void draw_bird(void)
 {
     uint32_t frame_idx = (g_app.frame_counter / 8U) % 3U;
-    int32_t bird_w = scaled_width_for_height(g_app.assets.bird[frame_idx], FLAPPY_BIRD_DRAW_H);
-    int32_t bird_x = (int32_t)lroundf(FLAPPY_BIRD_X);
-    int32_t bird_y = (int32_t)lroundf(g_app.bird_y);
+    int32_t bird_w     = scaled_width_for_height(g_app.assets.bird[frame_idx], FLAPPY_BIRD_DRAW_H);
+    int32_t bird_x     = (int32_t)lroundf(FLAPPY_BIRD_X);
+    int32_t bird_y     = (int32_t)lroundf(g_app.bird_y);
 
     (void)g_app.bird_rotation;
     draw_image_scaled(g_app.assets.bird[frame_idx], bird_x, bird_y, bird_w, FLAPPY_BIRD_DRAW_H, false);
@@ -572,19 +574,20 @@ static void draw_number(uint32_t value, int32_t center_x, int32_t y)
 {
     char text[16];
     int32_t widths[16] = {0};
-    int32_t total_w = 0;
-    int count = lv_snprintf(text, sizeof(text), "%u", value);
+    int32_t total_w    = 0;
+    int count          = lv_snprintf(text, sizeof(text), "%u", value);
 
-    for (int i = 0; i < count; i++) {
+    for(int i = 0; i < count; i++) {
         uint32_t digit = (uint32_t)(text[i] - '0');
-        widths[i] = (int32_t)image_width(g_app.assets.digits[digit]);
+        widths[i]      = (int32_t)image_width(g_app.assets.digits[digit]);
         total_w += widths[i];
     }
 
     int32_t x = center_x - total_w / 2;
-    for (int i = 0; i < count; i++) {
+    for(int i = 0; i < count; i++) {
         uint32_t digit = (uint32_t)(text[i] - '0');
-        draw_image_scaled(g_app.assets.digits[digit], x, y, widths[i], (int32_t)image_height(g_app.assets.digits[digit]), false);
+        draw_image_scaled(g_app.assets.digits[digit], x, y, widths[i],
+                          (int32_t)image_height(g_app.assets.digits[digit]), false);
         x += widths[i];
     }
 }
@@ -593,56 +596,44 @@ static void draw_number_left(uint32_t value, int32_t x, int32_t y)
 {
     char text[16];
     int32_t widths[16] = {0};
-    int count = lv_snprintf(text, sizeof(text), "%u", value);
+    int count          = lv_snprintf(text, sizeof(text), "%u", value);
 
-    for (int i = 0; i < count; i++) {
+    for(int i = 0; i < count; i++) {
         uint32_t digit = (uint32_t)(text[i] - '0');
-        widths[i] = (int32_t)image_width(g_app.assets.digits[digit]);
+        widths[i]      = (int32_t)image_width(g_app.assets.digits[digit]);
     }
 
-    for (int i = 0; i < count; i++) {
+    for(int i = 0; i < count; i++) {
         uint32_t digit = (uint32_t)(text[i] - '0');
-        draw_image_scaled(g_app.assets.digits[digit], x, y, widths[i], (int32_t)image_height(g_app.assets.digits[digit]), false);
+        draw_image_scaled(g_app.assets.digits[digit], x, y, widths[i],
+                          (int32_t)image_height(g_app.assets.digits[digit]), false);
         x += widths[i];
     }
 }
 
 static void draw_overlay(void)
 {
-    if (g_app.state == FLAPPY_STATE_SPLASH) {
+    if(g_app.state == FLAPPY_STATE_SPLASH) {
         int32_t w = (int32_t)image_width(g_app.assets.message);
         int32_t h = (int32_t)image_height(g_app.assets.message);
         int32_t x = (FLAPPY_SCREEN_WIDTH - w) / 2;
         draw_image_scaled(g_app.assets.message, x, FLAPPY_MESSAGE_Y, w, h, false);
     }
 
-    if (g_app.state == FLAPPY_STATE_PLAYING) {
+    if(g_app.state == FLAPPY_STATE_PLAYING) {
         draw_number_left(g_app.score, FLAPPY_HUD_SCORE_X, FLAPPY_HUD_SCORE_Y);
-        draw_image_scaled(
-            g_app.assets.splash,
-            FLAPPY_HUD_SPLASH_X,
-            FLAPPY_HUD_SPLASH_Y,
-            (int32_t)image_width(g_app.assets.splash),
-            (int32_t)image_height(g_app.assets.splash),
-            false);
+        draw_image_scaled(g_app.assets.splash, FLAPPY_HUD_SPLASH_X, FLAPPY_HUD_SPLASH_Y,
+                          (int32_t)image_width(g_app.assets.splash), (int32_t)image_height(g_app.assets.splash), false);
         draw_number_left(g_app.best_score, FLAPPY_HUD_BEST_X, FLAPPY_HUD_BEST_Y);
     }
 
-    if (g_app.state == FLAPPY_STATE_GAME_OVER) {
-        draw_image_scaled(
-            g_app.assets.game_over,
-            FLAPPY_GAME_OVER_X,
-            FLAPPY_GAME_OVER_Y_FIXED,
-            (int32_t)image_width(g_app.assets.game_over),
-            (int32_t)image_height(g_app.assets.game_over),
-            false);
-        draw_image_scaled(
-            g_app.assets.score_panel,
-            FLAPPY_SCORE_PANEL_X,
-            FLAPPY_SCORE_PANEL_Y,
-            (int32_t)image_width(g_app.assets.score_panel),
-            (int32_t)image_height(g_app.assets.score_panel),
-            false);
+    if(g_app.state == FLAPPY_STATE_GAME_OVER) {
+        draw_image_scaled(g_app.assets.game_over, FLAPPY_GAME_OVER_X, FLAPPY_GAME_OVER_Y_FIXED,
+                          (int32_t)image_width(g_app.assets.game_over), (int32_t)image_height(g_app.assets.game_over),
+                          false);
+        draw_image_scaled(g_app.assets.score_panel, FLAPPY_SCORE_PANEL_X, FLAPPY_SCORE_PANEL_Y,
+                          (int32_t)image_width(g_app.assets.score_panel),
+                          (int32_t)image_height(g_app.assets.score_panel), false);
         draw_number_left(g_app.score, FLAPPY_SCORE_VALUE_X, FLAPPY_SCORE_VALUE_Y);
     }
 }
@@ -661,22 +652,22 @@ static void render_scene(void)
 lv_obj_t * flappybird_app_init(lv_obj_t * parent, lv_group_t * group, void (*key_cb)(uint32_t keycode))
 {
     memset(&g_app, 0, sizeof(g_app));
-    g_app.group = group;
+    g_app.group  = group;
     g_app.key_cb = key_cb;
 
     g_app.framebuffer = lv_malloc(FLAPPY_SCREEN_WIDTH * FLAPPY_SCREEN_HEIGHT * 4U);
-    if (!g_app.framebuffer) {
+    if(!g_app.framebuffer) {
         return NULL;
     }
     memset(g_app.framebuffer, 0, FLAPPY_SCREEN_WIDTH * FLAPPY_SCREEN_HEIGHT * 4U);
 
-    g_app.screen_dsc.header.cf = LV_COLOR_FORMAT_ARGB8888;
-    g_app.screen_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
-    g_app.screen_dsc.header.w = FLAPPY_SCREEN_WIDTH;
-    g_app.screen_dsc.header.h = FLAPPY_SCREEN_HEIGHT;
+    g_app.screen_dsc.header.cf     = LV_COLOR_FORMAT_ARGB8888;
+    g_app.screen_dsc.header.magic  = LV_IMAGE_HEADER_MAGIC;
+    g_app.screen_dsc.header.w      = FLAPPY_SCREEN_WIDTH;
+    g_app.screen_dsc.header.h      = FLAPPY_SCREEN_HEIGHT;
     g_app.screen_dsc.header.stride = FLAPPY_SCREEN_WIDTH * 4U;
-    g_app.screen_dsc.data_size = FLAPPY_SCREEN_WIDTH * FLAPPY_SCREEN_HEIGHT * 4U;
-    g_app.screen_dsc.data = g_app.framebuffer;
+    g_app.screen_dsc.data_size     = FLAPPY_SCREEN_WIDTH * FLAPPY_SCREEN_HEIGHT * 4U;
+    g_app.screen_dsc.data          = g_app.framebuffer;
 
     g_app.root = lv_obj_create(parent);
     lv_obj_remove_style_all(g_app.root);
@@ -690,12 +681,12 @@ lv_obj_t * flappybird_app_init(lv_obj_t * parent, lv_group_t * group, void (*key
     lv_image_set_src(g_app.image, &g_app.screen_dsc);
     lv_obj_center(g_app.image);
 
-    if (group) {
+    if(group) {
         lv_group_add_obj(group, g_app.root);
         lv_group_focus_obj(g_app.root);
     }
 
-    if (!load_assets()) {
+    if(!load_assets()) {
         flappy_log("app init failed: assets not loaded");
         clear_frame();
         fill_rect(0, 0, FLAPPY_SCREEN_WIDTH, FLAPPY_SCREEN_HEIGHT, 0x20, 0x20, 0x20, 0xFF);
@@ -714,62 +705,59 @@ void flappybird_app_handle_key(uint32_t keycode)
 {
     bool is_flap = false;
 
-    switch (keycode) {
+    switch(keycode) {
         case LV_KEY_UP:
         case LV_KEY_RIGHT:
         case ' ':
         case '\n':
-        case '\r':
-            is_flap = true;
-            break;
-        default:
-            break;
+        case '\r': is_flap = true; break;
+        default: break;
     }
 
-    if (!is_flap || !g_app.assets_loaded) {
+    if(!is_flap || !g_app.assets_loaded) {
         return;
     }
 
-    if (g_app.state == FLAPPY_STATE_SPLASH) {
+    if(g_app.state == FLAPPY_STATE_SPLASH) {
         start_playing();
         play_sound("wing.wav");
         return;
     }
 
-    if (g_app.state == FLAPPY_STATE_PLAYING) {
+    if(g_app.state == FLAPPY_STATE_PLAYING) {
         g_app.bird_velocity = FLAPPY_BIRD_FLAP_VELOCITY;
         g_app.bird_rotation = -18.0f;
         play_sound("wing.wav");
         return;
     }
 
-    if (g_app.state == FLAPPY_STATE_GAME_OVER && g_app.game_over_delay >= 0.35f) {
+    if(g_app.state == FLAPPY_STATE_GAME_OVER && g_app.game_over_delay >= 0.35f) {
         reset_round();
     }
 }
 
 void flappybird_app_update(void)
 {
-    if (!g_app.assets_loaded) {
+    if(!g_app.assets_loaded) {
         return;
     }
 
-    uint32_t now_ms = lv_tick_get();
+    uint32_t now_ms   = lv_tick_get();
     uint32_t delta_ms = now_ms - g_app.last_tick_ms;
-    float dt = (float)delta_ms / 1000.0f;
+    float dt          = (float)delta_ms / 1000.0f;
 
-    if (dt <= 0.0f) {
+    if(dt <= 0.0f) {
         dt = 1.0f / 60.0f;
-    } else if (dt > 0.05f) {
+    } else if(dt > 0.05f) {
         dt = 0.05f;
     }
 
     g_app.last_tick_ms = now_ms;
     g_app.frame_counter++;
 
-    if (g_app.state == FLAPPY_STATE_SPLASH) {
+    if(g_app.state == FLAPPY_STATE_SPLASH) {
         update_splash(dt);
-    } else if (g_app.state == FLAPPY_STATE_PLAYING) {
+    } else if(g_app.state == FLAPPY_STATE_PLAYING) {
         update_playing(dt);
     } else {
         update_game_over(dt);
