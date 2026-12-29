@@ -145,6 +145,7 @@ class HostCommands(unittest.TestCase):
         self.assertEqual(pgs("template").splitlines()[-1], "template")
         self.assertIn("device status", json.loads(pgs("capabilities", "--json"))["result"]["commands"])
         self.assertIn("device", pgs("--help"))
+        self.assertEqual(json.loads(pgs("check", "template", "--json"))["result"]["apps"], ["template"])
 
     def test_target_mandatory_and_single(self):
         for options in ([], TARGET[2:], TARGET+["--station", "local"], TARGET+["--session", "extra"]):

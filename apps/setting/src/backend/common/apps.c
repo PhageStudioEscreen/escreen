@@ -143,7 +143,7 @@ static bool load(app_catalog_t * catalog, const char * share)
     }
     if(!catalog->root) {
         for(int i = 0; i < catalog->count; i++) {
-            app_record_t * app = &catalog->items[i];
+            app_record_t * app  = &catalog->items[i];
             app->update_version = preview_update(app);
         }
     }
@@ -178,8 +178,8 @@ static bool apply(app_record_t * app, app_action_t action)
 }
 
 const apps_backend_t platform_apps_backend = {.load    = load,
-                                          .release = release,
-                                          .measure = platform_apps_measure,
-                                          .apply   = apply,
-                                          .start   = packages_start,
-                                          .poll    = packages_poll};
+                                              .release = release,
+                                              .measure = platform_apps_measure,
+                                              .apply   = apply,
+                                              .start   = packages_start,
+                                              .poll    = packages_poll};

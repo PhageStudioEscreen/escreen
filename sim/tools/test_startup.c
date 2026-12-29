@@ -31,8 +31,8 @@ int main(int argc, char ** argv)
     main_thread = pthread_self();
     pgs_startup_begin("setting");
     uint32_t first_frame = lv_tick_get();
-    lv_obj_t * layer = lv_layer_sys();
-    uint32_t count   = lv_obj_get_child_count(layer);
+    lv_obj_t * layer     = lv_layer_sys();
+    uint32_t count       = lv_obj_get_child_count(layer);
     assert(count > 0);
     lv_obj_t * cover = lv_obj_get_child(layer, -1);
     assert(lv_obj_get_width(cover) == 536 && lv_obj_get_height(cover) == 240);
@@ -77,7 +77,7 @@ int main(int argc, char ** argv)
         usleep(900000);
         pgs_startup_step();
     }
-    uint32_t ready = lv_tick_get();
+    uint32_t ready  = lv_tick_get();
     unsigned before = frames;
     pgs_startup_ready(group, slow ? 100 : 0);
     if(slow) {

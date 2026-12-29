@@ -560,12 +560,12 @@ static void sysmon_perf_observer_cb(lv_observer_t * observer, lv_subject_t * sub
 
 #if !LV_USE_PERF_MONITOR_LOG_MODE
     lv_obj_t * label = lv_observer_get_target(observer);
-    lv_label_set_text_fmt(label,
-                          "    %s"
-                          "%" LV_PRIu32 " FPS\n    refr.%" LV_PRIu32 "ms = %" LV_PRIu32 " render + %" LV_PRIu32 " flush",
-                          scene_name, info->calculated.fps,
-                          info->calculated.render_avg_time + info->calculated.flush_avg_time,
-                          info->calculated.render_avg_time, info->calculated.flush_avg_time);
+    lv_label_set_text_fmt(
+        label,
+        "    %s"
+        "%" LV_PRIu32 " FPS\n    refr.%" LV_PRIu32 "ms = %" LV_PRIu32 " render + %" LV_PRIu32 " flush",
+        scene_name, info->calculated.fps, info->calculated.render_avg_time + info->calculated.flush_avg_time,
+        info->calculated.render_avg_time, info->calculated.flush_avg_time);
 #else
     LV_UNUSED(observer);
 #endif

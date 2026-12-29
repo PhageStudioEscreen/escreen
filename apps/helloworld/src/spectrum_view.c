@@ -4,21 +4,11 @@
 
 #include <string.h>
 
-enum spectrum_mode {
-    BARS,
-    MIRROR,
-    WAVEFORM,
-    MATRIX,
-    WATERFALL,
-    MODE_COUNT
-};
+enum spectrum_mode { BARS, MIRROR, WAVEFORM, MATRIX, WATERFALL, MODE_COUNT };
 
 static const char * const mode_names[MODE_COUNT] = {
-    [BARS] = "经典柱状",
-    [MIRROR] = "镜像脉冲",
-    [WAVEFORM] = "实时波形",
-    [MATRIX] = "复古点阵",
-    [WATERFALL] = "瀑布频谱",
+    [BARS] = "经典柱状",   [MIRROR] = "镜像脉冲",    [WAVEFORM] = "实时波形",
+    [MATRIX] = "复古点阵", [WATERFALL] = "瀑布频谱",
 };
 
 #define HISTORY_ROWS 64
@@ -54,7 +44,7 @@ static void update_waveform(bool entering)
 {
     static uint32_t last_tick;
     static uint64_t cursor;
-    uint32_t now = lv_tick_get();
+    uint32_t now       = lv_tick_get();
     uint64_t available = spectrum.waveform_count * WAVEFORM_COLUMN_FRAMES;
     cursor += (uint64_t)(now - last_tick) * PLAYBACK_RATE / 1000;
     last_tick = now;
@@ -67,22 +57,22 @@ static void update_waveform(bool entering)
     /* Keep the vertical scale fixed so each peak retains its shape while
      * it travels from the newest column on the right to the left edge. */
     memset(trace, 0, sizeof(trace));
-    const int zero = WAVE_HEIGHT / 2;
-    const int scale = (zero - 3) * 256;
+    const int zero         = WAVE_HEIGHT / 2;
+    const int scale        = (zero - 3) * 256;
     waveform_column_t prev = spectrum.waveform[first];
     for(unsigned x = 0; x < WAVEFORM_COLUMNS; x++) {
         waveform_column_t col = spectrum.waveform[(first + x) % WAVEFORM_HISTORY];
         /* Bridge gaps between adjacent ranges without losing short spikes. */
         int lo = LV_MIN(col.low, prev.high);
         int hi = LV_MAX(col.high, prev.low);
-        prev = col;
+        prev   = col;
 
         /* Use 8 fractional bits to antialias the two outer pixels. */
-        int top = zero * 256 - hi * scale / 32768 - 224;
-        int bottom = zero * 256 - lo * scale / 32768 + 224;
+        int top        = zero * 256 - hi * scale / 32768 - 224;
+        int bottom     = zero * 256 - lo * scale / 32768 + 224;
         lv_color_t ink = colors[x * SPECTRUM_BANDS / WAVEFORM_COLUMNS];
         for(int row = top / 256; row <= bottom / 256; row++) {
-            int coverage = LV_MIN(bottom, (row + 1) * 256) - LV_MAX(top, row * 256);
+            int coverage  = LV_MIN(bottom, (row + 1) * 256) - LV_MAX(top, row * 256);
             trace[row][x] = lv_color_to_32(ink, LV_MIN(coverage, 255));
         }
     }
@@ -91,18 +81,18 @@ static void update_waveform(bool entering)
 
 static void draw_waveform_grid(lv_layer_t * layer, const lv_area_t * box)
 {
-    int width = lv_area_get_width(box) - 1;
+    int width  = lv_area_get_width(box) - 1;
     int height = lv_area_get_height(box);
     lv_draw_rect_dsc_t grid;
     lv_draw_rect_dsc_init(&grid);
     grid.bg_color = lv_color_hex(0x253044);
     for(int tick = 0; tick <= TIME_DIVISIONS; tick++) {
-        int x = box->x1 + tick * width / TIME_DIVISIONS;
+        int x            = box->x1 + tick * width / TIME_DIVISIONS;
         lv_area_t marker = {x, box->y1, x, box->y2};
         lv_draw_rect(layer, &grid, &marker);
     }
-    grid.bg_color = lv_color_hex(0x384661);
-    int zero = box->y1 + height / 2;
+    grid.bg_color  = lv_color_hex(0x384661);
+    int zero       = box->y1 + height / 2;
     lv_area_t axis = {box->x1, zero, box->x2, zero};
     lv_draw_rect(layer, &grid, &axis);
 }
@@ -117,14 +107,13 @@ static void draw_matrix(lv_layer_t * layer, const lv_area_t * box)
     lv_draw_rect_dsc_init(&rect);
     for(int col = 0; col < cols; col++) {
         int height = LV_MAX(heights[2 * col], heights[2 * col + 1]);
-        int lit = (height * rows + h / 2) / (h - 1);
-        int x = box->x1 + col * w / cols;
-        int right = box->x1 + (col + 1) * w / cols - 3;
+        int lit    = (height * rows + h / 2) / (h - 1);
+        int x      = box->x1 + col * w / cols;
+        int right  = box->x1 + (col + 1) * w / cols - 3;
         for(int row = 0; row < rows; row++) {
-            lv_area_t led = {x + 1, box->y2 - (row + 1) * h / rows + 2,
-                             right, box->y2 - row * h / rows};
+            lv_area_t led = {x + 1, box->y2 - (row + 1) * h / rows + 2, right, box->y2 - row * h / rows};
             rect.bg_color = lv_color_hex(row >= 12 ? 0xff535b : row >= 9 ? 0xffc54c : 0x65ed93);
-            rect.bg_opa = row < lit ? LV_OPA_COVER : LV_OPA_10;
+            rect.bg_opa   = row < lit ? LV_OPA_COVER : LV_OPA_10;
             lv_draw_rect(layer, &rect, &led);
         }
     }
@@ -148,31 +137,31 @@ static void spectrum_draw(lv_event_t * event)
     int h = lv_area_get_height(&box);
     lv_draw_rect_dsc_t rect;
     lv_draw_rect_dsc_init(&rect);
-    rect.bg_opa = LV_OPA_COVER;
+    rect.bg_opa   = LV_OPA_COVER;
     rect.bg_color = lv_color_hex(0x253044);
     for(int i = 0; i < 4; i++) {
-        int y = box.y1 + i * h / 4;
+        int y          = box.y1 + i * h / 4;
         lv_area_t line = {box.x1, y, box.x2, y};
         lv_draw_rect(layer, &rect, &line);
     }
 
     for(int i = 0; i < SPECTRUM_BANDS; i++) {
-        int x = box.x1 + i * w / SPECTRUM_BANDS;
-        int height = heights[i];
+        int x         = box.x1 + i * w / SPECTRUM_BANDS;
+        int height    = heights[i];
         lv_area_t bar = {x + 1, box.y2 - height, box.x1 + (i + 1) * w / SPECTRUM_BANDS - 2, box.y2};
         if(mode == MIRROR) {
-            int mid = box.y1 + h / 2;
+            int mid  = box.y1 + h / 2;
             int half = LV_MAX(1, height / 2);
-            bar.y1 = mid - half;
-            bar.y2 = mid + half;
-            rect.bg_color = lv_color_mix(lv_color_hex(0xeb55cf), lv_color_hex(0xffc65a),
-                                         i * 255 / (SPECTRUM_BANDS - 1));
+            bar.y1   = mid - half;
+            bar.y2   = mid + half;
+            rect.bg_color =
+                lv_color_mix(lv_color_hex(0xeb55cf), lv_color_hex(0xffc65a), i * 255 / (SPECTRUM_BANDS - 1));
             rect.radius = LV_RADIUS_CIRCLE;
             lv_draw_rect(layer, &rect, &bar);
             continue;
         }
         rect.bg_color = colors[i];
-        rect.radius = 2;
+        rect.radius   = 2;
         lv_draw_rect(layer, &rect, &bar);
         if(peaks[i] > height + 2) {
             rect.radius = 0;
@@ -186,8 +175,7 @@ static void update_waterfall(void)
 {
     /* Upscale a small texture, not thousands of individual LVGL objects. */
     for(int y = 0; y < HISTORY_ROWS; y++)
-        for(int x = 0; x < SPECTRUM_BANDS; x++)
-            heatmap[y][x] = palette[history[y][x]];
+        for(int x = 0; x < SPECTRUM_BANDS; x++) heatmap[y][x] = palette[history[y][x]];
     lv_obj_invalidate(waterfall);
 }
 
@@ -224,13 +212,15 @@ static void update_spectrum(lv_timer_t * timer)
     memmove(history, history + 1, sizeof(history) - sizeof(history[0]));
     int h = lv_obj_get_height(graph) - 1;
     for(int i = 0; i < SPECTRUM_BANDS; i++) {
-        int height = (int)(spectrum.bands[i] * h);
+        int height                   = (int)(spectrum.bands[i] * h);
         history[HISTORY_ROWS - 1][i] = (uint8_t)(spectrum.bands[i] * 255);
-        heights[i] = LV_MAX(heights[i] - LV_MAX(1, h / 18), height);
-        peaks[i] = LV_MAX(peaks[i] - 1, height);
+        heights[i]                   = LV_MAX(heights[i] - LV_MAX(1, h / 18), height);
+        peaks[i]                     = LV_MAX(peaks[i] - 1, height);
     }
-    if(mode == WATERFALL) update_waterfall();
-    else if(mode != WAVEFORM) lv_obj_invalidate(graph);
+    if(mode == WATERFALL)
+        update_waterfall();
+    else if(mode != WAVEFORM)
+        lv_obj_invalidate(graph);
 
     if(was_playing != spectrum.playing) {
         lv_color_t color = lv_color_hex(spectrum.playing ? 0x53e5bd : 0xffb052);
@@ -248,8 +238,8 @@ static void update_spectrum(lv_timer_t * timer)
     was_playing = spectrum.playing;
 }
 
-static lv_obj_t * caption(lv_obj_t * parent, const char * text, const lv_font_t * font,
-                          uint32_t color, lv_align_t align, int x, int y)
+static lv_obj_t * caption(lv_obj_t * parent, const char * text, const lv_font_t * font, uint32_t color,
+                          lv_align_t align, int x, int y)
 {
     lv_obj_t * label = lv_label_create(parent);
     lv_obj_set_style_text_font(label, font, 0);
@@ -274,8 +264,8 @@ static void shortcut(lv_obj_t * parent, int x, const char * key, const char * ac
 {
     lv_obj_t * keycap = keycap_create(parent, x, key);
     lv_obj_update_layout(keycap);
-    caption(parent, action, base_font_16, 0xc2cfe4, LV_ALIGN_BOTTOM_MID,
-            x + (int)lv_obj_get_width(keycap) / 2 + 24, -13);
+    caption(parent, action, base_font_16, 0xc2cfe4, LV_ALIGN_BOTTOM_MID, x + (int)lv_obj_get_width(keycap) / 2 + 24,
+            -13);
 }
 
 static lv_obj_t * axis_create(lv_obj_t * parent)
@@ -306,7 +296,7 @@ void spectrum_view_create(lv_obj_t * parent)
     lv_obj_set_style_bg_opa(play_dot, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(play_dot, lv_color_hex(0xffb052), 0);
     lv_obj_align(play_dot, LV_ALIGN_TOP_LEFT, 24, 27);
-    play_label = caption(parent, "IDLE", &lv_font_montserrat_14, 0xffb052, LV_ALIGN_TOP_LEFT, 40, 22);
+    play_label  = caption(parent, "IDLE", &lv_font_montserrat_14, 0xffb052, LV_ALIGN_TOP_LEFT, 40, 22);
     level_label = caption(parent, "-- dBFS", &lv_font_montserrat_14, 0xc2cfe4, LV_ALIGN_TOP_RIGHT, -24, 22);
 
     graph = lv_obj_create(parent);
@@ -318,34 +308,35 @@ void spectrum_view_create(lv_obj_t * parent)
     lv_obj_update_layout(graph);
 
     for(int i = 0; i < SPECTRUM_BANDS; i++) {
-        colors[i] = lv_color_mix(lv_color_hex(0xba8bff), lv_color_hex(0x37e2c3),
-                                 i * 255 / (SPECTRUM_BANDS - 1));
+        colors[i] = lv_color_mix(lv_color_hex(0xba8bff), lv_color_hex(0x37e2c3), i * 255 / (SPECTRUM_BANDS - 1));
     }
     frequency_axis = axis_create(parent);
-    time_axis = axis_create(parent);
+    time_axis      = axis_create(parent);
     lv_obj_add_flag(time_axis, LV_OBJ_FLAG_HIDDEN);
     int tick_y = lv_obj_get_y(graph) + lv_obj_get_height(graph) + 7;
-    static const struct { int hz; const char * text; } ticks[] = {
-        {0, "0"}, {250, "250"}, {1000, "1k"}, {3000, "3k"}, {8000, "8k"}, {24000, "24k Hz"}
-    };
+    static const struct
+    {
+        int hz;
+        const char * text;
+    } ticks[] = {{0, "0"}, {250, "250"}, {1000, "1k"}, {3000, "3k"}, {8000, "8k"}, {24000, "24k Hz"}};
     for(unsigned i = 0; i < sizeof(ticks) / sizeof(ticks[0]); i++) {
         int x = (int)((audio_spectrum_band_position(ticks[i].hz) - 0.5f) * lv_obj_get_width(graph));
         caption(frequency_axis, ticks[i].text, &lv_font_montserrat_12, 0x93a5c0, LV_ALIGN_TOP_MID, x, tick_y);
     }
     for(int i = 0; i <= TIME_DIVISIONS; i++) {
-        int x = (2 * i - TIME_DIVISIONS) * (lv_obj_get_width(graph) - 1) / (2 * TIME_DIVISIONS);
+        int x           = (2 * i - TIME_DIVISIONS) * (lv_obj_get_width(graph) - 1) / (2 * TIME_DIVISIONS);
         lv_obj_t * tick = caption(time_axis, "", &lv_font_montserrat_12, 0x93a5c0, LV_ALIGN_TOP_MID, x, tick_y);
-        int ms = (i - TIME_DIVISIONS) * WAVEFORM_MS / TIME_DIVISIONS;
+        int ms          = (i - TIME_DIVISIONS) * WAVEFORM_MS / TIME_DIVISIONS;
         lv_label_set_text_fmt(tick, "%d%s", ms, i == TIME_DIVISIONS ? " ms" : "");
     }
     static const uint32_t stops[] = {0x0b101d, 0x32286f, 0x9a399f, 0xfb6865, 0xffec86};
     for(int i = 0; i < 256; i++) {
         int j = i / 64;
-        palette[i] = lv_color_to_u32(lv_color_mix(lv_color_hex(stops[j + 1]),
-                                                  lv_color_hex(stops[j]), i % 64 * 255 / 63));
+        palette[i] =
+            lv_color_to_u32(lv_color_mix(lv_color_hex(stops[j + 1]), lv_color_hex(stops[j]), i % 64 * 255 / 63));
     }
     waterfall = plot_canvas(heatmap, SPECTRUM_BANDS, HISTORY_ROWS, LV_COLOR_FORMAT_XRGB8888);
-    waveform = plot_canvas(trace, WAVEFORM_COLUMNS, WAVE_HEIGHT, LV_COLOR_FORMAT_ARGB8888);
+    waveform  = plot_canvas(trace, WAVEFORM_COLUMNS, WAVE_HEIGHT, LV_COLOR_FORMAT_ARGB8888);
 
     shortcut(parent, -214, "Enter", "换色");
     keycap_create(parent, -58, LV_SYMBOL_LEFT);

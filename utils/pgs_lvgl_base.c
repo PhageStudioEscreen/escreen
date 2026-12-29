@@ -33,7 +33,7 @@ static void pgs_menu_clear_current(void)
     /* Settings may just have removed this configuration. Only the launcher
      * itself may seed it on its next start. Never overwrite an invalid file. */
     char * content = pgs_read_config(menu);
-    cJSON * root = content ? cJSON_ParseWithOpts(content, NULL, true) : NULL;
+    cJSON * root   = content ? cJSON_ParseWithOpts(content, NULL, true) : NULL;
     free(content);
     if(!cJSON_IsObject(root)) {
         cJSON_Delete(root);
@@ -160,10 +160,12 @@ static void rebind_input(lv_indev_t ** slot, ino_t * inode, lv_indev_type_t type
     lv_group_t * group = *slot ? lv_indev_get_group(*slot) : NULL;
     if(*slot) {
         lv_indev_reset(*slot, NULL);
-        if(*inode) lv_libinput_delete(*slot);
-        else lv_indev_delete(*slot);
+        if(*inode)
+            lv_libinput_delete(*slot);
+        else
+            lv_indev_delete(*slot);
     }
-    *slot = current ? lv_libinput_create(type, path) : NULL;
+    *slot  = current ? lv_libinput_create(type, path) : NULL;
     *inode = *slot ? current : 0;
     if(!*slot) {
         /* Keep the group writable while the device is missing. */
@@ -172,8 +174,10 @@ static void rebind_input(lv_indev_t ** slot, ino_t * inode, lv_indev_type_t type
         lv_indev_set_type(*slot, type);
         lv_indev_enable(*slot, false);
     }
-    if(type == LV_INDEV_TYPE_KEYPAD) lv_indev_set_group(*slot, group);
-    else if(pointer_cursor) lv_indev_set_cursor(*slot, pointer_cursor);
+    if(type == LV_INDEV_TYPE_KEYPAD)
+        lv_indev_set_group(*slot, group);
+    else if(pointer_cursor)
+        lv_indev_set_cursor(*slot, pointer_cursor);
 }
 
 static void refresh_input(lv_timer_t * timer)
@@ -250,40 +254,40 @@ static void lv_font_init(void)
 {
     const char * font_path = pgs_font_path();
 
-    base_font_14 = lv_freetype_font_create(font_path,
-                                           LV_FREETYPE_FONT_RENDER_MODE_BITMAP, 14, LV_FREETYPE_FONT_STYLE_BOLD);
+    base_font_14 =
+        lv_freetype_font_create(font_path, LV_FREETYPE_FONT_RENDER_MODE_BITMAP, 14, LV_FREETYPE_FONT_STYLE_BOLD);
 
     if(!base_font_14) {
         LV_LOG_ERROR("freetype font create failed.");
         base_font_14 = &lv_font_helveticarounded_14;
     }
 
-    base_font_16 = lv_freetype_font_create(font_path,
-                                           LV_FREETYPE_FONT_RENDER_MODE_BITMAP, 16, LV_FREETYPE_FONT_STYLE_BOLD);
+    base_font_16 =
+        lv_freetype_font_create(font_path, LV_FREETYPE_FONT_RENDER_MODE_BITMAP, 16, LV_FREETYPE_FONT_STYLE_BOLD);
 
     if(!base_font_16) {
         LV_LOG_ERROR("freetype font create failed.");
         base_font_16 = &lv_font_helveticarounded_16;
     }
 
-    base_font_18 = lv_freetype_font_create(font_path,
-                                           LV_FREETYPE_FONT_RENDER_MODE_BITMAP, 18, LV_FREETYPE_FONT_STYLE_BOLD);
+    base_font_18 =
+        lv_freetype_font_create(font_path, LV_FREETYPE_FONT_RENDER_MODE_BITMAP, 18, LV_FREETYPE_FONT_STYLE_BOLD);
 
     if(!base_font_18) {
         LV_LOG_ERROR("freetype font create failed.");
         base_font_18 = &lv_font_helveticarounded_18;
     }
 
-    base_font_20 = lv_freetype_font_create(font_path,
-                                           LV_FREETYPE_FONT_RENDER_MODE_BITMAP, 20, LV_FREETYPE_FONT_STYLE_BOLD);
+    base_font_20 =
+        lv_freetype_font_create(font_path, LV_FREETYPE_FONT_RENDER_MODE_BITMAP, 20, LV_FREETYPE_FONT_STYLE_BOLD);
 
     if(!base_font_20) {
         LV_LOG_ERROR("freetype font create failed.");
         base_font_20 = &lv_font_helveticarounded_20;
     }
 
-    base_font_24 = lv_freetype_font_create(font_path,
-                                           LV_FREETYPE_FONT_RENDER_MODE_BITMAP, 24, LV_FREETYPE_FONT_STYLE_BOLD);
+    base_font_24 =
+        lv_freetype_font_create(font_path, LV_FREETYPE_FONT_RENDER_MODE_BITMAP, 24, LV_FREETYPE_FONT_STYLE_BOLD);
 
     if(!base_font_24) {
         LV_LOG_ERROR("freetype font create failed.");

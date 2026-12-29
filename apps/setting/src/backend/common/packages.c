@@ -336,7 +336,7 @@ static int spawn_rollback(pid_t * pid, char * argv[], const app_record_t * app)
     size_t n = 0;
     for(size_t i = 0; i < count; i++)
         if(strncmp(environ[i], prefix, sizeof(prefix) - 1)) env[n++] = environ[i];
-    env[n] = pin;
+    env[n]     = pin;
     int result = posix_spawn(pid, argv[0], NULL, NULL, argv, env);
     free(env);
     return result;

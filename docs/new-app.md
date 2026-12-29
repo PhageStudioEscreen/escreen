@@ -1,12 +1,22 @@
 # 创建新应用
 
+先读 [apps/AGENTS.md](../apps/AGENTS.md)。只把运行时文件放在 `resources/`，`assets/` 下的 SVG、制作脚本、未编译素材不会随包安装。
+
 从 `apps/template` 出发,三步添加一个新应用:**复制目录 → 改声明 → 注册元数据**。
 
 ## 1. 复制模板
 
 ```sh
-cd apps
-cp -r template myapp
+# 在仓库根目录执行，目标重名时不要覆盖
+(
+  set -e
+  mkdir apps/myapp
+  cp -R apps/template/. apps/myapp/
+  cd apps/myapp
+  mv src/pgs_app_template.c src/pgs_app_myapp.c
+  mv src/pgs_app_template.h src/pgs_app_myapp.h
+  sed -i 's/template/myapp/g; s/TEMPLATE/MYAPP/g' CMakeLists.txt main.c src/pgs_app_myapp.c src/pgs_app_myapp.h base/info.json
+)
 ```
 
 模板目录结构:
@@ -22,7 +32,7 @@ apps/myapp/
 ├── base/
 │   ├── icon.png                    # 桌面列表图标
 │   └── info.json                   # 应用元数据
-├── assets/             # LVGL 图片资源(*.c 由 LVGL 图片转换工具生成)
+├── assets/             # 可选：制作素材、生成脚本或显式编译的 C 数组，不复制到设备
 └── resources/          # 运行时文件(字体/配置等,原样安装)
 ```
 
@@ -65,16 +75,14 @@ pgs_app_src(src/pgs_app_myapp.c)
   "author": "you",
   "version": "0.1.0",
   "package": "com.pgsapp.myapp.service",
-  "dependencies": { "pgs_core": { "version": "0.1.0" } },
+  "dependencies": { "pgs_core": { "version": "0.1.1" } },
   "paths": { "executable": "pgs_myapp", "config": "config.json", "defaults": "resources/defaults.json" }
 }
 ```
 
 程序及其资源统一安装在 `/usr/lib/pgs/apps/myapp/`，上面的配置文件对应 `/userdata/pgs/apps/myapp/config.json`。在 `resources/defaults.json` 中提供只读出厂模板（无偏好时可用 `{}`）。只把可重置的偏好写入用户配置，存档和日志另存。首次启动或用户清除配置后，下次启动自动初始化。调用 `pgs_startup_begin("myapp")` 后，用 [pgs_paths()](../utils/pgs_paths.h) 获取目录，`pgs_read_config` / `pgs_write_config` 读写私有配置。包内资源只读，其他私有文件使用 `pgs_write_data`。详见[路径约定](architecture.md#应用元数据)。
 
-同时把 `src/pgs_app_myapp.c` 里的初始化函数改名为 `pgs_app_myapp_init()`
-并在 `main.c` 中调用(模板已按此命名组织,复制后全局替换 `template` → `myapp`
-即可)。
+第一步的脚本已经同步修改入口与初始化函数，清单仍需填写名称、作者和未占用的排序号。
 
 `main.c` 骨架已处理好消息:非桌面应用以背景态启动,等待桌面指派前台后才开始
 渲染;ESC 键经 backlist 面板回桌面。
@@ -94,6 +102,17 @@ pgs_app_src(src/pgs_app_myapp.c)
 
 ## 4. 加入构建集并验证
 
+请改掉模板的 `index`，选择未占用的序号。按 [APP-04](../apps/AGENTS.md) 用母版生成自己的 96×96 透明图标。用 CLI 先查单应用再查全局（示例中的 `myapp` 换成实际 ID）：
+
+```sh
+tools/escreen check myapp
+tools/escreen check --all
+npm ci --include=dev --ignore-scripts  # 首次准备排版工具
+tools/ci/check-format.sh
+```
+
+PGS 只校验内容，无需 SDK。排版由独立的 clang-format（C/H）和 Prettier（JSON）检查，按[应用规则](../apps/AGENTS.md)调整后复查差异。
+
 应用默认**不在** `PGS_APPS` 里,构建时需显式选择:
 
 ```sh
@@ -101,7 +120,7 @@ pgs_app_src(src/pgs_app_myapp.c)
 make PGS_APPS="menu myapp"
 
 # 或只构建它(会自动带上它所在配置组的 core)
-make myapp
+make PGS_APPS=myapp
 
 # 或独立目录构建
 cd apps/myapp && cmake -B build . && cmake --build build

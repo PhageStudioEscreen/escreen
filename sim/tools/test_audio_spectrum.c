@@ -15,22 +15,21 @@ static void check_waveform(void)
     spectrum_snapshot_t snapshot;
     assert(WAVEFORM_FRAMES == 48000 && WAVEFORM_COLUMN_FRAMES == 100);
     for(int i = 0; i < total; i++) {
-        samples[2 * i] = i - total / 2;
+        samples[2 * i]     = i - total / 2;
         samples[2 * i + 1] = 24000 - i / 2;
     }
-    int spike = total - 30;
+    int spike          = total - 30;
     samples[2 * spike] = samples[2 * spike + 1] = INT16_MIN;
     samples[2 * spike + 2] = samples[2 * spike + 3] = INT16_MAX;
     audio_spectrum_init();
     /* Split across column boundaries and wrap the entire history ring. */
-    for(int i = 0; i < total; i += 1152)
-        audio_spectrum_push(samples + 2 * i, total - i < 1152 ? total - i : 1152);
+    for(int i = 0; i < total; i += 1152) audio_spectrum_push(samples + 2 * i, total - i < 1152 ? total - i : 1152);
     audio_spectrum_snapshot(&snapshot);
     assert(snapshot.waveform_count == total / WAVEFORM_COLUMN_FRAMES);
     for(int c = total / WAVEFORM_COLUMN_FRAMES - WAVEFORM_HISTORY; c < total / WAVEFORM_COLUMN_FRAMES; c++) {
         int lo = INT16_MAX, hi = INT16_MIN;
         for(int j = 0; j < WAVEFORM_COLUMN_FRAMES; j++) {
-            int i = c * WAVEFORM_COLUMN_FRAMES + j;
+            int i    = c * WAVEFORM_COLUMN_FRAMES + j;
             int mono = (samples[2 * i] + samples[2 * i + 1]) / 2;
             if(mono < lo) lo = mono;
             if(mono > hi) hi = mono;
@@ -49,8 +48,8 @@ static void check_tone(int left, int right, int rms_db, float peak_db)
 
     audio_spectrum_init();
     for(int i = 0; i < 4096; i++) {
-        int16_t sample = lround(16384 * sin(2 * M_PI * hz * i / PLAYBACK_RATE));
-        samples[2 * i] = left * sample;
+        int16_t sample     = lround(16384 * sin(2 * M_PI * hz * i / PLAYBACK_RATE));
+        samples[2 * i]     = left * sample;
         samples[2 * i + 1] = right * sample;
     }
 
@@ -84,8 +83,7 @@ static void check_tone(int left, int right, int rms_db, float peak_db)
     audio_spectrum_snapshot(&snapshot);
     assert(!snapshot.playing && snapshot.bands[peak] == 0);
     assert(!snapshot.waveform_count);
-    for(int i = 0; i < WAVEFORM_HISTORY; i++)
-        assert(!snapshot.waveform[i].low && !snapshot.waveform[i].high);
+    for(int i = 0; i < WAVEFORM_HISTORY; i++) assert(!snapshot.waveform[i].low && !snapshot.waveform[i].high);
 }
 
 int main(void)

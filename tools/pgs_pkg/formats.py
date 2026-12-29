@@ -87,7 +87,8 @@ def core_key(core):
     return core["soname"]
 
 
-def check_manifest(info):
+def check_metadata(info):
+    """Common fields in source metadata and the generated install manifest."""
     app = identifier(info["id"])
     version(info["version"])
     require(info["package"] == f"com.pgsapp.{app}.service", f"{app}: D-Bus name mismatch")
@@ -103,6 +104,11 @@ def check_manifest(info):
         require(relative(paths["hardware"]).startswith("resources/") and paths["hardware"] != paths["defaults"],
                 "hardware policy must be separate")
     require(set(info["dependencies"]) == {"pgs_core"}, "unsupported runtime dependency")
+    version(info["dependencies"]["pgs_core"]["version"])
+
+
+def check_manifest(info):
+    check_metadata(info)
     core_key(info["dependencies"]["pgs_core"])
 
 

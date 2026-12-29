@@ -8,6 +8,10 @@ import time
 
 root = Path(__file__).resolve().parents[2]
 os.chdir(root)
+sys.path.insert(0, str(root / "tools"))
+from escreen_cli.appcheck import check_staged
+from pgs_pkg import formats
+
 work = Path(os.environ["RUNNER_TEMP"]) / "escreen"
 build, stage = work / "build", work / "stage"
 sdk = Path(os.environ["ESCREEN_BR_OUTPUT"]).resolve(strict=True)
@@ -136,6 +140,14 @@ def main():
     if set(names) != {p.name for p in (stage / "usr/lib/pgs/apps").iterdir()}:
         sys.exit("Installed app set differs from CMake defaults")
     run(sys.executable, "sim/tools/test_pgs_install.py", stage, *names)
+    # Use the same byte-for-byte check as pgs check --root. No Pillow, SDK
+    # discovery or host formatter is needed inside the ARM worker.
+    for name in names:
+        app = root / "apps" / name
+        try:
+            check_staged(app, stage, formats.load(app / "base/info.json", 65536))
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            sys.exit(f"APP-11: {name}: {exc}")
     check_display_readers(names)
     if "setting" in names:  # the package-manager fixtures use the installed settings bundle
         for test in ("packages", "local", "versions"):

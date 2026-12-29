@@ -21,7 +21,8 @@
 
 enum { WIDTH = 536, HEIGHT = 240, STRIDE = WIDTH * 4, FRAME_BYTES = STRIDE * HEIGHT };
 
-typedef struct {
+typedef struct
+{
     int fd;
     pthread_t thread;
     atomic_bool finished;
@@ -36,7 +37,8 @@ static int listener = -1;
 static subscriber_t * viewer;
 static lv_timer_t * monitor;
 
-typedef struct {
+typedef struct
+{
     struct jpeg_error_mgr error;
     jmp_buf fail;
     struct jpeg_compress_struct codec;
@@ -67,9 +69,9 @@ static bool send_all(int fd, const void * bytes, size_t size)
  * the protocol limit is an encoder error, not permission to grow it. */
 static void begin_packet(j_compress_ptr c)
 {
-    encoder_t * enc = (encoder_t *)c->err;
+    encoder_t * enc           = (encoder_t *)c->err;
     c->dest->next_output_byte = enc->packet + sizeof(uint32_t);
-    c->dest->free_in_buffer = FRAME_BYTES;
+    c->dest->free_in_buffer   = FRAME_BYTES;
 }
 
 static boolean overflow(j_compress_ptr c)
@@ -91,29 +93,28 @@ static bool reply(encoder_t * enc, int fd, unsigned char * pixels, int quality, 
     if(setjmp(enc->fail)) return false;
     struct jpeg_compress_struct * c = &enc->codec;
     if(!last) {
-        c->err = jpeg_std_error(&enc->error);
+        c->err                = jpeg_std_error(&enc->error);
         enc->error.error_exit = codec_error;
         jpeg_create_compress(c);
-        enc->dest.init_destination = begin_packet;
+        enc->dest.init_destination    = begin_packet;
         enc->dest.empty_output_buffer = overflow;
-        enc->dest.term_destination = end_packet;
-        c->dest = &enc->dest;
-        c->image_width      = WIDTH;
-        c->image_height     = HEIGHT;
-        c->input_components = 4;
-        c->in_color_space   = JCS_EXT_BGRX;
+        enc->dest.term_destination    = end_packet;
+        c->dest                       = &enc->dest;
+        c->image_width                = WIDTH;
+        c->image_height               = HEIGHT;
+        c->input_components           = 4;
+        c->in_color_space             = JCS_EXT_BGRX;
         jpeg_set_defaults(c);
         /* Keep the same resolution and 4:4:4 sampling for small colored text
          * on every preset. 'Original' is still lossy JPEG, not raw pixels. */
         c->comp_info[0].h_samp_factor = 1;
         c->comp_info[0].v_samp_factor = 1;
-        c->dct_method = JDCT_IFAST;
+        c->dct_method                 = JDCT_IFAST;
     }
     if(quality != last) jpeg_set_quality(c, quality, TRUE);
     for(int y = 0; y < HEIGHT; ++y) enc->rows[y] = pixels + y * STRIDE;
     jpeg_start_compress(c, TRUE);
-    while(c->next_scanline < HEIGHT)
-        jpeg_write_scanlines(c, enc->rows + c->next_scanline, HEIGHT - c->next_scanline);
+    while(c->next_scanline < HEIGHT) jpeg_write_scanlines(c, enc->rows + c->next_scanline, HEIGHT - c->next_scanline);
     jpeg_finish_compress(c);
     return send_all(fd, enc->packet, sizeof(enc->packet) - c->dest->free_in_buffer);
 }
@@ -123,8 +124,8 @@ static bool reply(encoder_t * enc, int fd, unsigned char * pixels, int quality, 
  * page re-encode the current image without forcing a redraw. */
 static void * serve(void * opaque)
 {
-    subscriber_t * s = opaque;
-    encoder_t * enc = calloc(1, sizeof(*enc));
+    subscriber_t * s        = opaque;
+    encoder_t * enc         = calloc(1, sizeof(*enc));
     unsigned char * current = s->frames[1];
     unsigned char quality, last = 0;
     while(enc && recv(s->fd, &quality, 1, 0) == 1) {
@@ -135,9 +136,9 @@ static void * serve(void * opaque)
         bool fresh = s->updated;
         if(fresh) {
             unsigned char * spare = current;
-            current = s->latest;
-            s->latest = spare;
-            s->updated = false;
+            current               = s->latest;
+            s->latest             = spare;
+            s->updated            = false;
         }
         pthread_mutex_unlock(&s->lock);
 
@@ -197,7 +198,7 @@ static void poll_viewer(lv_timer_t * timer)
     int fd = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
     if(fd < 0) return;
     struct ucred peer;
-    socklen_t length = sizeof(peer);
+    socklen_t length       = sizeof(peer);
     struct timeval timeout = {.tv_sec = 5};
     if(getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &length) || peer.uid != geteuid() ||
        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) ||
@@ -211,10 +212,10 @@ static void poll_viewer(lv_timer_t * timer)
         close(fd);
         return;
     }
-    s->fd      = fd;
-    s->latest  = s->frames[0];
+    s->fd        = fd;
+    s->latest    = s->frames[0];
     s->published = NULL;
-    s->updated = false;
+    s->updated   = false;
     atomic_init(&s->finished, false);
     if(pthread_create(&s->thread, NULL, serve, s)) {
         pthread_mutex_destroy(&s->lock);
@@ -231,17 +232,18 @@ static void snapshot(lv_event_t * event)
 {
     if(!viewer) return;
     lv_display_t * display = lv_event_get_target(event);
-    lv_draw_buf_t * buf = lv_display_get_buf_active(display);
+    lv_draw_buf_t * buf    = lv_display_get_buf_active(display);
     if(!lv_display_flush_is_last(display) || !buf || buf->header.cf != LV_COLOR_FORMAT_XRGB8888 ||
        buf->header.w != WIDTH || buf->header.h != HEIGHT || buf->header.stride != STRIDE ||
-       buf->data_size < FRAME_BYTES) return;
+       buf->data_size < FRAME_BYTES)
+        return;
     /* Only the UI writes either buffer. It can compare the last publication
      * even while the worker reads it, without holding the swap lock. */
     if(viewer->published && !memcmp(viewer->published, buf->data, FRAME_BYTES)) return;
     pthread_mutex_lock(&viewer->lock);
     memcpy(viewer->latest, buf->data, FRAME_BYTES);
     viewer->published = viewer->latest;
-    viewer->updated = true;
+    viewer->updated   = true;
     pthread_mutex_unlock(&viewer->lock);
 }
 
@@ -263,7 +265,8 @@ void pgs_preview_open(void)
     lv_display_t * display = lv_display_get_default();
     if(!display || monitor || lv_display_get_horizontal_resolution(display) != WIDTH ||
        lv_display_get_vertical_resolution(display) != HEIGHT ||
-       lv_display_get_color_format(display) != LV_COLOR_FORMAT_XRGB8888) return;
+       lv_display_get_color_format(display) != LV_COLOR_FORMAT_XRGB8888)
+        return;
     monitor = lv_timer_create(poll_viewer, 80, display);
     if(!monitor) return;
     listener = open_listener();

@@ -21,7 +21,7 @@ static void reboot_event_cb(lv_event_t * event)
     lv_event_code_t code = lv_event_get_code(event);
 
     if(code == LV_EVENT_CLICKED) {
-#if (defined(PC_SIM) && PC_SIM)
+#if(defined(PC_SIM) && PC_SIM)
         /* PC simulator: never issue the reboot syscall here - it would
          * fail with EPERM as a normal user (leaving a permanent black
          * overlay) or, if run privileged, reboot the host itself. */
@@ -42,7 +42,7 @@ static void fastboot_event_cb(lv_event_t * event)
     lv_event_code_t code = lv_event_get_code(event);
 
     if(code == LV_EVENT_CLICKED) {
-#if (defined(PC_SIM) && PC_SIM)
+#if(defined(PC_SIM) && PC_SIM)
         (void)event;
         printf("sim: LOADER requested - ignored on the PC simulator\n");
         fflush(stdout);

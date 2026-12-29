@@ -14,15 +14,34 @@
       }
     ]
   },
-  "keyboard": { "version": 1, "allow_queries": true },
-  "battery": { "type": "shared" },
+  "keyboard": {
+    "version": 1,
+    "allow_queries": true
+  },
+  "battery": {
+    "type": "shared"
+  },
   "microphone": {
     "excluded_inputs": [
-      { "card": "rockchip-es8311", "device": 0 },
-      { "card": "rockchipes8311", "device": 0 },
-      { "card": "Loopback" },
-      { "model": "PhageStudio EScreen 1.91", "card": "rk3506-acodec-mic" },
-      { "model": "PhageStudio EScreen 1.91", "card": "rk3506acodecmic" }
+      {
+        "card": "rockchip-es8311",
+        "device": 0
+      },
+      {
+        "card": "rockchipes8311",
+        "device": 0
+      },
+      {
+        "card": "Loopback"
+      },
+      {
+        "model": "PhageStudio EScreen 1.91",
+        "card": "rk3506-acodec-mic"
+      },
+      {
+        "model": "PhageStudio EScreen 1.91",
+        "card": "rk3506acodecmic"
+      }
     ]
   }
 }

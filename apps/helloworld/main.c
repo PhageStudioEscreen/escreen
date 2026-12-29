@@ -26,7 +26,7 @@ static void main_key_cb(uint32_t keycode)
 {
 
     switch(keycode) {
-        case LV_KEY_LEFT:  spectrum_view_step(-1); break;
+        case LV_KEY_LEFT: spectrum_view_step(-1); break;
         case LV_KEY_RIGHT: spectrum_view_step(1); break;
         case LV_KEY_ESC:
             lv_indev_set_group(pgs_get_keyboard(), gback);
@@ -92,13 +92,13 @@ int main(void)
 
     pgs_backlist_hidden(true, true);
 
-    const char *mp3_list = getenv("PGS_MP3_LIST");
-    if (mp3_list && *mp3_list) {
+    const char * mp3_list = getenv("PGS_MP3_LIST");
+    if(mp3_list && *mp3_list) {
         audio_player_start_list(mp3_list);
     } else {
-        const char *mp3_path = getenv("PGS_MP3_PATH");
+        const char * mp3_path = getenv("PGS_MP3_PATH");
         static char bundled[PGS_PATH_MAX];
-        if (!mp3_path || !*mp3_path) {
+        if(!mp3_path || !*mp3_path) {
             pgs_path_join(bundled, pgs_paths()->dir, "resources/music.mp3");
             mp3_path = bundled;
         }

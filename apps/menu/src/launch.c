@@ -18,7 +18,7 @@
 #include <unistd.h>
 
 static int server = -1;
-static int peer = -1;
+static int peer   = -1;
 static DBusPendingCall * activation;
 static int waiting_for_suspend;
 static unsigned long long expires;
@@ -33,8 +33,8 @@ static unsigned long long now_ms(void)
 
 void menu_launch_init(void)
 {
-    const char name[] = "\0pgs.menu.launch.v1";
-    struct sockaddr_un addr = { .sun_family = AF_UNIX };
+    const char name[]       = "\0pgs.menu.launch.v1";
+    struct sockaddr_un addr = {.sun_family = AF_UNIX};
     if(geteuid() != 0) return;
     memcpy(addr.sun_path, name, sizeof(name) - 1);
     server = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
@@ -59,23 +59,22 @@ static int activate(const char * packet)
     unsigned long long dev, ino, deadline;
     char trailing;
     if(sscanf(packet, "%100[a-zA-Z0-9_] %llu %llu %llu%c", target, &dev, &ino, &deadline, &trailing) != 4 ||
-       (target[0] >= '0' && target[0] <= '9') || !strcmp(target, "menu") ||
-       deadline < now_ms() || deadline > expires) return 0;
+       (target[0] >= '0' && target[0] <= '9') || !strcmp(target, "menu") || deadline < now_ms() || deadline > expires)
+        return 0;
     char path[256], service[128];
     snprintf(path, sizeof(path), "/usr/lib/pgs/apps/%s/pgs_%s", target, target);
     struct stat st;
-    if(lstat(path, &st) || !S_ISREG(st.st_mode) || st.st_dev != dev || st.st_ino != ino || access(path, X_OK))
-        return 0;
+    if(lstat(path, &st) || !S_ISREG(st.st_mode) || st.st_dev != dev || st.st_ino != ino || access(path, X_OK)) return 0;
 
     /* Start in background before tearing down the menu. The existing session
      * bus thread dispatches the reply, so a broken .service leaves DRM intact. */
     DBusConnection * bus = dbus_bus_get(DBUS_BUS_SESSION, NULL);
     if(!bus) return 0;
     snprintf(service, sizeof(service), "com.pgsapp.%s", target);
-    const char * name = service;
+    const char * name   = service;
     dbus_uint32_t flags = 0;
-    DBusMessage * msg = dbus_message_new_method_call(DBUS_SERVICE_DBUS, DBUS_PATH_DBUS, DBUS_INTERFACE_DBUS,
-                                                     "StartServiceByName");
+    DBusMessage * msg =
+        dbus_message_new_method_call(DBUS_SERVICE_DBUS, DBUS_PATH_DBUS, DBUS_INTERFACE_DBUS, "StartServiceByName");
     if(msg) {
         if(dbus_message_append_args(msg, DBUS_TYPE_STRING, &name, DBUS_TYPE_UINT32, &flags, DBUS_TYPE_INVALID))
             dbus_connection_send_with_reply(bus, msg, &activation, 4000);
@@ -92,15 +91,15 @@ int menu_launch_poll(int foreground, char app[101])
         if(!dbus_pending_call_get_completed(activation)) return -1;
         DBusMessage * reply = dbus_pending_call_steal_reply(activation);
         dbus_pending_call_unref(activation);
-        activation = NULL;
+        activation         = NULL;
         dbus_uint32_t code = 0;
-        int ok = reply && dbus_message_get_type(reply) == DBUS_MESSAGE_TYPE_METHOD_RETURN &&
+        int ok             = reply && dbus_message_get_type(reply) == DBUS_MESSAGE_TYPE_METHOD_RETURN &&
                  dbus_message_get_args(reply, NULL, DBUS_TYPE_UINT32, &code, DBUS_TYPE_INVALID) &&
                  code == DBUS_START_REPLY_SUCCESS;
         if(reply) dbus_message_unref(reply);
         if(!ok) return finish(0);
         waiting_for_suspend = 1;
-        expires = now_ms() + 2500;
+        expires             = now_ms() + 2500;
     }
     if(waiting_for_suspend) {
         /* Owning a bus name is not enough. pgs_lvgl_init notifies menu that

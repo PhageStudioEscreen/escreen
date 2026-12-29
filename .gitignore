@@ -82,3 +82,6 @@ id_ed25519
 
 # 会话工作区(图标素材库、临时截图等), 不入库
 /temp/
+
+# Host-only JSON formatter
+/node_modules/

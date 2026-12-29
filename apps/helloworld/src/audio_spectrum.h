@@ -14,11 +14,13 @@
 /* Extra history lets the display scroll between bursts of ALSA writes. */
 #define WAVEFORM_HISTORY (WAVEFORM_COLUMNS + PLAYBACK_RATE / 10 / WAVEFORM_COLUMN_FRAMES)
 
-typedef struct {
+typedef struct
+{
     int16_t low, high;
 } waveform_column_t;
 
-typedef struct {
+typedef struct
+{
     float bands[SPECTRUM_BANDS]; /* 0..1, -84..0 dBFS */
     waveform_column_t waveform[WAVEFORM_HISTORY];
     uint64_t waveform_count; /* completed columns; next index = count % history */
