@@ -13,6 +13,6 @@ else()
 endif()
 target_compile_options(pgs_settings_wire PRIVATE -Wall -Wextra -Werror)
 
-add_library(pgs_settings STATIC client.c)
+add_library(pgs_settings STATIC client.c keyboard_stream.c)
 target_link_libraries(pgs_settings PUBLIC pgs_settings_wire)
 target_compile_options(pgs_settings PRIVATE -Wall -Wextra -Werror)

@@ -17,6 +17,12 @@
       <arg direction="in" name="generation" type="t"/>
       <arg direction="in" name="scope" type="s"/>
     </method>
+    <method name="OpenKeyboardStream">
+      <arg direction="in" name="epoch" type="s"/>
+      <arg direction="in" name="generation" type="t"/>
+      <arg direction="in" name="streams" type="u"/>
+      <arg direction="out" name="channel" type="h"/>
+    </method>
     <method name="Apply">
       <arg direction="in" name="epoch" type="s"/>
       <arg direction="in" name="expected_revision" type="u"/>
