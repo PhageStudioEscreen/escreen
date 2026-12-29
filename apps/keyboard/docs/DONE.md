@@ -79,3 +79,9 @@ ctest --test-dir "$build" --output-on-failure --no-tests=error
 ### 实机仍待验证
 
 指定 BoardDuet 入口仍缺失，未改用其他设备入口，未远程预览、签包、部署或发送验收提示。主机测试不代替生产系统总线策略、已安装程序身份、真实键盘、热插拔、休眠唤醒和实际声音验证。完整能力需先由固件侧提供配套服务与 [D-Bus 策略](../../../services/settingsd/dbus/com.pgs.Settings1.conf)；旧服务上只安装新版主题不会得到实时数据。服务不随应用升级。未改设备，无须板端回退；源码回退可按 b696e35、7be375f、ebc33dc 顺序撤销并重新构建，保留用户选择和资源。
+
+## 2026-12-29 · 恢复连接，预检阻止安装
+
+- 新入口的 doctor、status 核对通过：escreen-191、完全接管、ADB 在线，实板型号为 1.91。模拟预览请求只看到 queued，未据此判定通过；实时预览由 doctor 确认 live。板上 keyboard 是内置 0.1.0，core 0.1.1 对应槽位存在。旧服务可读 Ready / Fresh，但服务二进制与系统总线策略均无 OpenKeyboardStream。
+- 再次通过主机应用测试、私有总线 57 项用例、显示与键盘契约（CTest 3/3）和 ARM 暂存树检查。直连入口绑定的主检出是 0.1.1，故采用工程支持的 dev-package --root --dev-version 对独立工作树 81bc75a 的新建 ARM 暂存根签包，避免误装旧源码。使用原有开发者身份，无信任变更。
+- 仅通过本次入口传输 keyboard 0.2.0-dev（11,619,767 字节），stage 和原号 receipt 均 succeeded，摘要一致。deploy-list 略过该包，按暂存摘要查 deploy-plan 返回 UNTRUSTED_SOURCE。用设备包管理器的只读开发者证明核对，签名与包一致且为 trusted，但内置 keyboard 不在授权范围。未提交 deploy，未替换服务、总线策略或应用，未发送验收提示。
