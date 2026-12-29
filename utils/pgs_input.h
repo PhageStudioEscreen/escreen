@@ -1,11 +1,13 @@
 #pragma once
 #include <linux/input.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <time.h>
 
 /* Call before starting the libinput threads, and on each DRM handover. */
 void pgs_input_init(void);
 void pgs_input_foreground(bool active);
+bool pgs_input_blocked(uint64_t timestamp_us);
 const char * pgs_input_keyboard_path(void);
 const char * pgs_input_mouse_path(void);
 typedef struct

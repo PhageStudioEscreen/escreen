@@ -1,4 +1,5 @@
 #include "ui/view.h"
+#include "pgs_startup.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -107,6 +108,7 @@ void ui_create_home(lv_obj_t * root)
         }
         home_scale(cards[i], i == setting_ui.model.home ? 203 : 171);
         ui_clickable(cards[i], ui_click_item, i);
+        pgs_startup_step();
     }
     shown_home = setting_ui.model.home;
 }

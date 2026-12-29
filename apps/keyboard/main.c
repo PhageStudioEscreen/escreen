@@ -6,6 +6,7 @@
 
 #include "pgs_modules.h"
 #include "pgs_utils.h"
+#include "pgs_startup.h"
 #include "pgs_transition.h"
 #include "pgs_app_keyboard.h"
 
@@ -55,7 +56,7 @@ static uint32_t randomseed(void)
 
 int main(void)
 {
-    pgs_lvgl_init("keyboard");
+    pgs_startup_begin("keyboard");
 
     srand(randomseed());
 
@@ -67,11 +68,9 @@ int main(void)
     pgs_backlist_init(lv_layer_top(), gback, back_key_cb);
     pgs_app_keyboard_init(lv_screen_active(), gmain, main_key_cb);
 
-    lv_indev_set_group(pgs_get_keyboard(), gmain);
     pgs_backlist_hidden(true, true);
 
-    /* Reveal the app UI from black instead of a hard cut. */
-    pgs_transition_fade_in(300);
+    pgs_startup_ready(gmain, PGS_TRANSITION_MS);
 
     while(1) {
         pgs_app_keyboard_update();

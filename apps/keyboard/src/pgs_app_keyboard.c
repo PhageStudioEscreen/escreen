@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include "pgs_modules.h"
 #include "pgs_utils.h"
+#include "pgs_startup.h"
 #include "keyboard_params.h"
 #include "pgs_app_keyboard.h"
 #include "keycode_params.h"
@@ -91,6 +92,7 @@ static void theme_find(const char * dir_path)
     }
 
     while((entry = readdir(dir)) != NULL) {
+        pgs_startup_step();
         if(strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
             continue;
         }
@@ -144,10 +146,13 @@ lv_obj_t * pgs_app_keyboard_init(lv_obj_t * obj, lv_group_t * group, void (*key_
     }
 
     keyboard_inst.videos = pgs_widgets_videos_create(ui_container, params->base, params->videos, params->videos_count);
+    pgs_startup_step();
 
     keyboard_inst.gifs = pgs_widgets_gifs_create(ui_container, params->base, params->gifs, params->gifs_count);
+    pgs_startup_step();
 
     keyboard_inst.images = pgs_widgets_images_create(ui_container, params->base, params->images, params->images_count);
+    pgs_startup_step();
 
     keyboard_inst.labels = pgs_widgets_labels_create(ui_container, params->base, params->labels, params->labels_count);
 

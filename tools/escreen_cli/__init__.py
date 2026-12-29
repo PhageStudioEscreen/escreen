@@ -2,7 +2,7 @@
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-VERSION = "0.4.0"  # The CLI has its own version, independent of app/core releases.
+VERSION = "0.5.0"  # The CLI has its own version, independent of app/core releases.
 
 
 class CommandError(Exception):

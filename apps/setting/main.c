@@ -2,6 +2,7 @@
 
 #include "pgs_modules.h"
 #include "pgs_utils.h"
+#include "pgs_startup.h"
 #include "pgs_transition.h"
 #include "pgs_app_setting.h"
 #include "ui/view.h"
@@ -59,7 +60,7 @@ static void back_key_cb(uint32_t keycode)
 
 int main(void)
 {
-    pgs_lvgl_init("setting");
+    pgs_startup_begin("setting");
 
     gmain = lv_group_create();
     gback = lv_group_create();
@@ -72,10 +73,9 @@ int main(void)
     pgs_backlist_add_item("MENU", &icont_menu, menu_click, NULL);
     pgs_app_setting_init(lv_screen_active(), gmain, main_key_cb);
 
-    lv_indev_set_group(pgs_get_keyboard(), gmain);
     pgs_backlist_hidden(true, true);
 
-    pgs_transition_fade_in(PGS_TRANSITION_MS);
+    pgs_startup_ready(gmain, PGS_TRANSITION_MS);
 
     int foreground = pgs_get_lvgl_foreground();
     while(1) {
