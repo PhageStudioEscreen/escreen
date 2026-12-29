@@ -1787,7 +1787,8 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
      * resumes the app process via D-Bus and suspends the menu; on PC there
      * is no app process (and tearing the SDL display down here crashes),
      * so just show the menu. */
-    if(jump) {
+    /* Managed sessions already attempted the saved target once. Never loop on recovery. */
+    if(jump && !getenv("PGS_SESSION_DIR")) {
         char dbus_name[128] = {0};
         char dbus_path[128] = {0};
 
