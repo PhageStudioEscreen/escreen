@@ -168,8 +168,9 @@ static uint8_t * alloc_file(const char * filename, uint32_t * size)
         goto failed;
     }
 
-    /*Read file to buffer*/
-    data = lv_malloc(data_size);
+    /* cJSON needs a terminator. Reject embedded NULs instead of parsing a prefix. */
+    if(data_size == 0 || data_size == UINT32_MAX) goto failed;
+    data = lv_malloc((size_t)data_size + 1);
     if(data == NULL) {
         LV_LOG_WARN("malloc failed for data");
         goto failed;
@@ -177,8 +178,9 @@ static uint8_t * alloc_file(const char * filename, uint32_t * size)
 
     res = lv_fs_read(&f, data, data_size, &rn);
 
-    if(res == LV_FS_RES_OK && rn == data_size) {
-        *size = rn;
+    if(res == LV_FS_RES_OK && rn == data_size && !memchr(data, 0, rn)) {
+        data[rn] = 0;
+        *size    = rn;
     } else {
         LV_LOG_WARN("read file failed");
         lv_free(data);
@@ -547,12 +549,10 @@ struct keyboard_params * keyboard_params_parse(const char * json_path)
         return NULL;
     }
 
-    cJSON * cjson_root = NULL;
-
-    cjson_root = cJSON_Parse(message);
-    if(!cjson_root) {
-        LV_LOG_WARN("parse failed\n");
-        goto err_message;
+    cJSON * cjson_root = cJSON_ParseWithLengthOpts(message, (size_t)size + 1, NULL, true);
+    if(!cJSON_IsObject(cjson_root)) {
+        LV_LOG_WARN("invalid theme JSON object");
+        goto err_parse;
     }
 
     struct keyboard_params * params = lv_malloc(sizeof(struct keyboard_params));
@@ -711,7 +711,7 @@ struct keyboard_params * keyboard_params_parse(const char * json_path)
         /* keyanim-waitanims */
         cJSON * cjson_waitanims = NULL;
         cjson_waitanims         = cJSON_GetObjectItem(cjson_keyanim, "waitanims");
-        if(cjson_waitanims && cJSON_IsArray(cjson_waitanims)) {
+        if(params->keyanim && cJSON_IsArray(cjson_waitanims) && cJSON_GetArraySize(cjson_waitanims)) {
             int count                  = cJSON_GetArraySize(cjson_waitanims);
             params->keyanim->waitcount = 0;
             params->keyanim->waitanims = lv_malloc(sizeof(struct pgs_widgets_params_waitanim) * count);
@@ -1005,7 +1005,7 @@ struct keyboard_params * keyboard_params_parse(const char * json_path)
     /* videos */
     cJSON * cjson_videos = NULL;
     cjson_videos         = cJSON_GetObjectItem(cjson_root, "videos");
-    if(cjson_videos && cJSON_IsArray(cjson_videos)) {
+    if(cJSON_IsArray(cjson_videos) && cJSON_GetArraySize(cjson_videos)) {
         int count            = cJSON_GetArraySize(cjson_videos);
         params->videos_count = 0;
         params->videos       = lv_malloc(sizeof(struct pgs_widgets_params_video) * count);
@@ -1026,47 +1026,32 @@ struct keyboard_params * keyboard_params_parse(const char * json_path)
                 CJSON_PARSE_Y(cjson_video);
                 CJSON_PARSE_RADIUS(cjson_video);
 
-                params->videos[params->videos_count].zindex =
-                    CJSON_CHECK_ZINDEX(cjson_zindex) ? cjson_zindex->valueint : PGS_WIDGETS_ZINDEX_DEFAULT;
+                const cJSON * paths = cJSON_GetObjectItem(cjson_video, "paths");
+                if(!cJSON_IsArray(paths)) continue;
+                int paths_count = cJSON_GetArraySize(paths);
+                if(!paths_count) continue;
 
-                params->videos[params->videos_count].enable = cjson_enable->valueint;
-                params->videos[params->videos_count].align  = pgs_parse_align(cjson_align->valuestring);
-                params->videos[params->videos_count].anim =
-                    pgs_parse_anim(cjson_anim->valuestring, PGS_WIDGETS_ANIM_FADE);
-                params->videos[params->videos_count].opa    = pgs_parse_opa(cjson_color->valuestring, LV_OPA_100);
-                params->videos[params->videos_count].x      = cjson_x->valueint;
-                params->videos[params->videos_count].y      = cjson_y->valueint;
-                params->videos[params->videos_count].radius = cjson_radius->valueint;
-                params->videos[params->videos_count].count  = 0;
-
-                cJSON * cjson_paths = NULL;
-                cjson_paths         = cJSON_GetObjectItem(cjson_video, "paths");
-                if(cjson_paths && cJSON_IsArray(cjson_paths)) {
-                    int paths_count                            = cJSON_GetArraySize(cjson_video);
-                    params->videos[params->videos_count].count = 0;
-                    params->videos[params->videos_count].paths = lv_malloc(sizeof(const char *) * paths_count);
-                    if(!params->videos[params->videos_count].paths) {
-                        for(uint32_t k = 0; k < params->videos_count; k++) {
-                            if(params->videos[k].paths) {
-                                lv_free(params->videos[k].paths);
-                            }
-                        }
-                        goto err_p_videos;
-                    }
-
-                    CJSON_PARSE_ARRAY_BEG(0, j, paths_count)
-                    {
-                        cJSON * cjson_path = cJSON_GetArrayItem(cjson_paths, j);
-                        if(!(cjson_path && cJSON_IsString(cjson_path))) {
-                            continue;
-                        }
-
-                        params->videos[params->videos_count].paths[params->videos[params->videos_count].count] =
-                            cjson_path->valuestring;
-                        params->videos[params->videos_count].count++;
-                    }
-                    CJSON_PARSE_ARRAY_END;
+                struct pgs_widgets_params_video * video = &params->videos[params->videos_count];
+                video->paths                            = lv_malloc(sizeof(*video->paths) * paths_count);
+                if(!video->paths) goto err_p_videos;
+                video->count = 0;
+                const cJSON * path;
+                cJSON_ArrayForEach(path, paths)
+                {
+                    if(cJSON_IsString(path) && path->valuestring[0]) video->paths[video->count++] = path->valuestring;
                 }
+                if(!video->count) {
+                    lv_free(video->paths);
+                    continue;
+                }
+                video->zindex = CJSON_CHECK_ZINDEX(cjson_zindex) ? cjson_zindex->valueint : PGS_WIDGETS_ZINDEX_DEFAULT;
+                video->enable = cjson_enable->valueint;
+                video->align  = pgs_parse_align(cjson_align->valuestring);
+                video->anim   = pgs_parse_anim(cjson_anim->valuestring, PGS_WIDGETS_ANIM_FADE);
+                video->opa    = pgs_parse_opa(cjson_color->valuestring, LV_OPA_100);
+                video->x      = cjson_x->valueint;
+                video->y      = cjson_y->valueint;
+                video->radius = cjson_radius->valueint;
                 params->videos_count++;
             }
         }
@@ -1078,7 +1063,8 @@ struct keyboard_params * keyboard_params_parse(const char * json_path)
     return params;
 
 err_p_videos:
-    if(params->videos) lv_free(params->videos);
+    for(uint32_t i = 0; i < params->videos_count; i++) lv_free(params->videos[i].paths);
+    lv_free(params->videos);
 
 err_p_gifs:
     if(params->gifs) lv_free(params->gifs);
@@ -1121,7 +1107,6 @@ err_malloc:
 err_parse:
     cJSON_Delete(cjson_root);
 
-err_message:
     lv_free(message);
 
     return NULL;

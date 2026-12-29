@@ -193,7 +193,7 @@
     ],
     "gifs": [
         {
-            "path": "gifs/auska.gif",
+            "path": "gifs/wave.gif",
             "enable": false,
             "align": "default",
             "anim": "fade",

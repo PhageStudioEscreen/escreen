@@ -9,7 +9,7 @@
     "zh-cn": "运行本地 NES 游戏并管理存档。"
   },
   "index": 6,
-  "author": "jq",
+  "author": "Jq",
   "version": "0.1.0",
   "package": "com.pgsapp.nes.service",
   "dependencies": {
