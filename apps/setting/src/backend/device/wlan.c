@@ -8,7 +8,6 @@
 #include <glib.h>
 #include <net/if.h>
 #include <poll.h>
-#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -143,14 +142,17 @@ static bool same_binding(const binding_t * a, const binding_t * b)
 
 static int control_socket(const char * path)
 {
-    /* Linux autobind avoids creating writable client socket paths. */
     struct sockaddr_un addr = {.sun_family = AF_UNIX};
     if(strlen(path) >= sizeof(addr.sun_path)) return -1;
     int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if(fd < 0) return -1;
     strcpy(addr.sun_path, path);
-    if(bind(fd, (struct sockaddr *)&addr, offsetof(struct sockaddr_un, sun_path)) ||
-       connect(fd, (struct sockaddr *)&addr, sizeof(addr))) {
+    /* Linux autobinds an unbound AF_UNIX datagram socket on connect
+     * with SO_PASSCRED. Keep the abstract reply address, not the ancillary data. */
+    const int on = 1, off = 0;
+    if(setsockopt(fd, SOL_SOCKET, SO_PASSCRED, &on, sizeof(on)) ||
+       connect(fd, (struct sockaddr *)&addr, sizeof(addr)) ||
+       setsockopt(fd, SOL_SOCKET, SO_PASSCRED, &off, sizeof(off))) {
         close(fd);
         return -1;
     }

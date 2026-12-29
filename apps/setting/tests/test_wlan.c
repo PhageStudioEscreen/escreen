@@ -174,6 +174,8 @@ static void serve(void)
         assert(errno == EAGAIN);
         return;
     }
+    assert(size > offsetof(struct sockaddr_un, sun_path) + 1);
+    assert(peer.sun_family == AF_UNIX && peer.sun_path[0] == '\0');
     cmd[n]                = 0;
     const char * response = "OK\n";
     if(managing && management_reply(cmd, buf, sizeof(buf)))
