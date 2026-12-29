@@ -24,6 +24,7 @@ include(pgs-config)
 option(PGS_BUILD_SETTINGSD "Build the system settings daemon separately from app bundles" OFF)
 if(PGS_BUILD_SETTINGSD)
     add_subdirectory(services/settingsd)
+    add_subdirectory(services/session)
 endif()
 
 # Firmware selection is independent of the CI/release catalog and of
