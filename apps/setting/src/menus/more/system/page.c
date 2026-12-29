@@ -31,7 +31,7 @@ static void run_action(settings_model_t * m)
     /* A missing token would restart the operation on every tick. */
     if(s->result == SYSTEM_PENDING && s->job <= 0) s->result = SYSTEM_FAILED;
     if(s->result != SYSTEM_PENDING) s->job = 0;
-    if(s->result == SYSTEM_DONE && action == KEY_SYSTEM_RESET) usb_test_reset(m);
+    if(s->result == SYSTEM_DONE && action == KEY_SYSTEM_RESET && !m->backend->stage) usb_test_reset(m);
 }
 
 static bool input(settings_model_t * m, settings_key_t key)
@@ -52,6 +52,10 @@ static bool input(settings_model_t * m, settings_key_t key)
     } else if(key == NAV_BACK) {
         return false;
     } else if(key == NAV_ENTER) {
+        if(m->backend->prepare_action && !m->backend->prepare_action(&m->data, settings_item(m, m->tile).key)) {
+            s->result = SYSTEM_IDLE;
+            return true;
+        }
         s->result  = SYSTEM_IDLE;
         s->confirm = SYSTEM_CANCEL;
     } else {

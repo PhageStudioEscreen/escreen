@@ -152,6 +152,7 @@ The detailed guides linked below are in Chinese.
 | Location | Contents |
 | --- | --- |
 | [apps/](apps/) · [Bundled apps](docs/apps.md) | Entry points, manifests, icons and resources; [settings architecture](docs/setting-architecture.md) |
+| [Device settings backend roadmap](docs/setting-device-plan.md) | System service, hardware dependencies and preference storage; [phase 1 implementation and acceptance criteria](docs/setting-device-phase1.md) |
 | [modules/](modules/) · [utils/](utils/) | D-Bus, back panel, image decoding, paths and transitions; [process and runtime architecture](docs/architecture.md) |
 | [cmake/](cmake/) · [Makefile](Makefile) | Build declarations, runtime profiles and install rules; [build guide](docs/build.md) |
 | [sim/](sim/) · [tools/](tools/) | Simulator, tests, packaging and release tools; [development notes](docs/dev-handoff.md) |

@@ -96,7 +96,10 @@ static void show(void)
         for(int i = 0; i < page->list_rows; i++) {
             lv_obj_t * line = ui_box(setting_ui.body, 122, i * (height + gap), 402, height, 10, PANEL);
             if(i == m->tile) ui_radio_focus(line, 10);
-            ui_clickable(line, ui_click_item, i);
+            if(m->page == PAGE_SYSTEM && i == SYSTEM_RESET && m->backend->stage && !m->data.preferences.can_reset)
+                lv_obj_set_style_opa(line, LV_OPA_50, 0);
+            else
+                ui_clickable(line, ui_click_item, i);
             if(m->page == PAGE_STORAGE) {
                 partition_row(line, i);
             } else {

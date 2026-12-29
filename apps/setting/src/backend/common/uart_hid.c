@@ -238,7 +238,7 @@ void uart_hid_read(keyboard_info_t * info, const char * sysfs)
     close(root);
 }
 
-void mock_read_keyboard(keyboard_info_t * info)
+void platform_read_keyboard(keyboard_info_t * info)
 {
 #if defined(PGS_SETTING_TESTS_ONLY)
     /* Headless tests use explicit snapshots or call uart_hid_read on a fixture. */

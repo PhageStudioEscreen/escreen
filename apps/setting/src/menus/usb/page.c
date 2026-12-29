@@ -83,7 +83,7 @@ static bool input(settings_model_t * m, settings_key_t key)
         u->focus = u->draft.mode == USB_ECM ? USB_MAC_LINUX : USB_WINDOWS;
     } else if(key == NAV_ENTER) {
         setting_id_t id = settings_item(m, u->focus).key;
-        m->write_failed = !m->backend->write(&m->data, id, !settings_number(m, id));
+        m->write_failed = !settings_change(m, id, !settings_number(m, id));
         /* A single master write must never overwrite the individual preferences. */
         if(!m->write_failed && (id == KEY_USB_ENABLED || id == KEY_USB_TETHERING)) usb_test_reset(m);
     }

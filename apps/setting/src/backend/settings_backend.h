@@ -1,6 +1,7 @@
 #pragma once
 
 #include "backend/display_config.h"
+#include "core/mic_config.h"
 #include "backend/ipv4_config.h"
 #include "backend/network_ping.h"
 #include "backend/wifi_backend.h"
@@ -111,6 +112,15 @@ typedef struct
 
 typedef struct
 {
+    /* Optional device provider. values[] is its UI projection (including
+     * drafts); the committed snapshot and outstanding patch stay private. */
+    struct
+    {
+        void * context;
+        const char * notice;
+        bool available, writable[KEY_COUNT], busy, failed, dragging, can_reset, internal;
+        mic_filter_t mic;
+    } preferences;
     setting_value_t values[KEY_COUNT];
     battery_readings_t battery;
     storage_partition_t partitions[PARTITION_COUNT];
@@ -130,6 +140,13 @@ typedef struct
 {
     void (*load)(settings_data_t * data);
     bool (*write)(settings_data_t * data, setting_id_t key, uint8_t value);
+    /* Asynchronous providers stage a draft, never report it as committed.
+     * flush schedules publication, poll delivers results on the UI thread. */
+    bool (*stage)(settings_data_t * data, setting_id_t key, uint8_t value);
+    void (*flush)(settings_data_t * data);
+    void (*refresh)(settings_data_t * data);
+    void (*close)(settings_data_t * data);
+    bool (*prepare_action)(settings_data_t * data, setting_id_t action);
     /* Optional: publish device changes (e.g. battery) without blocking. */
     bool (*poll)(settings_data_t * data, uint32_t elapsed_ms);
     const wifi_backend_t * wifi;

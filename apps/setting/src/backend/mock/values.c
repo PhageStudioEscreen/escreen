@@ -1,7 +1,8 @@
 #include "backend/mock/network_ping.h"
-#include "backend/mock/storage.h"
-#include "backend/mock/uart_hid.h"
-#include "backend/mock/system.h"
+#include "backend/common/storage.h"
+#include "backend/common/packages.h"
+#include "backend/common/uart_hid.h"
+#include "backend/common/system.h"
 #include "pgs_paths.h"
 
 #include <stdlib.h>
@@ -9,7 +10,6 @@
 
 extern const bt_backend_t mock_bluetooth_backend;
 extern const wifi_backend_t mock_wifi_backend;
-extern const apps_backend_t mock_apps_backend;
 
 static const settings_data_t defaults = {.values = {
                                              [KEY_USB_ENABLED]           = {.number = 1},
@@ -192,7 +192,7 @@ static void load(settings_data_t * data)
 static system_result_t system_action(settings_data_t * data, setting_id_t action, int * job)
 {
     if(action == KEY_SYSTEM_RESTART || action == KEY_SYSTEM_LOADER)
-        return mock_reboot(action == KEY_SYSTEM_LOADER, job);
+        return platform_reboot(action == KEY_SYSTEM_LOADER, job);
     const pgs_app_paths_t * paths = pgs_paths();
     if(action != KEY_SYSTEM_RESET || !setting_paths(paths)) return SYSTEM_FAILED;
 
@@ -262,7 +262,7 @@ static bool save_usb_network(settings_data_t * data, const usb_network_t * confi
 }
 
 const settings_backend_t settings_default_backend = {
-    .apps             = &mock_apps_backend,
+    .apps             = &platform_apps_backend,
     .load             = load,
     .write            = write_value,
     .wifi             = &mock_wifi_backend,
@@ -270,8 +270,8 @@ const settings_backend_t settings_default_backend = {
     .save_usb_network = save_usb_network,
     .ping_usb         = mock_ping_usb,
     .write_mic        = write_mic,
-    .read_partitions  = mock_read_partitions,
-    .read_keyboard    = mock_read_keyboard,
+    .read_partitions  = platform_read_partitions,
+    .read_keyboard    = platform_read_keyboard,
     .system_action    = system_action,
     .poll             = mock_poll_usb_ping,
 };
