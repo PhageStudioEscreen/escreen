@@ -68,9 +68,18 @@ def source_id(name):
 
 
 def version(text):
-    require(isinstance(text, str) and re.fullmatch(r"(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}", text),
-            f"expected numeric x.y.z version, got {text!r}")
-    return tuple(map(int, text.split(".")))
+    """Compare the numeric base. Keep the exact label in manifests, slots and signatures."""
+    require(isinstance(text, str) and len(text) <= 32
+            and re.fullmatch(r"(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}(-dev)?", text),
+            f"expected x.y.z or x.y.z-dev, got {text!r}")
+    return tuple(map(int, text.removesuffix("-dev").split(".")))
+
+
+def development_version(text):
+    version(text)
+    label = text if text.endswith("-dev") else text+"-dev"
+    version(label)
+    return label
 
 
 def relative(name):

@@ -23,10 +23,16 @@ def main():
     commands.add_parser("deploy", help="one bounded offline deployment request on stdin")
     sources = commands.add_parser("source", help="manage trusted publishers").add_subparsers(dest="action", required=True)
     sources.add_parser("list")
-    dev = sources.add_parser("trust-dev", help="approve one verified development key for a single application")
+    enroll = sources.add_parser("developer", help="inspect or enroll the developer of this workstation before a first build")
+    enroll.add_argument("request", help="base64 JSON developer proof and optional confirmed scope")
+    dev = sources.add_parser("trust-dev", help="approve scoped development access after checking the publisher fingerprint")
     dev.add_argument("app")
     dev.add_argument("index", type=Path)
     dev.add_argument("--fingerprint", required=True, help="independently checked full SHA-256 fingerprint")
+    dev.add_argument("--app", dest="extra_apps", action="append", default=[], help="also authorize a non-system app ID; repeatable")
+    dev.add_argument("--allow-new", action="store_true", help="also allow new apps and their same-publisher updates")
+    dev.add_argument("--system-app", action="append", default=[], help="explicitly allow this built-in app ID; repeatable")
+    dev.add_argument("--replace-grants", action="store_true", help="replace instead of extending this key's grants")
     add = sources.add_parser("add")
     add.add_argument("id")
     add.add_argument("url", help="https://.../index.json or local index.json path")
@@ -103,6 +109,9 @@ def main():
     if args.command in ("refresh", "download", "scan-local") or getattr(args,"action",None) == "inspect-github":
         # Let the context managers discard partial downloads before exiting.
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(130))
+    if args.command == "source" and args.action == "developer":
+        from pgs_pkg.enrollment import main as enroll_developer
+        return enroll_developer(args.root, args.request)
     client = Client(args.root)
     with client.locked():
         client.run(args)

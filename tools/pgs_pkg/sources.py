@@ -7,6 +7,9 @@ from urllib.parse import urlsplit
 
 from .formats import openssl, require
 
+# The firmware-pinned key, not a manifest author or a login name, authenticates Egahp.
+OFFICIAL_PUBLISHER = "Egahp"
+OFFICIAL_LABEL = "官方软件源 · " + OFFICIAL_PUBLISHER
 OFFICIAL_REPO = "PhageStudioEscreen/escreen"
 OFFICIAL_INDEX = f"https://github.com/{OFFICIAL_REPO}/releases/latest/download/index.json"
 
@@ -36,13 +39,14 @@ def github_assets(project, tag=None):
 
 
 def label(src):
-    return "官方软件源" if src["id"] == "official" else src.get("label") or src["id"]
+    return OFFICIAL_LABEL if src["id"] == "official" else src.get("label") or src["id"]
 
 
 def custom_label(value):
     name = value.strip()
     require(name and name.isprintable() and len(name.encode()) <= 64 and
-            name.casefold() not in ("official", "官方", "官方软件源", "系统内置"), "invalid source display name")
+            name.casefold() not in ("official", "官方", "官方软件源", "系统内置",
+                                   OFFICIAL_PUBLISHER.casefold(), OFFICIAL_LABEL.casefold()), "invalid source display name")
     return name
 
 

@@ -111,6 +111,20 @@ class SourceChecks(unittest.TestCase):
             Image.new(mode, (size, size), "red").save(self.icon)
             self.invoke("check", code="APP-04")
 
+    def test_dev_app_and_core_versions_are_independent_and_exact(self):
+        info = json.loads(self.info.read_text())
+        info["version"] = "0.1.1-dev"
+        self.info.write_text(json.dumps(info))
+        (self.root/"cmake").mkdir()
+        runtime = self.root/"cmake/pgs-runtime.cmake"
+        runtime.write_text('set(PGS_CORE_VERSION "0.1.1")')
+        self.invoke("check", "template")
+        runtime.write_text('set(PGS_CORE_VERSION "0.1.1-dev")')
+        self.invoke("check", "template", code="APP-03")
+        info["dependencies"]["pgs_core"]["version"] = "0.1.1-dev"
+        self.info.write_text(json.dumps(info))
+        self.invoke("check", "template")
+
     def test_schema_and_current_runtime(self):
         (self.root/"cmake").mkdir()
         (self.root/"cmake/pgs-runtime.cmake").write_text('set(PGS_CORE_VERSION "9.9.9")')

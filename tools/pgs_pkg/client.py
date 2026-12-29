@@ -14,6 +14,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from . import developer
 from .formats import (BLOCK, INDEX_LIMIT, check_index, core_key, identifier, load,
                       openssl, parse, require, sha256, signing_bytes, source_id, verify, version)
 from .install import Packages, directory, sync_dir
@@ -133,8 +134,11 @@ class Client:
                         # Migrate only the switch, never the old URL or a different signing key.
                         self.sources[0]["enabled"] = src["enabled"]
                         continue
-                    if not src["url"].startswith("/"):
+                    if src["url"] == "":
+                        require(developer.reserved(name) and "developer" in src, "missing catalog address")
+                    elif not src["url"].startswith("/"):
                         https(src["url"])
+                    developer.validate(src)
                     self.sources.append(src)
             yield
 
@@ -146,6 +150,8 @@ class Client:
         name = source_id(index["source"])
         old = next((s for s in self.sources if s["id"] == args.replace), None)
         require(not args.replace or (old and old["id"] != "official"), "cannot edit this source")
+        require(not developer.reserved(name) and not (old and developer.reserved(old["id"])),
+                "development identities require source trust-dev")
         require(not any(s is not old and (s["id"] == name or s["url"].lower() == url.lower())
                         for s in self.sources), "reserved or duplicate source")
         if getattr(args, "key", None):
@@ -196,34 +202,25 @@ class Client:
 
     def source(self, args):
         if args.action == "trust-dev":
-            app = identifier(args.app)
-            require(app != "menu", "the system desktop cannot be a development app")
-            path = args.index.resolve(strict=True)
-            index = load(path)
-            name = source_id(index["source"])
-            require(name == "dev-" + args.fingerprint[:24] and len(args.fingerprint) == 64,
-                    "expected an independently checked development fingerprint")
-            key = openssl("pkey", "-pubin", "-in", path.with_name(name+".pub"), "-pubout").decode("ascii")
-            require(fingerprint(key) == args.fingerprint, "development key fingerprint mismatch")
-            verify(index, key)
-            apps, _ = check_index(index, name)
-            require(len(apps) == 1 and next(iter(apps))[0] == app, "development source must contain this app only")
-            require(len(self.sources) < 16 and not any(s["id"] == name for s in self.sources),
-                    "duplicate source or too many sources")
-            self.sources.append(dict(id=name, label="开发测试 · "+app[:24], url=str(path), public_key=key,
-                                     priority=1, enabled=True, apps=[app]))
-            self.save_sources()
-            self.snapshot()
-            return
+            return developer.approve(self, args)
         if args.action in ("inspect-github", "add-github"):
             return self.github(args)
         if args.action == "list":
             for src in self.sources:
-                print(src["id"], "enabled" if src["enabled"] else "disabled", src["priority"], src["url"], src.get("label", ""))
+                description = src.get("label", "")
+                if developer.reserved(src["id"]):
+                    policy = src.get("developer", {})
+                    description += " apps=" + ",".join(src["apps"])
+                    if policy.get("allow_new"):
+                        description += " allow-new"
+                    if policy.get("system_apps"):
+                        description += " system=" + ",".join(policy["system_apps"])
+                print(src["id"], "enabled" if src["enabled"] else "disabled", src["priority"], src["url"], description)
             return
         name = source_id(args.id)
         old = next((s for s in self.sources if s["id"] == name), None)
         if args.action == "add":
+            require(not developer.reserved(name), "development identities require source trust-dev")
             require(not old and len(self.sources) < 16, "duplicate source or too many sources")
             if args.github:
                 url = github_assets(args.url) + "index.json"
@@ -280,7 +277,7 @@ class Client:
     def refresh(self):
         successes = failed = 0
         for src in self.sources:
-            if not src["enabled"]:
+            if not src["enabled"] or not src["url"]:
                 continue
             try:
                 apps, _ = self.catalog(src, refresh=True)
@@ -297,7 +294,7 @@ class Client:
         # orders suggestions, never removes choices from the picker.
         choices = []
         for src in self.sources:
-            if not src["enabled"] or (only and src["id"] != only):
+            if not src["enabled"] or not src["url"] or (only and src["id"] != only):
                 continue
             if not (self.indexes / (src["id"] + ".json")).is_file():
                 continue
@@ -309,9 +306,9 @@ class Client:
             for (name, release), entry in apps.items():
                 if number and release != number:
                     continue
-                if src.get("apps") and name not in src["apps"]:
-                    continue
                 lib = libs[core_key(entry["manifest"]["dependencies"]["pgs_core"])]
+                if not developer.permitted(src, self.packages, name, lib):
+                    continue
                 choices.append((src, entry, lib))
         return sorted(choices, key=lambda c: (c[0]["priority"], version(c[1]["manifest"]["version"])), reverse=True)
 

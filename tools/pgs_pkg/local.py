@@ -6,6 +6,7 @@ import stat
 import struct
 from pathlib import Path
 
+from . import developer
 from .sources import official, fingerprint, label
 from .formats import (BLOCK, PACKAGE_LIMIT, TARGET, canonical, check_asset, check_index, check_manifest,
                       core_key, load, openssl, parse, require, sign, source_id, verify, version)
@@ -67,24 +68,31 @@ def read_package(path):
         return record, full.hexdigest(), st.st_size
 
 
-def trusted(client, name, explicit):
+def trusted(client, name, explicit, verify_only):
+    src = next((s for s in client.sources if s["id"] == name and s["enabled"]), None)
     if explicit:
         key = openssl("pkey", "-pubin", "-in", explicit, "-pubout").decode("ascii")
         if name == "official":
             require(fingerprint(key) == fingerprint(official()["public_key"]), "not signed by the official key")
-        return key, []
-    src = next((s for s in client.sources if s["id"] == name and s["enabled"]), None)
+        if developer.reserved(name):
+            require(name == "dev-" + fingerprint(key)[:24], "development key fingerprint mismatch")
+            # Host staging checks bytes only. On device --key cannot expand
+            # an existing developer grant or re-enable a disabled identity.
+            if not verify_only:
+                require(src and src["public_key"] == key, "publisher not trusted or disabled")
+                return src
+        return {"id": name, "public_key": key}
     require(src, "publisher not trusted or disabled")
-    return src["public_key"], src.get("apps", [])
+    return src
 
 
-def inspect(client, path, key=None, *, embedded_only=False):
+def inspect(client, path, key=None, *, embedded_only=False, verify_only=False):
     record, digest, size = read_package(path)
     require(not embedded_only or record is not None, "embedded signature required")
     if record is not None:
         name = source_id(record["source"])
-        public, scope = trusted(client, name, key)
-        verify(record, public)
+        src = trusted(client, name, key, verify_only)
+        verify(record, src["public_key"])
         info = record["manifest"]
         check_manifest(info)
         filename = info["id"] + ".pgsapp"
@@ -100,8 +108,8 @@ def inspect(client, path, key=None, *, embedded_only=False):
         # Compatibility with v1 archives published before embedded signatures.
         index = load(path.parent / "index.json")
         name = source_id(index["source"])
-        public, scope = trusted(client, name, key)
-        verify(index, public)
+        src = trusted(client, name, key, verify_only)
+        verify(index, src["public_key"])
         apps, libs = check_index(index, name)
         entry = next((e for e in apps.values() if e["asset"]["sha256"] == digest), None)
         require(entry and entry["asset"]["bytes"] == size, "local package not covered by signed index")
@@ -114,9 +122,9 @@ def inspect(client, path, key=None, *, embedded_only=False):
                       if entry["asset"]["sha256"] == digest and entry["asset"]["bytes"] == size), None)
         require(found, "legacy archive needs a matching signed index.json")
         src, entry, lib = found
-        name, scope = src["id"], src.get("apps", [])
+        name = src["id"]
         info = entry["manifest"]
-    require(not scope or info["id"] in scope, "application outside source scope")
+    require(developer.permitted(src, client.packages, info["id"], lib), "application outside source scope")
     current = client.packages.installed(info["id"])
     summary = {"id": info["id"], "name": info["name"]["zh-cn"], "file": path.name, "source": name,
                "sha256": digest, "version": info["version"], "installed": current["version"] if current else None}

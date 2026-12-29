@@ -1,6 +1,9 @@
 """Run real signed upgrades against private temporary EScreen roots, never a live board."""
 import json
+import os
 from pathlib import Path
+import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -77,6 +80,200 @@ class Deployment(unittest.TestCase):
     def apply(self, plan, accept=None):
         return deployment.execute(self.root, dict(action="apply", pick=plan["pick"], token=plan["token"],
                                                  accept=plan["risks"] if accept is None else accept))
+
+    def test_release_survives_development_iterations_and_restores_offline(self):
+        self.apply(self.plan(self.package("2.0.0")))
+        live = self.apps/"clock"
+        previous = self.apps/".previous-clock"
+        original = self.apps/".original-clock"
+        digest = deployment.tree_id(live)
+        data = self.root/"userdata/preferences"
+        data.write_text("user data")
+        saved = dict(version="2.0.0", source="lab")
+        for release in ("2.0.0-dev", "2.0.1-dev", "2.0.2-dev"):
+            plan = self.plan(self.package(release))
+            self.assertEqual(plan["original"], saved)
+            if release != "2.0.2-dev":
+                self.assertNotIn("replace_previous", plan["risks"])
+            self.apply(plan)
+            row, = deployment.execute(self.root, dict(action="inventory"))["items"]
+            self.assertEqual(row["original"], saved)
+            self.assertNotIn("uninstall", row)
+            self.assertEqual(deployment.tree_id(original if original.exists() else previous), digest)
+            with self.assertRaisesRegex(deployment.Refused, "HAS_ORIGINAL"):
+                self.plan("uninstall:clock")
+        self.assertEqual(self.plan("rollback:clock")["version"], "2.0.1-dev")
+        stale = self.plan("restore:clock")
+        self.apply(self.plan("rollback:clock"))
+        with self.assertRaisesRegex(deployment.Refused, "PLAN_CHANGED"):
+            self.apply(stale)
+        self.assertEqual(deployment.tree_id(original), digest)
+        # Neither the server nor a cached package is involved in recovery.
+        self.config.unlink()
+        shutil.rmtree(self.inbox)
+        plan = self.plan("restore:clock")
+        self.assertEqual((plan["version"], plan["current"]), ("2.0.0","2.0.1-dev"))
+        self.assertEqual(self.apply(plan)["verified"], "restored")
+        self.assertEqual(deployment.tree_id(live), digest)
+        self.assertEqual(self.plan("rollback:clock")["version"], "2.0.1-dev")
+        self.assertFalse(original.exists())
+        self.assertEqual(data.read_text(), "user data")
+        with self.assertRaisesRegex(deployment.Refused, "NO_ORIGINAL"):
+            self.plan("restore:clock")
+
+    def test_original_integrity_and_legacy_slot(self):
+        self.apply(self.plan(self.package("1.0.0")))
+        (self.apps/"clock/.pgs-origin.json").unlink()  # factory
+        self.apply(self.plan(self.package("1.1.0-dev")))
+        live = self.apps/"clock"
+        backup = self.apps/".previous-clock"
+        self.assertEqual(self.plan("restore:clock")["source"], "builtin")
+        original = backup/"resources/defaults.json"
+        original.chmod(0o644)
+        original.write_text('{"changed": true}')
+        original.chmod(0o444)
+        with self.assertRaisesRegex(deployment.Refused, "BAD_ORIGINAL"):
+            self.plan("restore:clock")
+        pick = self.package("1.2.0-dev")
+        with self.assertRaisesRegex(deployment.Refused, "BAD_ORIGINAL"):
+            self.plan(pick)
+        original.chmod(0o644)
+        original.write_text("{}")
+        original.chmod(0o444)
+        record = live/".pgs-origin.json"
+        meta = json.loads(record.read_bytes())
+        del meta["original"]  # legacy package manager did not pin a digest
+        record.write_text(json.dumps(meta))
+        self.apply(self.plan(pick))
+        self.assertEqual(self.apply(self.plan("restore:clock"))["version"], "1.0.0")
+        self.assertFalse(record.exists())
+
+    def test_dev_only_and_release_handoff(self):
+        self.apply(self.plan(self.package("0.1.0-dev")))
+        self.apply(self.plan(self.package("0.1.1-dev")))
+        with self.assertRaisesRegex(deployment.Refused, "NO_ORIGINAL"):
+            self.plan("restore:clock")
+        self.assertEqual(self.plan("uninstall:clock")["version"], "0.1.1-dev")
+        for label in ("1.0.0", "1.1.0-dev", "1.1.1-dev", "1.2.0"):
+            self.apply(self.plan(self.package(label)))
+        self.assertEqual(self.plan("rollback:clock")["version"], "1.0.0")
+        self.assertFalse((self.apps/".original-clock").exists())
+        self.apply(self.plan(self.package("1.3.0-dev")))
+        self.assertEqual(self.plan("restore:clock")["version"], "1.2.0")
+
+    def test_failure_promoting_original_keeps_live_and_backup(self):
+        self.apply(self.plan(self.package("1.0.0")))
+        self.apply(self.plan(self.package("1.0.0-dev")))
+        second = self.plan(self.package("1.0.1-dev"))
+        before = deployment.tree_id(self.apps)
+        with patch.object(deployment.install, "exchange", side_effect=OSError("no space")):
+            with self.assertRaisesRegex(deployment.Refused, "RESULT_UNKNOWN"):
+                self.apply(second)
+        self.assertEqual(deployment.tree_id(self.apps), before)
+        self.assertEqual(self.plan("restore:clock")["version"], "1.0.0")
+        self.apply(second)
+        before = deployment.tree_id(self.apps)
+        restore = self.plan("restore:clock")
+        with patch.object(deployment.install, "exchange", side_effect=OSError("busy")):
+            with self.assertRaisesRegex(deployment.Refused, "RESULT_UNKNOWN"):
+                self.apply(restore)
+        self.assertEqual(deployment.tree_id(self.apps), before)
+        self.assertEqual(self.apply(restore)["verified"], "restored")
+
+    def test_device_inventory_is_read_only_and_independent_from_uploads(self):
+        self.apply(self.plan(self.package("1.0.0")))
+        self.apply(self.plan(self.package("1.0.1")))
+        live = self.apps/"clock/info.json"
+        info = json.loads(live.read_bytes())
+        info.update(description={"zh-cn":"查看时间", "en":"Time"}, private="SECRET")
+        live.write_text(json.dumps(info))
+        (self.apps/"broken").mkdir()
+        (self.apps/"menu").mkdir()
+        (self.apps/".incoming-test").mkdir()
+        for i in range(25):
+            (self.inbox/(f"{i:064x}"+".pgsapp")).write_bytes(b"bad upload")
+        with self.assertRaisesRegex(deployment.Refused, "TOO_MANY_PACKAGES"):
+            deployment.execute(self.root, {"action":"list"})
+        before = deployment.tree_id(self.apps)
+        result = deployment.execute(self.root, {"action":"inventory"})
+        self.assertEqual(deployment.tree_id(self.apps), before)
+        self.assertEqual(result["skipped"], 1)
+        self.assertEqual(result["items"], [dict(app="clock", name="时钟", name_en="Clock", author="test",
+                         version="1.0.1", core="0.1.1", description="查看时间", description_en="Time",
+                         pick="launch:clock", source="lab",
+                         system=False, uninstall="uninstall:clock")])
+        with self.assertRaisesRegex(deployment.Refused, "BAD_SELECTION"):
+            deployment.execute(self.root, {"action":"inventory", "folder":"/other"})
+
+    def test_bad_staged_package_does_not_hide_absence_from_installed_list(self):
+        (self.inbox/("a"*64+".pgsapp")).write_bytes(b"invalid")
+        result = deployment.execute(self.root, {"action":"list"})
+        self.assertEqual(result, dict(items=[], skipped=1, installed_complete=True))
+        (self.apps/"broken").mkdir()
+        self.assertFalse(deployment.execute(self.root, {"action":"list"})["installed_complete"])
+
+    def test_uninstall_checks_review_and_keeps_runtime_and_preferences(self):
+        pick = self.package("1.0.0")
+        self.assertFalse(any("uninstall" in i for i in deployment.execute(self.root, {"action":"list"})["items"]))
+        self.apply(self.plan(pick))
+        self.apply(self.plan(self.package("1.1.0")))
+        rows = deployment.execute(self.root, {"action":"list"})["items"]
+        self.assertEqual([r["uninstall"] for r in rows if "uninstall" in r], ["uninstall:clock"])
+        data = self.root/"userdata/clock.json"
+        data.write_text("keep")
+        original = deployment.tree_id(self.apps)
+        plan = self.plan("uninstall:clock")
+        self.assertIn("remove_app", plan["risks"])
+        with self.assertRaisesRegex(deployment.Refused, "PLAN_CHANGED"):
+            self.apply(plan, [])
+        self.assertEqual(deployment.tree_id(self.apps), original)
+        (self.apps/".previous-clock/icon.png").write_bytes(b"different")
+        with self.assertRaisesRegex(deployment.Refused, "PLAN_CHANGED"):
+            self.apply(plan)
+        plan = self.plan("uninstall:clock")
+        result = self.apply(plan)
+        self.assertEqual(result["verified"], "removed")
+        self.assertFalse(any(os.path.lexists(p) for p in (self.apps/"clock", self.apps/".previous-clock",
+                         self.root/"usr/share/dbus-1/services/com.pgsapp.clock.service")))
+        self.assertTrue((self.apps.parent/"libs/pgs_core/0.1.1"/SONAME).is_file())
+        self.assertEqual(data.read_text(), "keep")
+        with self.assertRaisesRegex(deployment.Refused, "NOT_INSTALLED"):
+            self.plan("uninstall:clock")
+        with self.assertRaisesRegex(deployment.Refused, "BAD_SELECTION"):
+            self.plan("uninstall:menu")
+
+    def test_uninstall_protects_system_identity_and_foreign_links(self):
+        self.apply(self.plan(self.package("1.0.0")))
+        (self.apps/"clock/.pgs-origin.json").unlink()
+        link = self.root/"usr/share/dbus-1/services/com.pgsapp.clock.service"
+        target = os.readlink(link)
+        link.unlink()
+        link.symlink_to("unrelated")
+        with self.assertRaisesRegex(deployment.Refused, "BAD_SERVICE"):
+            self.plan("uninstall:clock")
+        link.unlink()
+        link.symlink_to(target)
+        plan = self.plan("uninstall:clock")
+        self.assertEqual(plan["risks"], ["remove_system"])
+        self.apply(plan)
+        client = deployment.Client(self.root, read_only=True)
+        self.assertTrue(client.packages.is_system("clock"))
+        self.assertFalse(client.packages.installed("clock"))
+
+    def test_workspace_package_consumed_after_success_only(self):
+        pick = self.package("1.0.0")
+        plan = self.plan(pick)
+        file = self.inbox/(plan["sha256"]+".pgsapp")
+        with self.assertRaisesRegex(deployment.Refused, "PLAN_CHANGED"):
+            deployment.execute(self.root, dict(action="apply", pick=pick, token="f"*64, accept=plan["risks"], consume=True))
+        self.assertTrue(file.exists())
+        result = deployment.execute(self.root, dict(action="apply", pick=pick, token=plan["token"],
+                                                   accept=plan["risks"], consume=True))
+        self.assertEqual(result["verified"], "installed")
+        self.assertFalse(file.exists())
+        with patch.object(launch, "processes", return_value=iter([123])), patch.object(launch, "switch_source", return_value=None):
+            with self.assertRaisesRegex(deployment.Refused, "APP_RUNNING"):
+                self.plan("uninstall:clock")
 
     def test_no_mutation_before_consent_and_exact_version(self):
         pick = self.package("1.0.0")
@@ -172,3 +369,135 @@ class Deployment(unittest.TestCase):
             plan = self.plan("launch:clock")
             self.assertEqual(self.apply(plan)["verified"], "running")
             start.assert_called_once_with(self.root, "clock")
+
+    def test_switch_is_read_only_until_approved_and_bound_to_foreground(self):
+        self.apply(self.plan(self.package("1.0.0")))
+        menu = self.apps/"menu"
+        shutil.copytree(self.apps/"clock", menu)
+        info = json.loads((menu/"info.json").read_text())
+        info.update(id="menu", package="com.pgsapp.menu.service")
+        info["paths"]["executable"] = "pgs_menu"
+        (menu/"info.json").write_text(json.dumps(info))
+        (menu/"pgs_clock").rename(menu/"pgs_menu")
+        (menu/info["package"]).write_text("[D-BUS Service]\nName=com.pgsapp.menu\nExec=/usr/lib/pgs/apps/menu/pgs_menu\n")
+        link = self.root/"usr/share/dbus-1/services"/info["package"]
+        link.symlink_to("../../../lib/pgs/apps/menu/"+link.name)
+        original = launch.Foreground("other", 123, 456, 42, 7)
+        calls = []
+        with patch.object(launch, "switch_source", return_value=original) as foreground, \
+                patch.object(launch, "return_to_menu", side_effect=lambda *a: calls.append(a)) as leave, \
+                patch.object(launch, "start", side_effect=lambda *a: calls.append(a)):
+            plan = self.plan("launch:clock")
+            self.assertIn("switch_app", plan["risks"])
+            self.assertNotIn("pid", json.dumps(plan))
+            with self.assertRaisesRegex(deployment.Refused, "PLAN_CHANGED"):
+                self.apply(plan, ["unofficial"])
+            for replacement in (original._replace(pid=124), original._replace(started=457), original._replace(inode=8)):
+                foreground.return_value = replacement
+                with self.assertRaisesRegex(deployment.Refused, "PLAN_CHANGED"):
+                    self.apply(plan)
+            foreground.return_value = original
+            with patch.object(launch, "available", return_value=True):
+                with self.assertRaisesRegex(deployment.Refused, "PLAN_CHANGED"):
+                    self.apply(plan)
+            self.assertFalse(calls)
+            leave.side_effect = launch.ForegroundChanged()
+            with self.assertRaisesRegex(deployment.Refused, "PLAN_CHANGED"):
+                self.apply(plan)
+            leave.side_effect = TimeoutError()
+            with self.assertRaisesRegex(deployment.Refused, "RESULT_UNKNOWN"):
+                self.apply(plan)
+            self.assertFalse(calls)
+            leave.side_effect = lambda *a: calls.append(a)
+            self.assertEqual(self.apply(plan)["verified"], "running")
+            self.assertEqual(calls, [(self.root, original), (self.root, "clock")])
+
+
+@unittest.skipUnless(hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal"), "Linux pidfd")
+class ForegroundSwitch(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.proc = Path(tmp.name)/"proc"
+        self.apps = Path(tmp.name)/"apps"
+        for key, value in (("PROC", self.proc), ("APPS", self.apps)):
+            replace = patch.object(launch, key, value)
+            replace.start()
+            self.addCleanup(replace.stop)
+        uid = patch.object(launch.os, "geteuid", return_value=0)
+        uid.start()
+        self.addCleanup(uid.stop)
+
+    def process(self, app, pid):
+        exe = self.apps/app/("pgs_"+app)
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        exe.touch()
+        proc = self.proc/str(pid)
+        (proc/"fd").mkdir(parents=True)
+        (proc/"exe").symlink_to(exe)
+        (proc/"fd/4").symlink_to("/dev/dri/card0")
+        (proc/"status").write_text("Uid:\t0 0 0 0\nSigCgt:\t4000\n")
+        (proc/"stat").write_text(f"{pid} (test ) app) R "+"0 "*18+"789 0 0")
+        return proc
+
+    def test_unknown_menu_multiple_and_unhandled_processes_are_not_targets(self):
+        proc = self.process("game", 10)
+        self.assertIsNone(launch.switch_source(self.proc.parent))
+        who = launch.switch_source(Path("/"))
+        self.assertEqual((who.app, who.pid, who.started), ("game", 10, 789))
+        (proc/"status").write_text("Uid:\t0 0 0 0\nSigCgt:\t0\n")
+        self.assertIsNone(launch.switch_source(Path("/")))
+        (proc/"status").write_text("Uid:\t0 0 0 0\nSigCgt:\t4000\n")
+        second = self.process("other", 11)
+        self.assertIsNone(launch.switch_source(Path("/")))
+        (proc/"fd/4").unlink()
+        (second/"fd/4").unlink()
+        self.process("menu", 12)
+        self.assertIsNone(launch.switch_source(Path("/")))
+
+    def test_pid_reuse_and_wait_for_menu(self):
+        proc = self.process("game", 10)
+        root = Path("/")
+        who = launch.switch_source(root)
+        with patch.object(os, "pidfd_open", return_value=123), patch.object(os, "close") as close, \
+                patch.object(signal, "pidfd_send_signal") as send, patch.object(launch.select, "poll") as poll, \
+                patch.object(launch, "available", side_effect=[False, True]) as ready, patch.object(launch.time, "sleep"):
+            with self.assertRaises(launch.ForegroundChanged):
+                launch.return_to_menu(root, who._replace(started=790))
+            send.assert_not_called()
+            close.assert_called_once_with(123)
+            poll.return_value.poll.return_value = [(123, 1)]
+            launch.return_to_menu(root, who)
+            send.assert_called_once_with(123, signal.SIGTERM)
+            self.assertEqual(ready.call_count, 2)
+            poll.return_value.poll.return_value = []
+            with self.assertRaises(TimeoutError):
+                launch.return_to_menu(root, who)
+            self.assertEqual(ready.call_count, 2)
+            (proc/"fd/4").unlink()
+            with self.assertRaises(launch.ForegroundChanged):
+                launch.return_to_menu(root, who)
+            self.assertEqual(send.call_count, 2)
+
+    def test_real_pidfd_only_signals_the_disposable_child(self):
+        # Exercise the kernel delivery and exit notification without using a
+        # display or ever selecting a real process from the host /proc.
+        child_code = """
+import os, signal
+signal.signal(signal.SIGTERM, lambda *_: os._exit(42))
+print("ready", flush=True)
+signal.pause()
+"""
+        with subprocess.Popen([sys.executable, "-I", "-B", "-c", child_code], stdout=subprocess.PIPE) as child:
+            try:
+                self.assertEqual(child.stdout.readline(), b"ready\n")
+                self.process("game", child.pid)
+                root = Path("/")
+                who = launch.switch_source(root)
+                self.assertEqual(who.pid, child.pid)
+                with patch.object(launch, "available", side_effect=lambda _: child.poll() == 42):
+                    launch.return_to_menu(root, who)
+                self.assertEqual(child.returncode, 42)
+            finally:
+                if child.poll() is None:
+                    child.kill()
