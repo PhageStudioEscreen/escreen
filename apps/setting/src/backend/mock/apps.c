@@ -21,22 +21,32 @@ static const struct
     {"sushi", "0.2.1"},
 };
 
+static const char * preview_update(const app_record_t * app)
+{
+    if(strcmp(app->version, "0.1.0")) return NULL;
+    for(size_t i = 0; i < sizeof(updates) / sizeof(updates[0]); i++)
+        if(!strcmp(app->id, updates[i].id)) return updates[i].version;
+    return NULL;
+}
+
+static void release_record(app_record_t * app)
+{
+    free(app->id);
+    free(app->name);
+    free(app->version);
+    free(app->icon_path);
+    free(app->share);
+    free(app->config_path);
+    free(app->offers);
+}
+
 static void release(app_catalog_t * catalog)
 {
-    for(int i = 0; i < catalog->count; i++) {
-        app_record_t * app = &catalog->items[i];
-        free(app->id);
-        free(app->name);
-        free(app->version);
-        free(app->icon_path);
-        free(app->share);
-        free(app->config_path);
-        free(app->offers);
-    }
+    for(int i = 0; i < catalog->count; i++) release_record(&catalog->items[i]);
     free(catalog->root);
     free(catalog->local);
     free(catalog->items);
-    *catalog = (app_catalog_t){0};
+    memset(catalog, 0, sizeof(*catalog));
 }
 
 static bool nonempty(const cJSON * item)
@@ -56,19 +66,28 @@ static bool append(app_catalog_t * catalog, const char * share, const char * id,
     char icon[PGS_PATH_MAX];
     if(!pgs_path_join(icon, paths->meta, "icon.png")) return true;
     if(catalog->count >= INT_MAX || (size_t)catalog->count >= SIZE_MAX / sizeof(app_record_t)) return false;
+    /* Publish only a fully allocated record. On failure the original catalog
+     * remains valid and owns none of the candidate's fields. */
+    app_record_t next = {.id          = strdup(id),
+                         .name        = strdup(name->valuestring),
+                         .version     = strdup(version->valuestring),
+                         .icon_path   = strdup(icon),
+                         .share       = strdup(share),
+                         .config_path = strdup(paths->config),
+                         .source      = paths->source,
+                         .order       = cJSON_IsNumber(order) ? order->valueint : INT_MAX};
+    if(!next.id || !next.name || !next.version || !next.icon_path || !next.share || !next.config_path) {
+        release_record(&next);
+        return false;
+    }
     app_record_t * items = realloc(catalog->items, (size_t)(catalog->count + 1) * sizeof(*items));
-    if(!items) return false;
+    if(!items) {
+        release_record(&next);
+        return false;
+    }
     catalog->items     = items;
     app_record_t * app = &items[catalog->count++];
-    *app               = (app_record_t){.id          = strdup(id),
-                                        .name        = strdup(name->valuestring),
-                                        .version     = strdup(version->valuestring),
-                                        .icon_path   = strdup(icon),
-                                        .share       = strdup(share),
-                                        .config_path = strdup(paths->config),
-                                        .source      = paths->source,
-                                        .order       = cJSON_IsNumber(order) ? order->valueint : INT_MAX};
-    if(!app->id || !app->name || !app->version || !app->icon_path || !app->share || !app->config_path) return false;
+    *app               = next;
     if(pgs_path_join(icon, paths->dir, ".pgs-origin.json")) {
         char * text             = read_text_file(icon);
         cJSON * receipt         = text ? cJSON_ParseWithOpts(text, NULL, true) : NULL;
@@ -125,9 +144,7 @@ static bool load(app_catalog_t * catalog, const char * share)
     if(!catalog->root) {
         for(int i = 0; i < catalog->count; i++) {
             app_record_t * app = &catalog->items[i];
-            if(strcmp(app->version, "0.1.0")) continue;
-            for(size_t j = 0; j < sizeof(updates) / sizeof(updates[0]); j++)
-                if(!strcmp(app->id, updates[j].id)) app->update_version = updates[j].version;
+            app->update_version = preview_update(app);
         }
     }
     return true;
@@ -136,12 +153,19 @@ static bool load(app_catalog_t * catalog, const char * share)
 static bool apply(app_record_t * app, app_action_t action)
 {
     if(app->removed) return false;
-    if(action == APP_UPDATE && app->update_version && !app->offer) {
-        char * version = strdup(app->update_version);
+    if(action == APP_UPDATE || action == APP_ROLLBACK) {
+        /* Only unmanaged previews use apply() for version changes. */
+        const char * target = action == APP_UPDATE ? app->update_version : app->rollback_version;
+        if(!target || !*target || app->offer || strlen(app->version) >= sizeof(app->rollback_version)) return false;
+        char * version = strdup(target);
         if(!version) return false;
+        if(action == APP_UPDATE)
+            strcpy(app->rollback_version, app->version);
+        else
+            app->rollback_version[0] = '\0';
         free(app->version);
         app->version        = version;
-        app->update_version = NULL;
+        app->update_version = preview_update(app);
     } else if(action == APP_CLEAR_DATA && app->can_clear_config) {
         return mock_apps_clear_config(app);
     } else if(action == APP_UNINSTALL) {

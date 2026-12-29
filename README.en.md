@@ -9,6 +9,7 @@ EScreen is a multi-process desktop for the **Rockchip RK3506**, built on Buildro
 | --- | --- |
 | Develop for the device or build firmware | [RK3506 development](#rk3506-development): place the full matching SDK alongside this repository |
 | Preview the UI and test interactions | [PC simulator](#pc-simulator): run an SDL2 window on Linux without an SDK or board |
+| Check keyboard diagnostics, battery status or restart options | [Settings guide (Chinese)](docs/settings.md): screenshots and differences between the board and simulator |
 | Install apps on an existing device | [Installation and releases](#installation-and-releases): use a signed catalog or offline packages, no compiler required |
 
 ## Get the source
@@ -118,7 +119,7 @@ make sim-web-detach PGS_APPS=setting
 make sim-status
 ```
 
-Open the printed noVNC URL (default: `http://<host>:6080/vnc.html`) in your local browser. Navigate with the arrow keys, Enter and Esc. Repeat the start command after edits and run `make sim-stop` to stop. Settings use a mock backend by default; verify hardware behavior on the board.
+Open the printed noVNC URL (default: `http://<host>:6080/vnc.html`) in your local browser. Navigate with the arrow keys, Enter and Esc. Repeat the start command after edits and run `make sim-stop` to stop. The simulator cannot reboot the host. Resetting preferences, clearing app data and managing packages can change files in the test directories.
 
 > **Security:** VNC has no password by default and the web connection is unencrypted. Use only on a trusted network and never enter real passwords. See the [simulator guide](sim/README.md) for ports, resource paths, keyboard focus and the package manager sandbox.
 
@@ -138,7 +139,7 @@ Local packaging requires Python 3.10+ and OpenSSL 3. Use your own test key and p
 
 | Trigger in the official repository | Result |
 | --- | --- |
-| Branch push, PR or manual [CI Build](.github/workflows/cibuild.yml) | A self-hosted runner mounts the Buildroot toolchain read-only, builds each default library and app in a fresh checkout, verifies the install tree and runs package manager tests |
+| Branch push, PR or manual [CI Build](.github/workflows/cibuild.yml) | A self-hosted runner cross-compiles each default library and app, checks the install tree and tests package management. A GitHub-hosted runner runs static analysis and headless Settings tests in parallel |
 | Manual [Release](https://github.com/PhageStudioEscreen/escreen/actions/workflows/release.yml) | Rebuilds and verifies packages with a disposable key. Does not create a tag or publish |
 | Administrator pushes a release tag | A self-hosted runner rebuilds the ARM binaries. A GitHub-hosted job signs packages with the official key and prepares the catalog, checksums and recent commits. It downloads and verifies the draft assets before [publishing](https://github.com/PhageStudioEscreen/escreen/releases) |
 

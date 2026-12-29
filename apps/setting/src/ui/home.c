@@ -4,6 +4,7 @@
 #include <string.h>
 
 static lv_obj_t * cards[HOME_COUNT];
+static lv_obj_t * battery_alert;
 static const lv_image_dsc_t * icons[HOME_COUNT];
 static int shown_home;
 static const lv_image_dsc_t * detail_image;
@@ -100,6 +101,10 @@ void ui_create_home(lv_obj_t * root)
         int x    = 60 + 104 * (i % HOME_COLUMNS);
         int y    = 41 + 88 * (i / HOME_COLUMNS);
         cards[i] = ui_icon(setting_ui.home, i, x, y, 64);
+        if(settings_home[i] == PAGE_BATTERY) {
+            battery_alert = ui_box(cards[i], 68, 6, 22, 22, 11, 0xff928f);
+            ui_center(battery_alert, "!", base_font_16, PANEL, 0, 0);
+        }
         home_scale(cards[i], i == setting_ui.model.home ? 203 : 171);
         ui_clickable(cards[i], ui_click_item, i);
     }
@@ -108,6 +113,7 @@ void ui_create_home(lv_obj_t * root)
 
 void ui_show_home(void)
 {
+    lv_obj_update_flag(battery_alert, LV_OBJ_FLAG_HIDDEN, !battery_warning_active(&setting_ui.model));
     if(shown_home != setting_ui.model.home) {
         animate_card(cards[shown_home], 171, 180);
         animate_card(cards[setting_ui.model.home], 203, 180);

@@ -368,7 +368,8 @@ class Client:
             print(json.dumps(manage(self, args)))
             return
         if args.command == "rollback":
-            print("Restored", args.id, self.packages.rollback(args.id))
+            restored = self.packages.rollback(args.id, expected=os.getenv("PGS_ROLLBACK_EXPECT"))
+            print("Restored", args.id, restored)
             return self.after_commit()
         if args.version is not None:
             version(args.version)

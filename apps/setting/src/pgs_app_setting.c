@@ -1,4 +1,5 @@
 #include "pgs_app_setting.h"
+#include "core/battery_config.h"
 #include "ui/view.h"
 
 #include <stdio.h>
@@ -63,7 +64,7 @@ static void key_event(lv_event_t * event)
     }
 }
 
-static void load_microphone_policy(void)
+static void load_hardware_policy(void)
 {
 #if defined(PC_SIM) && PC_SIM
     const char * model = getenv("PGS_ESCREEN_MODEL");
@@ -84,9 +85,10 @@ static void load_microphone_policy(void)
         fclose(dt);
     }
 #endif
-    /* Board exclusions are part of the package, not mutable user settings. */
-    const char * path = pgs_paths()->hardware;
-    char * json       = read_text_file(path);
+    /* Board capabilities are part of the package, not mutable user settings. */
+    const char * path                 = pgs_paths()->hardware;
+    char * json                       = read_text_file(path);
+    setting_ui.model.battery_internal = battery_internal_config(json, model);
     if(!mic_filter_parse(&setting_ui.model.mic_filter, json, model))
         LV_LOG_WARN("Missing or invalid microphone exclusions in %s; local capture disabled", path);
     free(json);
@@ -95,7 +97,7 @@ static void load_microphone_policy(void)
 lv_obj_t * pgs_app_setting_init(lv_obj_t * parent, lv_group_t * group, void (*key_cb)(uint32_t))
 {
     settings_init(&setting_ui.model);
-    load_microphone_policy();
+    load_hardware_policy();
     last_tick       = lv_tick_get();
     show_backlist   = key_cb;
     lv_obj_t * root = ui_box(parent, 0, 0, 536, 240, 0, NO_FILL);

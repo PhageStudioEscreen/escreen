@@ -1,4 +1,5 @@
 {
+  "battery": { "type": "shared" },
   "microphone": {
     "excluded_inputs": [
       { "card": "rockchip-es8311", "device": 0 },
