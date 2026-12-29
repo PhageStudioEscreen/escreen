@@ -1,6 +1,6 @@
 /* No host bus, HID headers or device backend. This is everything a theme
  * needs from the shared library, including legacy and unavailable states. */
-#include "keyboard_batch.h"
+#include "keyboard_hidraw.h"
 #include <assert.h>
 
 static struct pgs_settings

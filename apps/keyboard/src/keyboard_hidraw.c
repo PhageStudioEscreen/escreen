@@ -15,7 +15,7 @@ void keyboard_feed_take(keyboard_frame_t * frame)
     *frame = (keyboard_frame_t){0};
 }
 #else
-#include "keyboard_batch.h"
+#include "keyboard_hidraw.h"
 #include <stdlib.h>
 
 static pgs_settings_t * client;
