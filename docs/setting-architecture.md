@@ -2,7 +2,9 @@
 
 适用于 [apps/setting](../apps/setting/)。页面操作和截图见[设置使用指南](settings.md)，部署和验收见[设置交接](setting-handoff.md)。
 
-**不要根据后端目录名判断是否会操作设备。** 默认的 [backend/mock/](../apps/setting/src/backend/mock/) 同时包含交互示例、文件操作和设备适配。PC 与实板共用模型和 LVGL 视图，差别在于编译选项和可用服务：
+> [设备设置服务](../services/settingsd/)已接入系统总线。只保存 [10 项偏好](setting-device-phase1.md#字段和界面转换)，不驱动背光、音频或电源。后续见[八阶段计划](setting-device-plan.md)。
+
+PC 默认使用[模拟后端](../apps/setting/src/backend/mock/)，ARM 默认使用[设备后端](../apps/setting/src/backend/device/)，两者复用[平台代码](../apps/setting/src/backend/common/)。PC 与实板共用模型和 LVGL 视图，差别在于编译选项和可用服务：
 
 | 功能 | PC 模拟器 | 实板默认实现 |
 | --- | --- | --- |
@@ -10,7 +12,8 @@
 | 电池 | 示例读数可通过环境变量覆盖 | 采样未接入，缺失时显示未知；两端都会保存内置电池偏好 |
 | 文件与包 | 重置、清除会写入测试目录；配置包管理根后可实际安装和回滚测试包 | 配套包管理器操作安装目录，私有配置独立保存 |
 | 重新启动、升级模式 | 仅预览，不能调用主机重启命令 | 确认后请求设备重启或进入 Loader |
-| WLAN、蓝牙、USB、显示、声音、麦克风、语言和时间 | 两端均主要为交互模拟 | 不改变对应硬件配置；连通性检测可能实际发起 ping |
+| 显示、声音 | 交互模拟 | 调整目标值并交由系统服务保存；无服务时只读 |
+| WLAN、蓝牙、USB、麦克风、语言和时间 | 交互模拟；连通性检测可能实际发起 ping | 暂不提供模拟连接、模拟采集或写入；未实现的入口显示不可用 |
 
 ## 先找修改位置
 
@@ -56,12 +59,16 @@ main.c → pgs_app_setting.c            LVGL 生命周期、分发按键/点击�
                    │ 请求 ↓  ↑ 结果快照
          backend/*.h                  纯 C 数据和函数表，不使用 LVGL
                    │
-         backend/mock/*.c             当前实现，替换点在构建和模型初始化处
+         backend/mock/ 或 device/     编译期选择；两者复用 common/
 ```
 
 - **前端**：[pgs_app_setting.c](../apps/setting/src/pgs_app_setting.c) 管理一个 LVGL 屏幕。控件只把输入交给模型，读取当前快照；不执行系统命令、扫描、联网或持久化。事件回调结束后，主循环再清理和构建页面，不能在回调内递归执行 `lv_timer_handler()`。
 - **模型**：[settings_model.h](../apps/setting/src/settings_model.h) 保存每个实例的导航、编辑草稿和后端快照。页面描述为只读数据。[settings_model.c](../apps/setting/src/settings_model.c) 处理通用输入，单页联动由本页 `resolve` 修改选项副本。例如[更多设置](../apps/setting/src/menus/more/page.c) 根据语言选项更新“语言和时间”入口摘要。
 - **后端**：[settings_backend.h](../apps/setting/src/backend/settings_backend.h) 定义普通设置的键和值及 USB 网络配置，[wifi_backend.h](../apps/setting/src/backend/wifi_backend.h) 定义 Wi-Fi 命令和快照，[bluetooth_backend.h](../apps/setting/src/backend/bluetooth_backend.h) 定义中心设备的蓝牙服务。实现不接收页面编号、卡片位置、鼠标事件或 LVGL 对象，也不引用任何菜单文件。模型和后端可脱离图形库编译测试。
+
+## 设备偏好：草稿与回执
+
+同步提供方的 `write` 返回成功仍表示已更新。设备端走 `stage`，更新的只是页面草稿。[设备适配器](../apps/setting/src/backend/device/device.c)独立维护已提交快照、在途补丁、后续输入和重置确认版本。滑杆松手、开关、离页主动提交；连按合并 500 ms。[客户端](../modules/settings_client/client.c)在独立 GLib 上下文中订阅、读写和重连；主线程轮询结果。冲突或超时后先核对，绝不自动用新版本重发。MENU 等待提交，超时可核对或再次退出。电量、存储和其他页面任务不随系统偏好重置。
 
 ## 键盘：UART-HID 枚举信息
 
@@ -71,12 +78,12 @@ main.c → pgs_app_setting.c            LVGL 生命周期、分发按键/点击�
 | --- | --- |
 | 设备信息 | 同一 HID 设备的名称、VID/PID、设备版本和 EScreen 协议版本。设备版本取自 `input/inputN/id/version`，与另两个协议版本互不替代。 |
 | 接口信息 | 通过设备树别名确认的 UART 口、Linux 分配的 `serialN-M`、波特率、HID 协议版本和最大收发报告长度。没有别名就只显示 Linux 设备名，不按编号推测 UART。 |
-| 功能支持 | [解析报告描述符](../apps/setting/src/backend/mock/hid_reports.c)，显示标准键盘、NKRO、鼠标、多媒体控制、系统控制、游戏手柄、VIA 和 EScreen 接口。勾号表示描述符声明，横线表示未声明，问号表示无法判断。NKRO 识别键盘用途页的多键位图；VIA 和 EScreen 要求同一应用集合实例内的收发用途、报告 ID 和字段布局匹配，不能将不同集合的输入和输出拼成一个接口。接口声明不表示固件已实现全部命令。 |
+| 功能支持 | [解析报告描述符](../apps/setting/src/backend/common/hid_reports.c)，显示标准键盘、NKRO、鼠标、多媒体控制、系统控制、游戏手柄、VIA 和 EScreen 接口。勾号表示描述符声明，横线表示未声明，问号表示无法判断。NKRO 识别键盘用途页的多键位图；VIA 和 EScreen 要求同一应用集合实例内的收发用途、报告 ID 和字段布局匹配，不能将不同集合的输入和输出拼成一个接口。接口声明不表示固件已实现全部命令。 |
 | 通信统计 | 驱动累计的错误、超时、重新枚举次数，以及按最大报告长度计算的理论收发载荷速率；缺失的读数用 `--`，不会把未知计成零。 |
 
-[读取后端](../apps/setting/src/backend/mock/uart_hid.c)只使用设备树 `compatible` 匹配 `pgs,hid-over-uart` 的串口和它下面的 `BUS_RS232`（0013）HID 子设备。串口存在但没有 HID 子设备时，第二页只给出接口和配置波特率。SDK 驱动在注册 HID 前校验波特率，191 设备树配置 UART3、1000000 baud；缺少 `baudrate` 属性时采用驱动默认的 115200，格式错误不猜值。枚举状态不是在线探测结果。
+[读取后端](../apps/setting/src/backend/common/uart_hid.c)只使用设备树 `compatible` 匹配 `pgs,hid-over-uart` 的串口和它下面的 `BUS_RS232`（0013）HID 子设备。串口存在但没有 HID 子设备时，第二页只给出接口和配置波特率。SDK 驱动在注册 HID 前校验波特率，191 设备树配置 UART3、1000000 baud；缺少 `baudrate` 属性时采用驱动默认的 115200，格式错误不猜值。枚举状态不是在线探测结果。
 
-[协议版本查询](../apps/setting/src/backend/mock/hid_version.c)仅在板端确认 EScreen 读写报告都以预期的非固定字节字段起始、且收发上限分别至少为 4 B 和 2 B（含 ID）时执行。后台线程使用对应的 `hidrawN`，再次核对总线、VID/PID、物理接口后发送一次只读查询 `0E 01`，仅接受 `0D 01` 开头的响应（小端版本号，等待 350 ms）。若设备节点尚未创建，下次刷新可重试打开。查询后按 HID 实例缓存结果，不因刷新反复发送，不设置参数，不直接打开串口或占用系统按键输入。PC 模拟器不发送查询，可用[模拟目录](../sim/README.md#环境变量覆盖)复现读数。
+[协议版本查询](../apps/setting/src/backend/common/hid_version.c)仅在板端确认 EScreen 读写报告都以预期的非固定字节字段起始、且收发上限分别至少为 4 B 和 2 B（含 ID）时执行。后台线程使用对应的 `hidrawN`，再次核对总线、VID/PID、物理接口后发送一次只读查询 `0E 01`，仅接受 `0D 01` 开头的响应（小端版本号，等待 350 ms）。若设备节点尚未创建，下次刷新可重试打开。查询后按 HID 实例缓存结果，不因刷新反复发送，不设置参数，不直接打开串口或占用系统按键输入。PC 模拟器不发送查询，可用[模拟目录](../sim/README.md#环境变量覆盖)复现读数。
 
 **SDK 驱动接口**：使用配套的 `kernel-6.1/drivers/hid/uart-hid/uart-hid-core.c` 构建并加载 UART-HID 模块后，串口设备目录下的 `uart_hid/` 提供只读属性。仅升级设置应用不会更新驱动。按设备树端口累计，核心模块卸载或重启后清零。
 
@@ -93,16 +100,16 @@ main.c → pgs_app_setting.c            LVGL 生命周期、分发按键/点击�
 
 [主列表](../apps/setting/src/menus/more/page.c)依次是本机信息、语言和时间、存储空间、系统管理。[列表视图](../apps/setting/src/menus/more/view.c)沿用显示页的双分组布局。方向键逐行选择，Enter 或点击进入，Esc 或左侧图标返回原选中行。语言和时区先编辑草稿，再按 Enter 确认或 Esc 取消；自动校时和 24 小时制直接切换。当前为模拟设置，不改主机语言或时间。
 
-[存储空间](../apps/setting/src/menus/more/storage/page.c)只列系统分区和用户分区。每行显示「已用容量 / 总容量」，使用率和进度条按同一比例计算。入口摘要显示用户分区的已用容量和总容量。进入更多设置或存储空间时，[后端](../apps/setting/src/backend/mock/storage.c)重新读取根分区和 `/userdata`，未使用的保留块不计入已用容量。未独立挂载的用户分区或无效读数显示「暂无数据」。PC 模拟器使用示例容量，不读取宿主机磁盘。
+[存储空间](../apps/setting/src/menus/more/storage/page.c)只列系统分区和用户分区。每行显示「已用容量 / 总容量」，使用率和进度条按同一比例计算。入口摘要显示用户分区的已用容量和总容量。进入更多设置或存储空间时，[后端](../apps/setting/src/backend/common/storage.c)重新读取根分区和 `/userdata`，未使用的保留块不计入已用容量。未独立挂载的用户分区或无效读数显示「暂无数据」。PC 模拟器使用示例容量，不读取宿主机磁盘。
 
 [系统管理](../apps/setting/src/menus/more/system/page.c)依次列出「重置设置」「重新启动」「升级模式」。点击整行或按 Enter 打开[确认对话框](../apps/setting/src/menus/more/system/view.c)，默认选中「取消」。←→ 选择，Enter 确认；Esc 只关闭弹窗，保留原选中行。对话框打开时不能选底层项目。软件包更新和回滚仍在「应用」中操作。
 
-- **重置设置**：[后端](../apps/setting/src/backend/mock/values.c)先校验出厂模板中的亮度及变暗上限、音量和开关。允许旧模板缺少电池分组；若存在，该组必须提供有效提醒档位和省电开关。成功原子替换私有配置后才应用新快照；模板无效或写入失败时保持原配置。不会清空用户分区、其他应用的配置、存档或包内硬件规则。模拟器也会实际重置自己的设置偏好。
-- **重新启动 / 升级模式**：仅设备构建启用[电源命令](../apps/setting/src/backend/mock/system.c)。通过 SDK 的 BusyBox 分别请求 `/sbin/reboot` 和 `/sbin/reboot loader`，不使用强制重启。异步等待命令退出时禁止重复提交；命令成功仅表示请求已发送，本页不再接受第二次提交。进入 Loader 模式后需用 USB 连接电脑，不会自动刷写固件。PC 模拟器和无屏测试不调用主机重启命令。
+- **重置设置**：实板确认后用打开弹窗时的代次和修订号请求[系统服务](setting-device-phase1.md#保存与重置)，仅重置显示、声音和电池偏好，清除旧备份。PC [模拟后端](../apps/setting/src/backend/mock/values.c)先校验出厂模板中的亮度及变暗上限、音量和开关。允许旧模板缺少电池分组；若存在，该组必须提供有效提醒档位和省电开关。成功原子替换私有配置后才应用新快照；模板无效或写入失败时保持原配置。不会清空用户分区、其他应用的配置、存档或包内硬件规则。模拟器也会实际重置自己的设置偏好。
+- **重新启动 / 升级模式**：仅设备构建启用[电源命令](../apps/setting/src/backend/common/system.c)。通过 SDK 的 BusyBox 分别请求 `/sbin/reboot` 和 `/sbin/reboot loader`，不使用强制重启。异步等待命令退出时禁止重复提交；命令成功仅表示请求已发送，本页不再接受第二次提交。进入 Loader 模式后需用 USB 连接电脑，不会自动刷写固件。PC 模拟器和无屏测试不调用主机重启命令。
 
 ## 电池：共享与内置
 
-每台设备只显示一个版本。启动时从包内只读的[硬件配置](../apps/setting/resources/config.json)读取 `battery`，不从用户偏好、屏幕尺寸、充电状态或温度传感器推断类型。修改后重启设置应用。
+每台设备只显示一个版本。设备服务从 `/etc/pgs/hardware.json`、模拟器从包内[硬件配置](../apps/setting/resources/config.json)读取 `battery`，不从用户偏好、屏幕尺寸、充电状态或温度传感器推断类型。修改后实板重启服务，模拟器重启应用。
 
 | `battery` 的值 | 生效范围 |
 | --- | --- |
@@ -112,8 +119,8 @@ main.c → pgs_app_setting.c            LVGL 生命周期、分发按键/点击�
 
 - **共享电池**：[页面](../apps/setting/src/menus/battery/page.c)只使用键盘上报的电量和是否在充电。首页摘要和详情使用同一估算，例如 78% 显示「约 80%」。十格电量条取近似值，低于 10% 显示「不足 10%」，四舍五入到 100% 时显示「90% 以上」。即使报到 100% 也不据此判定充满。不显示电压、温度、续航或管理开关。点击左侧图标或 Esc 返回。
 - **内置电池**：[视图](../apps/setting/src/menus/battery/view.c)显示原始百分比和连续电量条。「已充满」只认后端明确报告。电压和温度分别按是否有读数显示。↑↓ 切换设置行，←→ 或点击指定提醒档位，Enter 切换省电模式。提醒可选关闭、10%、20%、30%，默认 20%；仅当明确未充电且有效电量不高于阈值时显示右上角提醒和首页电池角标。充电时不会弹出低电量提醒。
-- **偏好与硬件分离**：[出厂模板](../apps/setting/resources/defaults.json)中的 `battery.warning_percent` 为 0、10、20、30（0 关闭），`battery.saver` 为布尔值。用户调整时仅更新私有配置的对应字段，保留其他设置；写入失败时保留原值，不覆盖损坏的配置。旧配置缺少电池字段时使用默认值。清除设置应用数据不改变硬件类型。
-- **后端边界**：[快照](../apps/setting/src/backend/settings_backend.h)中 `KEY_BATTERY_LEVEL.number` 在 `battery.level_reported` 为真且数值在 0–100 时有效，充电状态使用 `KEY_BATTERY_CHARGING.number`，两项可独立缺失。内置电池电压以 mV 上报，0 表示不可用；温度以 0.1 °C 上报，单独标记是否有效。[默认后端](../apps/setting/src/backend/mock/values.c)只在 PC 和无屏测试中注入示例数据，实板在没有采样服务时保持未知。省电模式只保存偏好，不切换硬件电源策略。[回归用例](../sim/tools/test_setting_battery.c)覆盖配置匹配、共享只读、缺失读数、提醒边界、旧配置和写入失败。
+- **偏好与硬件分离**：[出厂模板](../apps/setting/resources/defaults.json)中的 `battery.warning_percent` 为 0、10、20、30（0 关闭），`battery.saver` 为布尔值。实板由服务更新系统偏好；PC 只更新私有配置的对应字段，保留其他设置；写入失败时保留原值，不覆盖损坏的配置。旧配置缺少电池字段时使用默认值。清除设置应用数据不改变硬件类型。
+- **后端边界**：[快照](../apps/setting/src/backend/settings_backend.h)中 `KEY_BATTERY_LEVEL.number` 在 `battery.level_reported` 为真且数值在 0–100 时有效，充电状态使用 `KEY_BATTERY_CHARGING.number`，两项可独立缺失。内置电池电压以 mV 上报，0 表示不可用；温度以 0.1 °C 上报，单独标记是否有效。[模拟后端](../apps/setting/src/backend/mock/values.c)只在 PC 和无屏测试中注入示例数据，实板在没有采样服务时保持未知。省电模式只保存偏好，不切换硬件电源策略。[回归用例](../sim/tools/test_setting_battery.c)覆盖配置匹配、共享只读、缺失读数、提醒边界、旧配置和写入失败。
 
 ## 显示：亮度与空闲时间
 
@@ -135,7 +142,7 @@ main.c → pgs_app_setting.c            LVGL 生命周期、分发按键/点击�
 
 [麦克风页](../apps/setting/src/menus/microphone/page.c)直接列出可用输入，左侧保留独立于播放的麦克风静音开关。↑↓ 选行，点按未选用的设备或按 Enter 切换输入；点齿轮或按 → 打开该设备的设置，不切换输入。当前输入也可按 Enter 进入设置。Esc 返回列表并保留焦点。
 
-- **配置位置**：[config.json](../apps/setting/resources/config.json) 随应用资源安装。由[清单](../apps/setting/base/info.json)的 `paths.hardware` 指定，启动时从只读包 `/usr/lib/pgs/apps/setting/` 读取。修改后重启设置应用。读取失败或规则无效时不列出本机采集端，已连接且支持输入的蓝牙设备仍然可用。
+- **配置位置**：[config.json](../apps/setting/resources/config.json) 随应用资源安装。由[清单](../apps/setting/base/info.json)的 `paths.hardware` 指定，启动时从只读包 `/usr/lib/pgs/apps/setting/` 读取。修改后实板重启服务，模拟器重启应用。读取失败或规则无效时不列出本机采集端，已连接且支持输入的蓝牙设备仍然可用。
 - **排除规则**：[解析器](../apps/setting/src/core/mic_config.c)读取 `microphone.excluded_inputs`。按 `card` 精确匹配稳定声卡名称或 ID，不用枚举序号或界面昵称。可选的 `device` 指定采集 PCM 号，省略时排除该卡全部采集端。可选的 `model` 精确匹配设备树型号；省略时对所有机型生效。读取不到型号时保守应用全部排除规则。每个机型最多 8 条有效规则，卡名最多 63 字节。仅过滤输入，不影响播放。
 - **191 硬件限制**：[模拟清单](../apps/setting/src/backend/mock/values.c)保留硬件能枚举的原始端点。所有机型排除 ES8311 的 AEC 回环和 Loopback。仅 `PhageStudio EScreen 1.91` 另行排除存在硬件缺陷的 `rk3506-acodec-mic` 和 `rk3506acodecmic`，不能因为设备树有此节点就把它当成可用话筒。板端读取 `/proc/device-tree/model`；PC 模拟器默认 191，可用 `PGS_ESCREEN_MODEL=229` 模拟另一机型的输入策略。
 - **[设备设置](../apps/setting/src/menus/microphone/view.c)**：增益范围 0–100%，默认 60%，步长 5 个百分点。只有后端明确标记 `built_in` 的本机输入有回声消除（AEC）、噪声抑制（ANS）、自动增益（AGC）开关；启用 AGC 时跳过手动增益，关闭后恢复原值。蓝牙和其他外接输入只有增益。每次通过 `write_mic` 指定目标设备槽位和参数，不使用全局增益或全局 3A。调整非当前设备不会改变输入、输出或静音。当前只做模拟，不录音、不运行 DSP。
@@ -143,14 +150,14 @@ main.c → pgs_app_setting.c            LVGL 生命周期、分发按键/点击�
 
 ## 应用：列表、存储与操作
 
-- **清单**：[模拟提供方](../apps/setting/src/backend/mock/apps.c)只读枚举 `$PGS_SHARE_DIR/apps/<id>/info.json`，源码预览兼容 `<id>/base/info.json`。名称优先取 `name.zh-cn`，其次取 `name.en`；缺少名称或版本的条目跳过。先按 `index`、再按目录名排序。图标取清单旁的 `icon.png`，解码失败时用「应用」图标。版本和[配置位置](architecture.md#应用元数据)来自包内清单，更新提示来自最近一次已验证的软件源清单，非托管 PC 预览除外。
+- **清单**：[平台提供方](../apps/setting/src/backend/common/apps.c)只读枚举 `$PGS_SHARE_DIR/apps/<id>/info.json`，源码预览兼容 `<id>/base/info.json`。名称优先取 `name.zh-cn`，其次取 `name.en`；缺少名称或版本的条目跳过。先按 `index`、再按目录名排序。图标取清单旁的 `icon.png`，解码失败时用「应用」图标。版本和[配置位置](architecture.md#应用元数据)来自包内清单，更新提示来自最近一次已验证的软件源清单，非托管 PC 预览除外。
 - **[软件源](packages.md)**：默认只有官方 GitHub 源。自定义软件源可在核对公钥后添加、启停、改名、更换仓库或删除。管理独立于应用配置。
-- **[磁盘占用](../apps/setting/src/backend/mock/storage.c)**：进入详情时才分别统计应用包和私有数据目录，按实际分配的 512 字节块汇总后转为 KiB，与 `du -skx` 对照。包含目录，不跟随符号链接，不跨挂载点，同一目录树内的硬链接只算一次。缺少私有目录时显示 0，读取失败时不显示伪造总量。共享 core、字体及系统 D-Bus 注册链接不在包内。源码预览只计 `base/`、私有 `resources/` 和可用的本机二进制，不计工程源码，标注“预览”。
+- **[磁盘占用](../apps/setting/src/backend/common/storage.c)**：进入详情时才分别统计应用包和私有数据目录，按实际分配的 512 字节块汇总后转为 KiB，与 `du -skx` 对照。包含目录，不跟随符号链接，不跨挂载点，同一目录树内的硬链接只算一次。缺少私有目录时显示 0，读取失败时不显示伪造总量。共享 core、字体及系统 D-Bus 注册链接不在包内。源码预览只计 `base/`、私有 `resources/` 和可用的本机二进制，不计工程源码，标注“预览”。
 - **[应用主页](../apps/setting/src/menus/apps/manage/view.c)**：已安装应用、未安装应用、下载缓存三行，下方为本地安装和软件源。已安装列表展示实际来源，未安装列表按应用 ID 合并；版本页逐个展示来源、版本与缓存状态。支持明确换源、降级、仅下载，非官方安装必须确认。
 - **[详情与确认](../apps/setting/src/menus/apps/detail/view.c)**：总占用为应用包与私有目录之和。没有候选时禁用版本选择。仅当私有配置是可安全清除的普通文件，且模板可读、可用于初始化时才启用「清除数据」。即使目录里有日志或存档，缺少配置时也不能清除。所有确认框默认选「取消」。
 - **[回滚](packages.md#回滚刚更新的应用)**：从本地 `apps/.previous-<id>` 读取上一版，不依赖软件源或下载缓存。按数字比较三段版本，仅在备份更旧且对应运行库存在时显示入口；确认后复核两端版本，独立调用 `pgs-pkg rollback <id>`。成功后重新读取应用清单、来源、更新提示和占用。列表刷新后重新核对选中项；版本在确认期间发生变化时返回列表，不复用旧的操作焦点。回滚不恢复用户数据，运行中的设置需退出重开。
-- **[进度与结果](../apps/setting/src/menus/apps/progress/controller.c)**：在设备或已指定独立包管理根时，安装及更新通过[独立进程](../apps/setting/src/backend/mock/packages.c)执行。下载结束前可取消；切换安装目录时不可取消。更新界面只在安装完成、目录重新读取并核对版本后报告成功。卸载仍只改进程内快照。清除数据在最后一步重新解析应用清单，确认路径没有变化后才实际删除该应用的用户配置。执行中 Esc 可取消。完成后重新统计磁盘占用，不把整个目录算作释放空间；即使没有其他文件，空目录本身仍可能占用一个磁盘块。
-- **[配置生命周期](../utils/pgs_paths.c)**：清单中的 `paths.defaults` 是包内只读配置模板，`paths.config` 是私有配置。升级、枚举和打开详情不重建用户配置。首次启动或清除后再次启动才初始化。不会清除出厂模板、麦克风排除规则、电池类型、主题、ROM、存档、最高分或日志。设置应用使用[出厂模板](../apps/setting/resources/defaults.json)初始化屏幕亮度、变暗亮度、媒体音量、静音、按键音和提示音；这些选项的界面调整仍只在进程内模拟。
+- **[进度与结果](../apps/setting/src/menus/apps/progress/controller.c)**：在设备或已指定独立包管理根时，安装及更新通过[独立进程](../apps/setting/src/backend/common/packages.c)执行。下载结束前可取消；切换安装目录时不可取消。更新界面只在安装完成、目录重新读取并核对版本后报告成功。卸载仍只改进程内快照。清除数据在最后一步重新解析应用清单，确认路径没有变化后才实际删除该应用的用户配置。执行中 Esc 可取消。完成后重新统计磁盘占用，不把整个目录算作释放空间；即使没有其他文件，空目录本身仍可能占用一个磁盘块。
+- **[配置生命周期](../utils/pgs_paths.c)**：清单中的 `paths.defaults` 是包内只读配置模板，`paths.config` 是私有配置。升级、枚举和打开详情不重建用户配置。首次启动或清除后再次启动才初始化。不会清除出厂模板、麦克风排除规则、电池类型、主题、ROM、存档、最高分或日志。PC 的亮度和声音更改只在进程内模拟。设备服务仅首次导入旧私有配置；应用重建私有模板不会覆盖系统偏好。
 - **回归**：[应用测试](../sim/tools/test_setting_apps.c)覆盖更新后回滚、配置重置、清除前取消、失败重试、文件保留、占用重算、焦点与空列表。[路径测试](../sim/tools/test_pgs_paths.c)覆盖并发初始化、升级、损坏或缺失的模板、链接隔离、主题和存档。
 
 ## WLAN：按流程拆分
@@ -230,10 +237,12 @@ main.c → pgs_app_setting.c            LVGL 生命周期、分发按键/点击�
 
 - 测试或组合不同服务：通过 `settings_init_with_backend()` 传入生命周期覆盖模型的函数表。普通项 `load` 发布初始值，`write` 报告成功或失败，选填的 `poll` 发布电量等变化。WLAN、蓝牙和应用各有独立函数表，可以分别替换。未配置蓝牙服务时显示“蓝牙不可用”，缺少应用清单服务时显示“无法读取应用列表”。
 - 设备回调：`read_keyboard` 和 `read_partitions` 分别填充只读快照。[系统管理控制器](../apps/setting/src/menus/more/system/page.c)只在确认后调用 `system_action`。首次调用的任务号为 0；异步操作返回 `SYSTEM_PENDING` 时必须给出正任务号，后续调用用它轮询原请求。任务号无效或缺少回调时按失败处理。
-- 整体替换：新建后端目录，在其顶层 .c 文件中实现并导出唯一的 `settings_default_backend`。配置 CMake 时传入 `-DPGS_SETTING_BACKEND_DIR=/绝对路径/后端目录`。默认目录为 [backend/mock](../apps/setting/src/backend/mock/)，不会同时链接两套实现。PC/ARM 与模拟/真实是两个不同选择。
-- 硬件 I/O 放到后端。回调在应用线程执行，不能等待网络或调用 LVGL。建议后台服务将事件排队，由 `poll` 在主线程发布完整快照。连接中的阶段表、目标 ID 和字符串要在视图使用期间有效。真实鉴权失败、超时、权限及持久化策略尚未实现；接入时需扩展结果状态和测试，不能把模拟计时视为真实成功。
+- 整体替换：新建后端目录，在其顶层 .c 文件中实现并导出唯一的 `settings_default_backend`。配置 CMake 时传入 `-DPGS_SETTING_BACKEND_DIR=/绝对路径/后端目录`。留空按平台选择，不会同时链接两套实现。主机显式选择 device 时仅连接 `PGS_TEST_BUS_ADDRESS` 指向的私有总线。
+- 硬件 I/O 放到后端。回调在应用线程执行，不能等待网络或调用 LVGL。建议后台服务将事件排队，由 `poll` 在主线程发布完整快照。连接中的阶段表、目标 ID 和字符串要在视图使用期间有效。网络等后续硬件操作不可把模拟计时视为真实成功。
 
 ## 回归验证
+
+设备服务和客户端有[独立的隔离测试](setting-device-phase1.md#主机与实板分开验收)，使用临时根和私有 D-Bus。
 
 [CI Build](ci.md#怎样看-pr-检查结果) 对设置模型和后端执行 GCC 静态分析，并用 AddressSanitizer 和 UBSan 运行 10 项无屏测试。其中[系统管理测试](../sim/tools/test_setting_system.c)检查损坏模板不会覆盖有效配置、重置不改硬件规则或存档，以及重启和升级只走预览。[应用测试](../sim/tools/test_setting_apps.c)与[包管理测试](../sim/tools/test_pgs_packages.py)分别检查界面行为和实际目录切换。
 

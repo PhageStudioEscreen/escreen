@@ -78,7 +78,9 @@ endif
 
 CMAKE_ARGS   := -DCMAKE_INSTALL_PREFIX=$(PREFIX) \
                 -DCMAKE_C_COMPILER=$(CC) \
-                $(if $(STAGING_DIR),-DSTAGING_DIR=$(STAGING_DIR),) \
+                -DSTAGING_DIR="$(STAGING_DIR)" \
+                -DPGS_BUILD_SETTINGSD:BOOL=$(or $(PGS_BUILD_SETTINGSD),OFF) \
+                -DPGS_SETTING_BACKEND_DIR:PATH="$(if $(PGS_SETTING_BACKEND_DIR),$(abspath $(PGS_SETTING_BACKEND_DIR)))" \
                 $(if $(PGS_APPS),-DPGS_APPS="$(PGS_APPS)",-UPGS_APPS) \
                 $(if $(PGS_CORE_ARCHIVE),-DPGS_CORE_ARCHIVE:PATH="$(abspath $(PGS_CORE_ARCHIVE))",-UPGS_CORE_ARCHIVE) \
                 $(CROSS_ARGS)

@@ -137,7 +137,7 @@ static bool input(settings_model_t * m, settings_key_t key)
         if(key == NAV_RIGHT)
             s->mute_focus = false;
         else if(key == NAV_ENTER)
-            m->write_failed = !m->backend->write(&m->data, KEY_MIC_MUTE, !settings_number(m, KEY_MIC_MUTE));
+            m->write_failed = !settings_change(m, KEY_MIC_MUTE, !settings_number(m, KEY_MIC_MUTE));
     } else if(key == NAV_RIGHT || key == NAV_ENTER) {
         if(!mic_input_available(m, s->focus)) {
             audio_devices_refresh(m);

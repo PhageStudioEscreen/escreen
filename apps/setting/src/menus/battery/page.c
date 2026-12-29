@@ -67,8 +67,7 @@ static bool select_item(settings_model_t * m, int row)
 
 static bool apply(settings_model_t * m, setting_id_t key, uint8_t value)
 {
-    m->write_failed =
-        value != settings_number(m, key) && (!m->backend->write || !m->backend->write(&m->data, key, value));
+    m->write_failed = value != settings_number(m, key) && !settings_change(m, key, value);
     return !m->write_failed;
 }
 

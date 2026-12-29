@@ -21,6 +21,11 @@ project(pgs_escreen C)
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(pgs-config)
 
+option(PGS_BUILD_SETTINGSD "Build the system settings daemon separately from app bundles" OFF)
+if(PGS_BUILD_SETTINGSD)
+    add_subdirectory(services/settingsd)
+endif()
+
 # ---- applications to build (override with -DPGS_APPS="nes sushi") -------------
 set(PGS_APPS "menu;helloworld;keyboard;setting;flappybird;sushi;nes"
     CACHE STRING "Applications to build (space-separated names)")

@@ -1,5 +1,5 @@
 /* Exercise the UART-HID sysfs reader without opening an input or serial device. */
-#include "backend/mock/uart_hid.h"
+#include "backend/common/uart_hid.h"
 
 #include <assert.h>
 #include <fcntl.h>

@@ -33,6 +33,10 @@ struct settings_model
 };
 
 void settings_init(settings_model_t * m);
+bool settings_can_edit(const settings_model_t * m, setting_id_t key);
+bool settings_change(settings_model_t * m, setting_id_t key, uint8_t value);
+void settings_flush(settings_model_t * m);
+void settings_refresh(settings_model_t * m);
 void settings_init_with_backend(settings_model_t * m, const settings_backend_t * backend);
 /* False requests the app's standard BACK / MENU overlay. */
 bool settings_input(settings_model_t * m, settings_key_t key);
