@@ -25,6 +25,8 @@ After switching branches or updating an existing checkout, run `git submodule up
 
 ## RK3506 development
 
+> **[Kernel change requirements](docs/dev-handoff.md#内核改动硬性限制):** Verify the issue and establish why a kernel change is necessary before editing drivers, device trees, or kernel configuration. Explicitly call out the changes and verification results to the user.
+
 ### 1. Place the full SDK alongside the repository
 
 Use the **full Rockchip Linux SDK for your EScreen board**. It includes the EScreen board presets, `rockchip_rk3506_pgs_defconfig` and the `pgs-escreen` package. The SDK is distributed separately; cloning this repository does not fetch it. Choose a parent directory without spaces.
@@ -128,7 +130,7 @@ Open the printed noVNC URL (default: `http://<host>:6080/vnc.html`) in your loca
 The top-level [CMake configuration](CMakeLists.txt) uses `PGS_APPS` to select the default apps: `menu`, `helloworld`, `keyboard`, `setting`, `flappybird`, `sushi` and `nes`. The `benchmark` and [template](apps/template/) targets are opt-in, so default CI and releases exclude them. See [creating an app](docs/new-app.md) to get started.
 
 - **On the device:** DRM/KMS drives the display. libinput and xkbcommon handle input and keyboard mapping. Buildroot supplies the ARM dependencies, including D-Bus, FreeType, PNG, JPEG, cJSON, ALSA and FFmpeg. When adding a system library, update both the development files in `staging/` and the runtime libraries in the firmware.
-- **Shared core:** each app pins `dependencies.pgs_core.version` in its [manifest](apps/setting/base/info.json). The default apps currently share `pgs_core 0.1.0`. Apps reuse a library only when the version and LVGL profile match. Multiple versions can coexist. App and core versions are independent.
+- **Shared core:** each app pins `dependencies.pgs_core.version` in its [manifest](apps/setting/base/info.json). The default apps currently share `pgs_core 0.1.1`. Apps reuse a library only when the version and LVGL profile match. Multiple versions can coexist. App and core versions are independent.
 - **Layout:** apps live in `/usr/lib/pgs/apps/<id>/`, libraries in `/usr/lib/pgs/libs/pgs_core/<version>/` and user settings and saves in `/userdata/pgs/apps/<id>/`. Read the [migration guide](docs/build.md#单应用升级与旧数据迁移) before upgrading older devices.
 
 ## Installation and releases
@@ -152,7 +154,7 @@ The detailed guides linked below are in Chinese.
 | Location | Contents |
 | --- | --- |
 | [apps/](apps/) · [Bundled apps](docs/apps.md) | Entry points, manifests, icons and resources; [settings architecture](docs/setting-architecture.md) |
-| [Device settings backend roadmap](docs/setting-device-plan.md) | System service, hardware dependencies and preference storage; [phase 1 implementation and acceptance criteria](docs/setting-device-phase1.md) |
+| [Device settings backend roadmap](docs/setting-device-plan.md) | System service, hardware dependencies and preference storage; [phase 1 implementation and acceptance criteria](docs/setting-device-phase1.md) · [phase 2 display and device information design](docs/setting-device-phase2.md) |
 | [modules/](modules/) · [utils/](utils/) | D-Bus, back panel, image decoding, paths and transitions; [process and runtime architecture](docs/architecture.md) |
 | [cmake/](cmake/) · [Makefile](Makefile) | Build declarations, runtime profiles and install rules; [build guide](docs/build.md) |
 | [sim/](sim/) · [tools/](tools/) | Simulator, tests, packaging and release tools; [development notes](docs/dev-handoff.md) |

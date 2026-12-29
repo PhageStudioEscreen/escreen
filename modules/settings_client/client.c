@@ -69,6 +69,7 @@ static bool parse_snapshot(GVariant * reply, pgs_snapshot_t * out)
     out->can_reset    = reset && (ready || !strcmp(state, "NeedsReset"));
     out->internal     = internal;
     out->policy_valid = policy;
+    display_unpack(caps, &out->display);
     return true;
 }
 
@@ -76,6 +77,7 @@ static pgs_settings_result_t classify(GError * error, bool write)
 {
     g_autofree char * name = g_dbus_error_get_remote_error(error);
     if(name) {
+        if(!strcmp(name, SETTINGS_ERROR "HardwareFailed")) return PGS_SETTINGS_HARDWARE_FAILED;
         if(!strcmp(name, SETTINGS_ERROR "Conflict")) return PGS_SETTINGS_CONFLICT;
         if(!strcmp(name, SETTINGS_ERROR "InvalidChange")) return PGS_SETTINGS_INVALID;
         if(!strcmp(name, SETTINGS_ERROR "AccessDenied") || !strcmp(name, "org.freedesktop.DBus.Error.AccessDenied"))
@@ -115,8 +117,12 @@ static pgs_settings_result_t read_snapshot(pgs_settings_t * c, pgs_snapshot_t * 
     g_autofree char * current = owner(c);
     if(g_strcmp0(current, c->owner)) return PGS_SETTINGS_OFFLINE;
     if(!parse_snapshot(reply, snapshot)) return PGS_SETTINGS_INCOMPATIBLE;
-    if(!strcmp(c->last.epoch, snapshot->epoch) && snapshot->prefs.revision < c->last.prefs.revision)
-        *snapshot = c->last;
+    if(!strcmp(c->last.epoch, snapshot->epoch)) {
+        if(snapshot->prefs.revision < c->last.prefs.revision)
+            *snapshot = c->last;
+        else if(snapshot->display.valid && snapshot->display.sequence < c->last.display.sequence)
+            snapshot->display = c->last.display;
+    }
     return PGS_SETTINGS_OK;
 }
 
@@ -134,6 +140,20 @@ static pgs_settings_result_t submit(pgs_settings_t * c, const request_t * r, uin
     return PGS_SETTINGS_OK;
 }
 
+static bool same_snapshot(const pgs_snapshot_t * a, const pgs_snapshot_t * b)
+{
+    if(strcmp(a->epoch, b->epoch) || strcmp(a->state, b->state) || strcmp(a->source, b->source) ||
+       strcmp(a->reason, b->reason) || a->prefs.revision != b->prefs.revision || pref_diff(&a->prefs, &b->prefs) ||
+       a->writable != b->writable || a->can_reset != b->can_reset || a->internal != b->internal ||
+       a->has_values != b->has_values || a->policy_valid != b->policy_valid || a->excluded_count != b->excluded_count ||
+       a->display.sequence != b->display.sequence || !pgs_display_equal(&a->display, &b->display))
+        return false;
+    for(unsigned i = 0; i < a->excluded_count; i++)
+        if(a->excluded[i].device != b->excluded[i].device || strcmp(a->excluded[i].card, b->excluded[i].card))
+            return false;
+    return true;
+}
+
 static void update(pgs_settings_t * c, const request_t * r)
 {
     pgs_settings_event_t event = {0};
@@ -144,7 +164,7 @@ static void update(pgs_settings_t * c, const request_t * r)
     pgs_settings_result_t status = read_snapshot(c, &event.snapshot);
     if(status != PGS_SETTINGS_OK) event.snapshot = (pgs_snapshot_t){0};
     if(!r) {
-        if(status == c->status && !memcmp(&c->last, &event.snapshot, sizeof(c->last))) return;
+        if(status == c->status && same_snapshot(&c->last, &event.snapshot)) return;
         event.result = status;
     } else if(event.result == PGS_SETTINGS_OK && (status != PGS_SETTINGS_OK || strcmp(event.snapshot.epoch, r->epoch) ||
                                                   event.snapshot.prefs.revision < event.revision))

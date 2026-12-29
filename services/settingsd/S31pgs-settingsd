@@ -4,7 +4,7 @@ daemon=/usr/sbin/pgs-settingsd
 case "$1" in
     start)
         # Do not hold up the desktop waiting for the bus or storage.
-        start-stop-daemon -S -q -b -x "$daemon" || pidof pgs-settingsd >/dev/null
+        start-stop-daemon -S -q -b -x "$daemon" -- --supervise || pidof pgs-settingsd >/dev/null
         ;;
     stop)
         start-stop-daemon -K -q -x "$daemon" || exit 0

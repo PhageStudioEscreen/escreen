@@ -15,6 +15,7 @@
 
 #include "pgs_modules.h"
 #include "pgs_utils.h"
+#include "pgs_input.h"
 #include "pgs_transition.h"
 #include "../../modules/backlist/pgs_backlist.h"
 #include "src/sushi_app.h"
@@ -60,22 +61,6 @@ static void main_key_cb(uint32_t keycode)
         default:
             sushi_app_handle_key(keycode);
             break;
-    }
-}
-
-static int evdev_fd = -1;
-static const char * evdev_path = "/dev/input/event3";
-
-static void evdev_init(void)
-{
-    evdev_fd = open(evdev_path, O_RDONLY | O_NONBLOCK);
-    if (evdev_fd < 0) {
-        FILE *f = pgs_open_log("sushi.log");
-        if (f) {
-            fprintf(f, "evdev open failed %s errno=%d\n", evdev_path, errno);
-            fflush(f);
-            fclose(f);
-        }
     }
 }
 
@@ -154,7 +139,7 @@ int main(void)
 
     backlist_active = false;
 
-    evdev_init();
+    pgs_input_reader_t keyboard = {.fd = -1};
 
     lv_indev_set_group(pgs_get_keyboard(), gmain);
     pgs_backlist_hidden(true, true);
@@ -163,14 +148,9 @@ int main(void)
     pgs_transition_fade_in(300);
 
     while (1) {
-        if (evdev_fd >= 0) {
-            struct input_event ev;
-            ssize_t n;
-            while ((n = read(evdev_fd, &ev, sizeof(ev))) == sizeof(ev)) {
-                if (ev.type == EV_KEY) {
-                    evdev_handle_key(ev.code, ev.value);
-                }
-            }
+        struct input_event ev;
+        while (pgs_input_next_key(&keyboard, &ev) > 0) {
+            evdev_handle_key(ev.code, ev.value);
         }
         sushi_app_update();
         uint32_t wait_ms = lv_timer_handler();

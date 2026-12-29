@@ -12,7 +12,7 @@
 #include "pgs_modules.h"
 #include "pgs_paths.h"
 
-#define EVDEV_PATH "/dev/input/event3"
+#include "pgs_input.h"
 
 extern DWORD dwPad1;
 extern DWORD dwPad2;
@@ -48,7 +48,7 @@ static nes_app_data_t nes_app_inst;
 static lv_timer_t * flush_timer;
 static void (*ui_key_cb)(uint32_t keycode);
 static lv_obj_t * ui_container;
-static int evdev_fd = -1;
+static pthread_mutex_t key_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_t evdev_thread;
 static int nes_stop_requested = 0;
 static int nes_core_stopped = 0;
@@ -70,25 +70,24 @@ static void * evdev_read_thread(void * arg)
 
     nes_evdev_thread_alive = 1;
     
-    evdev_fd = open(EVDEV_PATH, O_RDONLY | O_NONBLOCK);
-    if (evdev_fd < 0) {
-        printf("Failed to open %s\n", EVDEV_PATH);
-        nes_evdev_thread_alive = 0;
-        return NULL;
-    }
-    
+    pgs_input_reader_t keyboard = {.fd = -1};
     while (nes_app_inst.running) {
-        ssize_t n = read(evdev_fd, &ev, sizeof(ev));
-        if (n == sizeof(ev)) {
-            if (ev.type == EV_KEY) {
-                key_map[ev.code] = (ev.value == 1 || ev.value == 2) ? 1 : 0;
-                nes_app_inst.key_release_counter = 0;
-            }
+        int result = pgs_input_next_key(&keyboard, &ev);
+        if (result) {
+            pthread_mutex_lock(&key_lock);
+            if (result < 0) memset(key_map, 0, sizeof(key_map));
+            else if (ev.code < sizeof(key_map) / sizeof(key_map))
+                key_map[ev.code] = ev.value == 1 || ev.value == 2;
+            pthread_mutex_unlock(&key_lock);
+        } else {
+            usleep(1000);
         }
-        usleep(1000);
     }
-    
-    close(evdev_fd);
+
+    if (keyboard.fd >= 0) close(keyboard.fd);
+    pthread_mutex_lock(&key_lock);
+    memset(key_map, 0, sizeof(key_map));
+    pthread_mutex_unlock(&key_lock);
     nes_evdev_thread_alive = 0;
     return NULL;
 }
@@ -136,7 +135,9 @@ static void update_flush_timer(lv_timer_t * timer)
     }
 #endif
 
-    if (evdev_fd >= 0) {
+#if !defined(PC_SIM) || !PC_SIM
+    {
+        pthread_mutex_lock(&key_lock);
         app->key_states[0] = key_map[103];
         app->key_states[1] = key_map[108];
         app->key_states[2] = key_map[105];
@@ -153,7 +154,9 @@ static void update_flush_timer(lv_timer_t * timer)
         app->key_states[11] = key_map[42];  // LEFTSHIFT = A
         app->key_states[12] = key_map[29];  // LEFTCTRL = B
         app->key_release_counter = 0;
+        pthread_mutex_unlock(&key_lock);
     }
+#endif
 
     app->dsc.data = (const uint8_t *)nes_framebuffer[0];
     lv_img_set_src(app->img, &app->dsc);
