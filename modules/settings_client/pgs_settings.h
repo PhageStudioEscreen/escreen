@@ -46,6 +46,10 @@ typedef struct
 } pgs_settings_event_t;
 
 pgs_settings_t * pgs_settings_open(void);
+/* Opt in only for the foreground keyboard theme. The ordinary client never
+ * opens a private channel. Live data is separate from public status events. */
+pgs_settings_t * pgs_settings_open_keyboard(unsigned streams);
+void pgs_settings_keyboard_take(pgs_settings_t * client, const pgs_snapshot_t * base, pgs_keyboard_events_t * events);
 void pgs_settings_refresh(pgs_settings_t * client);
 bool pgs_settings_poll(pgs_settings_t * client, pgs_settings_event_t * event);
 /* One outstanding job. Submit against the snapshot the user edited/confirmed.

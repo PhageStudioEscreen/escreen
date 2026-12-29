@@ -1,5 +1,6 @@
 #include "pgs_settings.h"
 #include "wire.h"
+#include "keyboard_stream.h"
 
 typedef struct
 {
@@ -18,6 +19,8 @@ struct pgs_settings
     unsigned serial, pending;
     gint refresh, last_success;
     GMutex hint_lock;
+    keyboard_stream_t stream;
+    bool watch_keyboard;
     unsigned hints;
     uint64_t hint_generation;
     char hint_epoch[64], unsupported_epoch[64];
@@ -196,20 +199,30 @@ static void changed(GDBusConnection * bus, const gchar * sender, const gchar * p
     (void)iface;
     (void)params;
     pgs_settings_t * c = user;
-    if(bus == c->bus && (!strcmp(signal, "NameOwnerChanged") || !g_strcmp0(c->owner, sender)))
-        g_atomic_int_set(&c->refresh, 1);
+    if(bus != c->bus) return;
+    if(!strcmp(signal, "NameOwnerChanged"))
+        keyboard_stream_stop(&c->stream);
+    else if(g_strcmp0(c->owner, sender))
+        return;
+    g_atomic_int_set(&c->refresh, 1);
 }
 
 static gboolean retry(gpointer data)
 {
     pgs_settings_t * c = data;
-    if(c->status != PGS_SETTINGS_OK || !c->bus || g_dbus_connection_is_closed(c->bus)) g_atomic_int_set(&c->refresh, 1);
+    /* A foreground subscriber needs a heartbeat even if all state is
+     * unchanged. GetSnapshot validates liveness without polling hardware. */
+    guint age = (guint)(g_get_monotonic_time() / 1000) - (guint)g_atomic_int_get(&c->last_success);
+    if(c->status != PGS_SETTINGS_OK || !c->bus || g_dbus_connection_is_closed(c->bus) ||
+       (c->watch_keyboard && age >= 5000))
+        g_atomic_int_set(&c->refresh, 1);
     return G_SOURCE_CONTINUE;
 }
 
 void pgs_settings_keyboard_refresh(pgs_settings_t * c, const pgs_snapshot_t * base, pgs_keyboard_scope_t scope)
 {
     if(!c || !base || !base->keyboard.valid || !keyboard_scope_name(scope)) return;
+    if(scope == PGS_KBD_INDICATORS && !base->keyboard.has_indicators) return;
     g_mutex_lock(&c->hint_lock);
     if(strcmp(c->hint_epoch, base->epoch) || c->hint_generation != base->keyboard.generation) {
         c->hints = 0;
@@ -274,14 +287,21 @@ static gpointer worker(gpointer data)
         if(c->bus && g_dbus_connection_is_closed(c->bus)) {
             g_dbus_connection_signal_unsubscribe(c->bus, names);
             g_dbus_connection_signal_unsubscribe(c->bus, signals);
+            keyboard_stream_stop(&c->stream);
             g_clear_object(&c->bus);
             g_clear_pointer(&c->owner, g_free);
             g_atomic_int_set(&c->refresh, 1);
+        }
+        if(c->stream.wanted && !more && !g_atomic_int_get(&c->refresh) && !g_async_queue_length(c->requests)) {
+            bool visible = !c->last.display.valid || strcmp(c->last.display.mode, "Off");
+            keyboard_stream_sync(&c->stream, visible && pgs_settings_recent(c) ? c->bus : NULL, c->owner, c->cancel,
+                                 c->last.epoch, &c->last.keyboard);
         }
         if(!g_cancellable_is_cancelled(c->cancel))
             g_main_context_iteration(c->context,
                                      !more && !g_atomic_int_get(&c->refresh) && !g_async_queue_length(c->requests));
     }
+    keyboard_stream_stop(&c->stream);
     if(c->bus) {
         g_dbus_connection_signal_unsubscribe(c->bus, names);
         g_dbus_connection_signal_unsubscribe(c->bus, signals);
@@ -296,17 +316,48 @@ static gpointer worker(gpointer data)
     return NULL;
 }
 
-pgs_settings_t * pgs_settings_open(void)
+static pgs_settings_t * open_client(unsigned streams, bool watch_keyboard)
 {
+    if(streams & ~PGS_KBD_LIVE_MASK) return NULL;
     pgs_settings_t * c = g_new0(pgs_settings_t, 1);
     g_mutex_init(&c->hint_lock);
-    c->context  = g_main_context_new();
-    c->requests = g_async_queue_new_full(g_free);
-    c->events   = g_async_queue_new_full(g_free);
-    c->cancel   = g_cancellable_new();
-    c->refresh  = 1;
-    c->thread   = g_thread_new("settings", worker, c);
+    g_mutex_init(&c->stream.lock);
+    c->stream.wanted  = streams;
+    c->watch_keyboard = watch_keyboard;
+    c->context        = g_main_context_new();
+    c->requests       = g_async_queue_new_full(g_free);
+    c->events         = g_async_queue_new_full(g_free);
+    c->cancel         = g_cancellable_new();
+    c->refresh        = 1;
+    c->thread = watch_keyboard ? g_thread_try_new("settings", worker, c, NULL) : g_thread_new("settings", worker, c);
+    if(!c->thread) {
+        pgs_settings_close(c);
+        return NULL;
+    }
     return c;
+}
+
+pgs_settings_t * pgs_settings_open(void)
+{
+    return open_client(0, false);
+}
+
+pgs_settings_t * pgs_settings_open_keyboard(unsigned streams)
+{
+    return open_client(streams, true);
+}
+
+void pgs_settings_keyboard_take(pgs_settings_t * c, const pgs_snapshot_t * base, pgs_keyboard_events_t * events)
+{
+    *events = (pgs_keyboard_events_t){0};
+    if(!c || !base || !base->keyboard.valid || !pgs_settings_recent(c)) return;
+    keyboard_stream_t * s = &c->stream;
+    g_mutex_lock(&s->lock);
+    if(base->keyboard.generation == s->generation && !strcmp(base->epoch, s->epoch)) {
+        *events    = s->pending;
+        s->pending = (pgs_keyboard_events_t){0};
+    }
+    g_mutex_unlock(&s->lock);
 }
 
 bool pgs_settings_recent(pgs_settings_t * c)
@@ -360,11 +411,12 @@ void pgs_settings_close(pgs_settings_t * c)
 {
     g_cancellable_cancel(c->cancel);
     g_main_context_wakeup(c->context);
-    g_thread_join(c->thread);
+    if(c->thread) g_thread_join(c->thread);
     g_object_unref(c->cancel);
     g_async_queue_unref(c->requests);
     g_async_queue_unref(c->events);
     g_main_context_unref(c->context);
     g_mutex_clear(&c->hint_lock);
+    g_mutex_clear(&c->stream.lock);
     g_free(c);
 }

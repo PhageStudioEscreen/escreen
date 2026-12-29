@@ -1,7 +1,7 @@
 #include "wire.h"
 #include <string.h>
 
-static const char * const scopes[]  = {"details", "battery", "theme"};
+static const char * const scopes[]  = {"details", "battery", "theme", "indicators"};
 static const char * const charges[] = {"Unknown", "Idle", "Charging", NULL};
 static const char * const links[]   = {"Disabled", "Absent",      "Waiting",     "Ambiguous", "Probing",
                                        "Ready",    "Unsupported", "Unavailable", NULL};
@@ -10,6 +10,36 @@ static const char * const samples[] = {"Empty", "Fresh", "Stale", NULL};
 const char * keyboard_scope_name(pgs_keyboard_scope_t scope)
 {
     return (unsigned)scope < G_N_ELEMENTS(scopes) ? scopes[scope] : NULL;
+}
+
+/* Fixed typed fields, not a HID buffer. Unknown versions or malformed
+ * optional indicators must not invalidate a good protocol/battery sample. */
+#define STATUS_TYPE "(yy(ybb)yy(yyyyyyyy))"
+
+static GVariant * pack_indicators(const pgs_keyboard_indicators_t * v)
+{
+    const uint8_t * o = v->outputs;
+    return g_variant_new(STATUS_TYPE, v->known, v->streams, v->macro, v->slot1, v->slot2, v->layer, v->leds, v->mode,
+                         v->target, o[0], o[1], o[2], o[3], o[4], o[5]);
+}
+
+static bool unpack_indicators(GVariant * dict, pgs_keyboard_indicators_t * out)
+{
+    pgs_keyboard_indicators_t v = {0};
+    uint8_t * o                 = v.outputs;
+    gboolean slot1, slot2;
+    if(!g_variant_lookup(dict, "status-v1", STATUS_TYPE, &v.known, &v.streams, &v.macro, &slot1, &slot2, &v.layer,
+                         &v.leds, &v.mode, &v.target, &o[0], &o[1], &o[2], &o[3], &o[4], &o[5]))
+        return false;
+    if((v.known & ~PGS_KBD_ALL_INDICATORS) || (v.streams & ~PGS_KBD_LIVE_MASK) || v.macro > 5 ||
+       (v.layer >= 8 && v.layer != 0xff) || v.leds > 3 || v.mode > 4 || v.target > 6)
+        return false;
+    for(unsigned i = 0; i < G_N_ELEMENTS(v.outputs); ++i)
+        if(o[i] > 7) return false;
+    v.slot1 = slot1;
+    v.slot2 = slot2;
+    *out    = v;
+    return true;
 }
 
 GVariant * keyboard_pack(const pgs_keyboard_t * k)
@@ -29,6 +59,7 @@ GVariant * keyboard_pack(const pgs_keyboard_t * k)
     }
     if(k->has_protocol) g_variant_builder_add(&b, "{sv}", "protocol", g_variant_new_uint32(k->protocol));
     if(k->has_level) g_variant_builder_add(&b, "{sv}", "level", g_variant_new_uint32(k->level));
+    if(k->has_indicators) g_variant_builder_add(&b, "{sv}", "status-v1", pack_indicators(&k->indicators));
     return g_variant_builder_end(&b);
 }
 
@@ -114,7 +145,8 @@ bool keyboard_unpack(GVariant * caps, pgs_keyboard_t * out)
     if(ready && (!k.has_protocol || k.protocol != 1)) return false;
     if(!ready && (strcmp(k.sample, "Empty") || (k.has_protocol && strcmp(k.link, "Unsupported")))) return false;
     if((k.has_level || k.charge != PGS_CHARGE_UNKNOWN) != !strcmp(k.sample, "Fresh")) return false;
-    k.valid = true;
-    *out    = k;
+    k.has_indicators = ready && unpack_indicators(dict, &k.indicators);
+    k.valid          = true;
+    *out             = k;
     return true;
 }
