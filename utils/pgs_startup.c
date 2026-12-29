@@ -2,6 +2,7 @@
 #include "pgs_preview.h"
 #include "pgs_modules.h"
 #include "pgs_utils.h"
+#include "pgs_foreground.h"
 #include "pgs_desktop_style.h"
 
 #include <pthread.h>
@@ -235,4 +236,5 @@ void pgs_startup_ready(lv_group_t * group, uint32_t fade_ms)
         lv_refr_now(lv_display_get_default());
     }
     if(pgs_get_keyboard()) lv_indev_set_group(pgs_get_keyboard(), group);
+    pgs_foreground_ready();
 }
