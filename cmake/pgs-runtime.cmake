@@ -6,8 +6,8 @@ add_custom_target(pgs_libs)
 
 function(pgs_link_core target app version)
     string(LENGTH "${version}" _length)
-    if(_length GREATER 32 OR NOT version MATCHES "^[0-9]+[.][0-9]+[.][0-9]+$")
-        message(FATAL_ERROR "${app}: dependencies.pgs_core.version must be an exact x.y.z version")
+    if(_length GREATER 32 OR NOT version MATCHES "^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)(-dev)?$")
+        message(FATAL_ERROR "${app}: dependencies.pgs_core.version must be x.y.z or x.y.z-dev")
     endif()
 
     # The same app must request the same SONAME in a subset, full image or

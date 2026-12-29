@@ -115,9 +115,11 @@ static bool runtime_available(const cJSON * core, const char * share, bool sourc
     const char * p = version;
     for(unsigned i = 0; i < 3; i++) {
         size_t n = strspn(p, "0123456789");
-        if(!n || p[n] != (i == 2 ? 0 : '.')) return false;
-        p += n + 1;
+        if(!n || n > 9 || (n > 1 && *p == '0')) return false;
+        p += n;
+        if(i != 2 && *p++ != '.') return false;
     }
+    if(*p && strcmp(p, "-dev")) return false;
     if(source) return true;
     const char * name   = field(core, "soname");
     const char prefix[] = "libpgs_core_";

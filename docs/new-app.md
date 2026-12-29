@@ -2,7 +2,7 @@
 
 先读 [apps/AGENTS.md](../apps/AGENTS.md)。只把运行时文件放在 `resources/`，`assets/` 下的 SVG、制作脚本、未编译素材不会随包安装。
 
-从 `apps/template` 出发,三步添加一个新应用:**复制目录 → 改声明 → 注册元数据**。
+从 [template](../apps/template/) 复制一个仓内应用。模板只创建空容器，首次看到黑底是预期行为；它不是已完成的交互示例。
 
 ## 1. 复制模板
 
@@ -136,7 +136,7 @@ pgs PGS_APPS=myapp build
 - 基础配置在 `apps/lv_conf.h`(全体应用共享:色深、字体、解码器等);
 - `src/lv_conf_self.h` 是应用级覆盖层,经 `apps/lv_conf.h` 末尾的
   `#include "lv_conf_self.h"` 生效;
-- 若你的应用与其它应用 `lv_conf_self.h` 内容不同,构建设统会自动为它单独分组
+- 若你的应用与其它应用 `lv_conf_self.h` 内容不同,构建系统会自动为它单独分组
   一个共享 core 库，无需干预；
 - 尽量**不要**改动 `lv_conf_self.h`——与其他应用保持一致可共用同一个
-  `libpgs_core_<配置标识>.so.<版本>`。清单中的精确依赖版本应与选用的源码或归档库匹配，详见[库分组机制](architecture.md#core-库分组机制)。
+  `libpgs_core_<配置标识>.so.<版本>`。开发时按 [APP-03 和 AI-02](../apps/AGENTS.md) 为应用当前版本追加一次 `-dev`。只改应用不要更改核心依赖，改动核心时才同步标记核心版本及目标应用的依赖。清单中的精确依赖版本应与选用的源码或归档库匹配，详见[库分组机制](architecture.md#core-库分组机制)。
