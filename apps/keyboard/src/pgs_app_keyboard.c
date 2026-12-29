@@ -22,6 +22,9 @@ char keyboard_path_buffer[PATH_MAX];
 
 struct pgs_app_keyboard keyboard_inst;
 
+static keyboard_needs_t needs;
+static bool subscribed;
+
 static void reset_widgets(void);
 
 static void key_event_cb(lv_event_t * event)
@@ -200,12 +203,12 @@ lv_obj_t * pgs_app_keyboard_init(lv_obj_t * obj, lv_group_t * group, void (*key_
 
     reset_widgets();
     const struct pgs_app_keyboard * w = &keyboard_inst;
-    keyboard_feed_start((keyboard_needs_t){
-        .battery = w->bat != NULL,
-        .keys    = w->keyroll || w->keyanim,
-        .state   = w->macro || w->layer || w->capslock || w->numlock || w->wpmlabel || w->usb || w->scr || w->ble1 ||
-                 w->ble2 || w->ble3 || w->g24,
-    });
+    needs                             = (keyboard_needs_t){.battery = w->bat != NULL, .keys = w->keyroll || w->keyanim};
+    if(w->macro) needs.indicators |= KEYBOARD_MACRO;
+    if(w->layer) needs.indicators |= KEYBOARD_LAYER;
+    if(w->capslock || w->numlock) needs.indicators |= KEYBOARD_LOCKS;
+    if(w->usb || w->scr || w->ble1 || w->ble2 || w->ble3 || w->g24) needs.indicators |= KEYBOARD_OUTPUT;
+    if(w->wpmlabel) needs.indicators |= KEYBOARD_WPM;
     return ui_container;
 }
 
@@ -234,48 +237,62 @@ static void reset_widgets(void)
     pgs_widgets_keyanim_reset(keyboard_inst.keyanim);
 }
 
-static void apply_state(unsigned cmd, const uint8_t * data)
-{
-    switch(cmd) {
-        case id_scr_get_macro:
-            pgs_widgets_macro_set_state(
-                keyboard_inst.macro, data[0] < PGS_WIDGETS_MACRO_STATE_MAX ? data[0] : PGS_WIDGETS_MACRO_STATE_UNKNOWN,
-                data[1] == 1, data[2] == 1);
-            break;
-        case id_scr_get_layer: pgs_widgets_layer_set_current(keyboard_inst.layer, data[0] < 8 ? data[0] : 0xff); break;
-        case id_scr_get_led:
-            pgs_widgets_capslock_set_state(keyboard_inst.capslock, (data[0] & 2) != 0);
-            pgs_widgets_numlock_set_state(keyboard_inst.numlock, (data[0] & 1) != 0);
-            break;
-        case id_scr_get_output: {
-            struct pgs_widgets_output * outputs[] = {keyboard_inst.usb,  keyboard_inst.scr,  keyboard_inst.ble1,
-                                                     keyboard_inst.ble2, keyboard_inst.ble3, keyboard_inst.g24};
-            for(unsigned i = 0; i < 6; i++) {
-                unsigned state = data[i + 2];
-                pgs_widgets_output_set_state(
-                    outputs[i], state < PGS_WIDGETS_OUTPUT_STATE_MAX ? state : PGS_WIDGETS_OUTPUT_STATE_UNKNOWN,
-                    data[0] < PGS_WIDGETS_OUTPUT_MODE_MAX && data[1] == PGS_WIDGETS_OUTPUT_TARGET_USB + i);
-            }
-            break;
-        }
-        case id_scr_get_bat: pgs_widgets_bat_set_state(keyboard_inst.bat, data[0], data[1]); break;
-        case id_scr_get_wpm: pgs_widgets_wpmlabel_set_wpm(keyboard_inst.wpmlabel, data[0]); break;
-    }
-}
-
 void pgs_app_keyboard_update(void)
 {
-    keyboard_batch_t batch;
-    keyboard_feed_take(&batch);
-    if(batch.reset) reset_widgets();
-    for(unsigned i = 0; i < 6; i++)
-        if(batch.updated & (1u << i)) apply_state(id_scr_get_macro + i, batch.fields[i]);
-    for(unsigned i = 0; i < batch.count; i++) {
+    /* Subscribe only after startup, and retire private input before a
+     * background theme can accumulate events for the next foreground. */
+    if(!pgs_get_lvgl_foreground()) {
+        if(subscribed) {
+            keyboard_feed_stop();
+            reset_widgets();
+            subscribed = false;
+        }
+        return;
+    }
+    if(!subscribed) {
+        if(!needs.battery && !needs.keys && !needs.indicators) return;
+        static uint32_t last_failure;
+        if(last_failure && lv_tick_elaps(last_failure) < 1000) return;
+        if(!keyboard_feed_start(needs)) {
+            last_failure = lv_tick_get();
+            return;
+        }
+        last_failure = 0;
+        subscribed   = true;
+    }
+
+    keyboard_frame_t frame;
+    keyboard_feed_take(&frame);
+    if(frame.reset) reset_widgets();
+    if(frame.updated & KEYBOARD_MACRO)
+        pgs_widgets_macro_set_state(keyboard_inst.macro,
+                                    frame.macro < PGS_WIDGETS_MACRO_STATE_MAX ? frame.macro
+                                                                              : PGS_WIDGETS_MACRO_STATE_UNKNOWN,
+                                    frame.slot1, frame.slot2);
+    if(frame.updated & KEYBOARD_LAYER)
+        pgs_widgets_layer_set_current(keyboard_inst.layer, frame.layer < 8 ? frame.layer : 0xff);
+    if(frame.updated & KEYBOARD_LOCKS) {
+        pgs_widgets_capslock_set_state(keyboard_inst.capslock, frame.caps_lock);
+        pgs_widgets_numlock_set_state(keyboard_inst.numlock, frame.num_lock);
+    }
+    if(frame.updated & KEYBOARD_OUTPUT) {
+        struct pgs_widgets_output * outputs[] = {keyboard_inst.usb,  keyboard_inst.scr,  keyboard_inst.ble1,
+                                                 keyboard_inst.ble2, keyboard_inst.ble3, keyboard_inst.g24};
+        for(unsigned i = 0; i < sizeof(outputs) / sizeof(outputs[0]); i++) {
+            unsigned state = frame.outputs[i];
+            pgs_widgets_output_set_state(
+                outputs[i], state < PGS_WIDGETS_OUTPUT_STATE_MAX ? state : PGS_WIDGETS_OUTPUT_STATE_UNKNOWN,
+                frame.mode < PGS_WIDGETS_OUTPUT_MODE_MAX && frame.target == PGS_WIDGETS_OUTPUT_TARGET_USB + i);
+        }
+    }
+    if(frame.updated & KEYBOARD_BATTERY) pgs_widgets_bat_set_state(keyboard_inst.bat, frame.charge, frame.level);
+    if(frame.updated & KEYBOARD_WPM) pgs_widgets_wpmlabel_set_wpm(keyboard_inst.wpmlabel, frame.wpm);
+    for(unsigned i = 0; i < frame.count; i++) {
         if(keyboard_inst.keyroll && keyboard_inst.keyroll->_keyroll->enable)
             pgs_widgets_keyroll_push(
-                keyboard_inst.keyroll, batch.keys[i],
+                keyboard_inst.keyroll, frame.keys[i],
                 keycap_color_random_with_coloration(keyboard_inst.keyroll->_keyroll->coloration)->index);
         if(keyboard_inst.keyanim && keyboard_inst.keyanim->_keyanim->enable)
-            pgs_widgets_keyanim_push(keyboard_inst.keyanim, batch.keys[i]);
+            pgs_widgets_keyanim_push(keyboard_inst.keyanim, frame.keys[i]);
     }
 }

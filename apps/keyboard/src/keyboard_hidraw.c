@@ -1,15 +1,16 @@
 #include "keyboard_hidraw.h"
 
 #if defined(PC_SIM) && PC_SIM
-void keyboard_feed_start(keyboard_needs_t needs)
+bool keyboard_feed_start(keyboard_needs_t needs)
 {
     (void)needs;
+    return true;
 }
 void keyboard_feed_stop(void)
 {}
-void keyboard_feed_take(keyboard_batch_t * batch)
+void keyboard_feed_take(keyboard_frame_t * frame)
 {
-    *batch = (keyboard_batch_t){0};
+    *frame = (keyboard_frame_t){0};
 }
 #else
 #include "backend/common/uart_hid.h"
@@ -35,12 +36,13 @@ typedef struct
     uint8_t charge, level;
 } reader_t;
 
-void keyboard_feed_take(keyboard_batch_t * batch)
+void keyboard_feed_take(keyboard_frame_t * frame)
 {
     g_mutex_lock(&lock);
-    *batch  = pending;
-    pending = (keyboard_batch_t){0};
+    keyboard_batch_t batch = pending;
+    pending                = (keyboard_batch_t){0};
     g_mutex_unlock(&lock);
+    keyboard_batch_export(&batch, frame);
 }
 
 /* Drop the kernel queue too: reports carry no service generation. */
@@ -58,8 +60,10 @@ static void invalidate(reader_t * r)
 static void receive(const reader_t * r, const uint8_t * report, size_t size)
 {
     const keyboard_reports_t * caps = &r->device.reports;
-    if(!((r->needs.keys && caps->monitor_input && escreen_monitor(report, size)) ||
-         (r->state_input && escreen_status(report, size))))
+    if(escreen_monitor(report, size)) {
+        if(!r->needs.keys || !caps->monitor_input) return;
+    } else if(!r->state_input || !escreen_status(report, size) ||
+              !(keyboard_indicator(report[1]) & r->needs.indicators))
         return;
     g_mutex_lock(&lock);
     keyboard_batch_receive(&pending, report, size);
@@ -71,13 +75,12 @@ static void battery(reader_t * r, const pgs_keyboard_t * k)
     uint8_t charge = k && k->has_level && !strcmp(k->sample, "Fresh") ? k->charge : PGS_CHARGE_UNKNOWN;
     uint8_t level  = charge ? k->level : 0;
     if(charge == r->charge && level == r->level) return;
-    r->charge  = charge;
-    r->level   = level;
-    unsigned i = id_scr_get_bat - id_scr_get_macro;
+    r->charge = charge;
+    r->level  = level;
     g_mutex_lock(&lock);
-    pending.fields[i][0] = charge;
-    pending.fields[i][1] = level;
-    pending.updated |= 1u << i;
+    pending.charge = charge;
+    pending.level  = level;
+    pending.updated |= KEYBOARD_BATTERY;
     g_mutex_unlock(&lock);
 }
 
@@ -104,7 +107,8 @@ static void discover(reader_t * r, const pgs_keyboard_t * k, gint64 now)
     if(r->online && (!strcmp(k->link, "Ambiguous") ||
                      (*k->port && (strcmp(info.port, k->port) || strcmp(info.instance, k->instance)))))
         return;
-    r->state_input = r->needs.state && info.reports.query_v1 && (!r->online || !k->has_protocol || k->protocol == 1);
+    r->state_input =
+        r->needs.indicators && info.reports.query_v1 && (!r->online || !k->has_protocol || k->protocol == 1);
     if(r->state_input || (r->needs.keys && info.reports.monitor_input)) r->fd = uart_hid_open(&info, false);
 }
 
@@ -125,7 +129,7 @@ static void subscribe(reader_t * r, pgs_settings_t * client, pgs_snapshot_t * sn
     }
 
     bool ready = online && !strcmp(k->link, "Ready");
-    if(r->needs.keys || r->needs.state) {
+    if(r->needs.keys || r->needs.indicators) {
         if(now >= r->scan) discover(r, k, now);
         ready = ready && r->device.state == KBD_ENUMERATED && !strcmp(r->device.port, k->port) &&
                 !strcmp(r->device.instance, k->instance);
@@ -137,7 +141,7 @@ static void subscribe(reader_t * r, pgs_settings_t * client, pgs_snapshot_t * sn
      * Never ask for that group before the private read queue exists. */
     if(r->state_input && r->fd >= 0)
         pgs_settings_keyboard_refresh(client, snapshot, PGS_KBD_THEME);
-    else if(r->needs.battery && !r->needs.state)
+    else if(r->needs.battery && !r->needs.indicators)
         pgs_settings_keyboard_refresh(client, snapshot, PGS_KBD_BATTERY);
     else
         return;
@@ -147,7 +151,7 @@ static void subscribe(reader_t * r, pgs_settings_t * client, pgs_snapshot_t * sn
 static gpointer reader(gpointer data)
 {
     reader_t * r                         = data;
-    pgs_settings_t * client              = r->needs.battery || r->needs.state ? pgs_settings_open() : NULL;
+    pgs_settings_t * client              = r->needs.battery || r->needs.indicators ? pgs_settings_open() : NULL;
     g_autofree pgs_snapshot_t * snapshot = g_new0(pgs_snapshot_t, 1);
     gint64 refresh                       = 0;
     for(;;) {
@@ -198,20 +202,21 @@ void keyboard_feed_stop(void)
     pending = (keyboard_batch_t){0};
 }
 
-void keyboard_feed_start(keyboard_needs_t needs)
+bool keyboard_feed_start(keyboard_needs_t needs)
 {
     static reader_t session;
     static bool registered;
-    if(thread || !(needs.keys || needs.state || needs.battery)) return;
+    if(thread || !(needs.keys || needs.indicators || needs.battery)) return true;
     quit_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-    if(quit_fd < 0) return;
+    if(quit_fd < 0) return false;
     session = (reader_t){.needs = needs, .fd = -1};
     thread  = g_thread_try_new("theme-reader", reader, &session, NULL);
     if(!thread) {
         close(quit_fd);
         quit_fd = -1;
-        return;
+        return false;
     }
     if(!registered) registered = atexit(keyboard_feed_stop) == 0;
+    return true;
 }
 #endif
