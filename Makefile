@@ -7,7 +7,7 @@
 #  install.
 #
 #  Targets:
-#     make                     configure + build ALL apps (default)
+#     make                     configure + build the default release apps
 #     make <app>               build a single app, e.g. `make nes`,
 #                              `make menu` (configures only that app)
 #     make install             build, then install into DESTDIR (or /)
@@ -24,7 +24,8 @@
 #     DESTDIR                install staging root        (used by `make install`)
 #     BUILD_DIR              build directory             (default: build)
 #     CMAKE                  cmake executable            (default: cmake)
-#     PGS_APPS               space-separated app subset  (default: all)
+#     PGS_APPS               space-separated app subset (non-firmware builds)
+#     PGS_PREINSTALL         ON: select firmware apps from preinstall.json
 #     PGS_CORE_ARCHIVE       root of previously released pgs_core/<version>/ libraries
 #     PGS_JOBS               parallel build jobs         (default: physical cores)
 #
@@ -64,10 +65,8 @@ ifneq ($(strip $(PGS_JOBS)),0)
   endif
 endif
 
-# Known applications; `make <app>` is sugar for building just one of them.
-# benchmark/template are optional extras (not in the default PGS_APPS build).
-APPS         := menu helloworld keyboard setting flappybird sushi nes \
-                benchmark template
+# Discover single-app shortcuts only; never preinstall an app just because it exists.
+APPS         := $(notdir $(patsubst %/base/info.json,%,$(wildcard apps/*/base/info.json)))
 
 # Enable cross-compile mode automatically when a target staging dir is given.
 ifneq ($(STAGING_DIR),)
@@ -79,6 +78,7 @@ endif
 CMAKE_ARGS   := -DCMAKE_INSTALL_PREFIX=$(PREFIX) \
                 -DCMAKE_C_COMPILER=$(CC) \
                 -DSTAGING_DIR="$(STAGING_DIR)" \
+                -DPGS_PREINSTALL:BOOL=$(or $(PGS_PREINSTALL),OFF) \
                 -DPGS_BUILD_SETTINGSD:BOOL=$(or $(PGS_BUILD_SETTINGSD),OFF) \
                 -DPGS_SETTING_BACKEND_DIR:PATH="$(if $(PGS_SETTING_BACKEND_DIR),$(abspath $(PGS_SETTING_BACKEND_DIR)))" \
                 $(if $(PGS_APPS),-DPGS_APPS="$(PGS_APPS)",-UPGS_APPS) \
@@ -101,9 +101,11 @@ all: build pgs-size
 # toolchain, staging, prefix and cross mode.
 STAMP_FILE  := $(BUILD_DIR)/.pgs-configure.stamp
 STAMP_INPUT := $(CMAKE_ARGS) $(CMAKE) Makefile
-
+# Firmware builds resolve the checklist on every configure. CMake still
+# handles incremental compilation of the selected targets.
 configure:
-	@set -e; if [ ! -f $(STAMP_FILE) ] || [ "$$(cat $(STAMP_FILE) 2>/dev/null)" != '$(STAMP_INPUT)' ]; then \
+	@set -e; if [ "$(PGS_PREINSTALL)" = ON ] || [ ! -f "$(BUILD_DIR)/CMakeCache.txt" ] || \
+	    [ "$$(cat $(STAMP_FILE) 2>/dev/null)" != '$(STAMP_INPUT)' ]; then \
 		mkdir -p $(BUILD_DIR); \
 		( cd $(BUILD_DIR) && $(CMAKE) $(CURDIR) $(CMAKE_ARGS) ); \
 		printf '%s\n' '$(STAMP_INPUT)' > "$(STAMP_FILE)"; \
