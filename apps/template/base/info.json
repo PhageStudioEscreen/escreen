@@ -8,8 +8,8 @@
     "en": "Starter project for EScreen apps.",
     "zh-cn": "EScreen 应用开发示例。"
   },
-  "index": 0,
-  "author": "egahp",
+  "index": 99,
+  "author": "Egahp",
   "version": "0.1.0",
   "package": "com.pgsapp.template.service",
   "dependencies": {
