@@ -55,9 +55,11 @@ def configure():
     apps = [t for t in targets if t["type"] == "EXECUTABLE" and t["name"].startswith("pgs_")]
     if not apps:
         sys.exit("CMake did not configure any default apps")
-    services = [t for t in targets if t["name"] == "pgs-settingsd" and t["type"] == "EXECUTABLE"]
-    if len(services) != 1:
-        sys.exit("Missing settings service target")
+    required = {"pgs-settingsd", "pgs-session"}
+    services = [t for t in targets if t["name"] in required and t["type"] == "EXECUTABLE"]
+    missing = required - {t["name"] for t in services}
+    if missing:
+        sys.exit("Missing service targets: " + ", ".join(sorted(missing)))
     return libs, apps, services
 
 
@@ -112,12 +114,12 @@ def main():
     report("Buildroot config SHA-256: " + os.getenv("ESCREEN_BR_CONFIG_SHA256", "unavailable"))
     compile_all(libs + apps + services)
     run(cmake, "--install", build, "--strip", env=dict(os.environ, DESTDIR=str(stage)))
-    daemon = stage / "usr/sbin/pgs-settingsd"
+    daemons = [stage / "usr/sbin" / t["name"] for t in services]
     for path in ("etc/pgs/defaults.json", "etc/pgs/hardware.json", "etc/dbus-1/system.d/com.pgs.Settings1.conf",
                  "etc/init.d/S31pgs-settingsd"):
         if not (stage / path).is_file():
             sys.exit(f"Missing settings component: {path}")
-    binaries = [daemon]
+    binaries = list(daemons)
     hardware = json.loads((stage / "etc/pgs/hardware.json").read_text())
     if hardware.get("keyboard") != {"version": 1, "allow_queries": True}:
         sys.exit("Release image lacks the keyboard query policy")
@@ -134,8 +136,8 @@ def main():
             sys.exit(f"Wrong architecture or no GIO: {binary}")
         if b"PGS_TEST_" in binary.read_bytes():
             sys.exit(f"Test hooks in release settings component: {binary}")
-        if binary == daemon and ("libcjson.so" not in elf or any(x in elf for x in ("libpgs_core", "libdrm", "liblvgl"))):
-            sys.exit("Unexpected daemon dependencies")
+        if binary in daemons and ("libcjson.so" not in elf or any(x in elf for x in ("libpgs_core", "libdrm", "liblvgl"))):
+            sys.exit(f"Unexpected daemon dependencies: {binary}")
     names = [t["name"].removeprefix("pgs_") for t in apps]
     if set(names) != {p.name for p in (stage / "usr/lib/pgs/apps").iterdir()}:
         sys.exit("Installed app set differs from CMake defaults")
