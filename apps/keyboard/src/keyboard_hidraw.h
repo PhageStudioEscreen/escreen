@@ -1,4 +1,5 @@
 #pragma once
+/* Historical include path. The adapter projects typed service data only. */
 #include "keyboard_feed.h"
 #include "pgs_settings.h"
 
