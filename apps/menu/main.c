@@ -8,6 +8,7 @@
 
 #include "pgs_modules.h"
 #include "pgs_utils.h"
+#include "pgs_foreground.h"
 #include "pgs_transition.h"
 #include "pgs_preview.h"
 #include "menu.h"
@@ -97,6 +98,7 @@ int main(void)
 
 #if !defined(PC_SIM) || !PC_SIM
     menu_launch_init();
+    pgs_foreground_ready();
 #endif
     while(1) {
 #if !defined(PC_SIM) || !PC_SIM
