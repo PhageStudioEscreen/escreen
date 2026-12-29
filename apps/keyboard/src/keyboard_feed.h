@@ -1,23 +1,38 @@
 #pragma once
-#include "pgs_escreen_reports.h"
+#include <stdbool.h>
+#include <stdint.h>
 
-/* Subscribe to what the constructed widgets actually use. Battery is
- * service telemetry; keys and theme state need private input reports. */
+/* Subscribe only to what the constructed widgets actually use. */
 typedef struct
 {
-    bool battery, keys, state;
+    bool battery, keys;
+    unsigned indicators;
 } keyboard_needs_t;
 
-/* State fields coalesce by command. The local-only animation queue drops
- * whole events on overflow; no report can desynchronise the next one. */
+/* The view only sees the latest value per indicator, not report IDs.
+ * A reset takes effect before any values in the same frame. */
+enum {
+    KEYBOARD_MACRO   = 1u << 0,
+    KEYBOARD_LAYER   = 1u << 1,
+    KEYBOARD_LOCKS   = 1u << 2,
+    KEYBOARD_OUTPUT  = 1u << 3,
+    KEYBOARD_BATTERY = 1u << 4,
+    KEYBOARD_WPM     = 1u << 5
+};
+
+enum { KEYBOARD_KEY_CAPACITY = 64 };
+
 typedef struct
 {
     bool reset;
-    uint8_t updated, fields[6][8];
-    uint8_t keys[64];
+    unsigned updated;
+    uint8_t macro, layer, wpm, charge, level;
+    bool slot1, slot2, caps_lock, num_lock;
+    uint8_t mode, target, outputs[6];
+    uint8_t keys[KEYBOARD_KEY_CAPACITY];
     unsigned count;
-} keyboard_batch_t;
+} keyboard_frame_t;
 
-void keyboard_feed_start(keyboard_needs_t needs);
+bool keyboard_feed_start(keyboard_needs_t needs);
 void keyboard_feed_stop(void);
-void keyboard_feed_take(keyboard_batch_t * batch);
+void keyboard_feed_take(keyboard_frame_t * frame);
