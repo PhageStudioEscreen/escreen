@@ -11,6 +11,7 @@
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -70,6 +71,12 @@ static int owner(const char * name)
             if(!strcmp(arg, "-iwlan0") || (!strcmp(arg, "-i") && i < size && !strcmp(cmd + i, "wlan0"))) matched = true;
         }
         if(!matched) continue;
+        /* The new image tags both boot and interactive leases. A developer's
+         * manually started client on the same link must not be signalled. */
+        if(!strcmp(name, "udhcpc") && access("/usr/libexec/pgs/dhcp", X_OK) == 0 &&
+           !same_argument(cmd, size, "/run/pgs-wlan0-dhcp.pid") &&
+           !same_argument(cmd, size, "/run/pgs-wlan0-setting.pid"))
+            return -1;
         g_autofree char * exe      = g_build_filename("/proc", entry, "exe", NULL);
         g_autofree char * expected = g_build_filename("/sbin", name, NULL);
         struct stat actual, binary;
@@ -187,7 +194,7 @@ void wlan_link_read(const wlan_link_t * link, ipv4_values_t values)
 
 /* Follow the SDK's per-interface DNS convention, keeping other links'
  * entries intact. Replace the temporary resolver atomically. */
-static bool dns_update(const char * dns)
+static bool dns_update_locked(const char * dns)
 {
     int fd = resolver(O_RDONLY | O_CREAT);
     if(fd < 0) return false;
@@ -204,6 +211,41 @@ static bool dns_update(const char * dns)
     return !strcmp(data, next->str) || g_file_set_contents("/tmp/resolv.conf", next->str, next->len, NULL);
 }
 
+/* Boot association and DHCP renewals can race a manual connection. The
+ * locks live in /run; old firmware without the startup hook still works. */
+static int network_lock(const char * path)
+{
+    int fd = open(path, O_CREAT | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if(fd < 0) return -1;
+    gint64 until = g_get_monotonic_time() + 2 * G_USEC_PER_SEC;
+    while(flock(fd, LOCK_EX | LOCK_NB)) {
+        if(errno != EWOULDBLOCK || g_get_monotonic_time() >= until) {
+            close(fd);
+            return -1;
+        }
+        g_usleep(20000);
+    }
+    return fd;
+}
+
+static bool dns_update(const char * dns)
+{
+    int fd = network_lock("/run/pgs-resolver.lock");
+    if(fd < 0) return false;
+    bool ok = dns_update_locked(dns);
+    close(fd);
+    return ok;
+}
+
+static bool claim_address(void)
+{
+    int fd = network_lock("/run/pgs-wlan0.lock");
+    if(fd < 0) return false;
+    bool ok = !unlink("/run/pgs-wlan0.auto") || errno == ENOENT;
+    close(fd);
+    return ok;
+}
+
 static void cidr(const ipv4_values_t v, char address[24])
 {
     struct in_addr mask = {0};
@@ -213,7 +255,7 @@ static void cidr(const ipv4_values_t v, char address[24])
 
 bool wlan_link_clear(const wlan_link_t * link)
 {
-    if(!wlan_link_present(link) || !stop_lease()) return false;
+    if(!wlan_link_present(link) || !claim_address() || !stop_lease()) return false;
     ipv4_values_t old;
     wlan_link_read(link, old);
     if(*old[IP_ROUTER] &&
@@ -248,7 +290,10 @@ const char * wlan_link_configure(const wlan_link_t * link, const wifi_ip_config_
             return "静态 IP 应用失败";
         }
     } else {
-        if(!run(link, (char *[]){"/sbin/udhcpc", "-i", "wlan0", "-n", "-t", "4", "-T", "2", NULL}, true))
+        if(!run(link,
+                (char *[]){"/sbin/udhcpc", "-i", "wlan0", "-p", "/run/pgs-wlan0-setting.pid", "-n", "-t", "4", "-T",
+                           "2", NULL},
+                true))
             return "无法启动 DHCP";
     }
     gint64 until = g_get_monotonic_time() + (ip->manual ? 1 : 10) * G_USEC_PER_SEC;
