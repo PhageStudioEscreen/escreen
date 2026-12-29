@@ -11,11 +11,14 @@ void ui_pairs_create(ui_pairs_t * rows, int disabled)
             lv_obj_t * line = ui_box(panel, 0, i * 41, 402, 41, 0, PANEL);
             rows->line[row] = line;
             if(i) rows->divider[group] = ui_box(line, 13, 0, 376, 1, 0, 0x303136);
-            rows->focus[row] = ui_radio_focus(line, 10);
-            if(row != disabled)
-                ui_clickable(line, ui_click_item, row);
-            else
-                lv_obj_set_style_opa(line, LV_OPA_40, 0);
+            rows->focus[row] = NULL;
+            if(disabled != UI_PAIRS_READONLY) {
+                rows->focus[row] = ui_radio_focus(line, 10);
+                if(row != disabled)
+                    ui_clickable(line, ui_click_item, row);
+                else
+                    lv_obj_set_style_opa(line, LV_OPA_40, 0);
+            }
             ui_text_at(line, settings_item(m, row).label, base_font_16, WHITE, LV_ALIGN_LEFT_MID, 14, 0);
         }
     }
@@ -23,6 +26,7 @@ void ui_pairs_create(ui_pairs_t * rows, int disabled)
 
 void ui_pairs_focus(const ui_pairs_t * rows, int focus)
 {
+    if(!rows->focus[0]) return;
     for(int row = 0; row < TILE_COUNT; row++) lv_obj_update_flag(rows->focus[row], LV_OBJ_FLAG_HIDDEN, row != focus);
     for(int group = 0; group < 2; group++)
         lv_obj_update_flag(rows->divider[group], LV_OBJ_FLAG_HIDDEN, group == focus / 2);

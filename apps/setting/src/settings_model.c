@@ -1,10 +1,13 @@
 #include "settings_model.h"
+#include "menus/more/storage/storage.h"
 
 #include <stdio.h>
+#include <string.h>
 
 void settings_init_with_backend(settings_model_t * m, const settings_backend_t * backend)
 {
-    *m = (settings_model_t){.backend = backend};
+    memset(m, 0, sizeof(*m));
+    m->backend = backend;
     backend->load(&m->data);
     for(int i = PAGE_HOME + 1; i < PAGE_COUNT; i++) {
         const settings_controller_t * controller = settings_pages[i]->controller;
@@ -54,7 +57,10 @@ void settings_readonly(settings_item_t * item, const char * text)
 settings_item_t settings_item(const settings_model_t * m, int index)
 {
     const settings_page_def_t * page = settings_pages[m->page];
-    settings_item_t item             = *page->items[index];
+    if(!page || index < 0 || index >= TILE_COUNT) return (settings_item_t){0};
+    if(page->controller && page->controller->item) return page->controller->item(m, index);
+    if(!page->items[index]) return (settings_item_t){0};
+    settings_item_t item = *page->items[index];
     if(item.kind == ITEM_LINK) item.label = settings_pages[item.target]->title;
     if((item.kind == ITEM_LINK || item.kind == ITEM_INFO) && item.key != KEY_NONE)
         item.options[0] = settings_text(m, item.key);
@@ -71,7 +77,20 @@ const char * settings_percent(unsigned value, char scratch[16])
 const char * settings_value(const settings_model_t * m, int index, char scratch[16])
 {
     settings_item_t item = settings_item(m, index);
-    unsigned value       = settings_number(m, item.key);
+    if(item.key == KEY_BATTERY_LEVEL) return battery_level_text(m, scratch);
+    if(item.key == KEY_BATTERY_CHARGING) return battery_charge_text(m);
+    if(item.key == KEY_MORE_STORAGE) {
+        const storage_partition_t * user = &m->data.partitions[PARTITION_USER];
+        if(storage_usage_percent(user) < 0) return "--";
+        storage_capacity_text(scratch, user->used_mib);
+        return scratch;
+    }
+    if(item.key == KEY_STORAGE_SYSTEM || item.key == KEY_STORAGE_USER) {
+        int partition = item.key == KEY_STORAGE_SYSTEM ? PARTITION_SYSTEM : PARTITION_USER;
+        int usage     = storage_usage_percent(&m->data.partitions[partition]);
+        return usage < 0 ? "--" : settings_percent(usage, scratch);
+    }
+    unsigned value = settings_number(m, item.key);
     switch(item.kind) {
         case ITEM_LEVEL: return settings_percent(settings_clamp_level(&item, value), scratch);
         case ITEM_TOGGLE: return value ? "开启" : "关闭";
@@ -95,7 +114,8 @@ bool settings_select(settings_model_t * m, int index)
     } else if(settings_pages[m->page]->controller) {
         return settings_pages[m->page]->controller->select(m, index);
     } else {
-        if(index >= TILE_COUNT) return false;
+        const settings_page_def_t * page = settings_pages[m->page];
+        if(index >= TILE_COUNT || !page->items[index] || (page->list_rows && index >= page->list_rows)) return false;
         if(index != m->tile) m->editing = false;
         m->tile = index;
     }
@@ -136,20 +156,44 @@ bool settings_tick(settings_model_t * m, uint32_t elapsed_ms)
     return controller && controller->tick ? controller->tick(m, elapsed_ms) : changed;
 }
 
+static void open_page(settings_model_t * m, settings_page_t page)
+{
+    m->page = page;
+    m->tile = 0;
+    if((page == PAGE_MORE || page == PAGE_STORAGE) && m->backend->read_partitions)
+        m->backend->read_partitions(m->data.partitions);
+    const settings_controller_t * controller = settings_pages[page]->controller;
+    if(controller && controller->enter) controller->enter(m);
+}
+
+static void leave_page(settings_model_t * m)
+{
+    settings_page_t category = settings_home[m->home];
+    if(m->page == category)
+        m->page = PAGE_HOME;
+    else {
+        m->page = category;
+        m->tile = m->parent_tile;
+    }
+}
+
 bool settings_input(settings_model_t * m, settings_key_t key)
 {
     m->write_failed                          = false;
     bool home                                = m->page == PAGE_HOME;
     const settings_controller_t * controller = home ? NULL : settings_pages[m->page]->controller;
     if(controller) {
-        if(!controller->input(m, key)) m->page = PAGE_HOME;
+        if(!controller->input(m, key)) leave_page(m);
         return true;
     }
     if(key == NAV_SCAN) return true;
     int * cursor             = home ? &m->home : &m->tile;
     settings_page_t category = settings_home[m->home];
+    int rows                 = home ? 0 : settings_pages[m->page]->list_rows;
     if(m->editing) {
         edit_input(m, key);
+    } else if(rows && (key == NAV_UP || key == NAV_DOWN || key == NAV_LEFT || key == NAV_RIGHT)) {
+        *cursor = settings_cycle(*cursor, rows, key == NAV_UP || key == NAV_LEFT ? -1 : 1);
     } else if(key == NAV_UP || key == NAV_DOWN) {
         int columns = home ? HOME_COLUMNS : 2;
         *cursor += *cursor < columns ? columns : -columns;
@@ -158,24 +202,15 @@ bool settings_input(settings_model_t * m, settings_key_t key)
         *cursor = settings_cycle(*cursor, home ? HOME_COUNT : TILE_COUNT, key == NAV_LEFT ? -1 : 1);
     } else if(key == NAV_BACK || (!home && settings_item(m, m->tile).kind == ITEM_INFO)) {
         if(home) return false;
-        if(m->page == category)
-            m->page = PAGE_HOME;
-        else {
-            m->page = category;
-            m->tile = m->parent_tile;
-        }
+        leave_page(m);
     } else if(home) {
-        m->page    = category;
-        m->tile    = 0;
-        controller = settings_pages[category]->controller;
-        if(controller) controller->enter(m);
+        open_page(m, category);
     } else {
         settings_item_t item = settings_item(m, m->tile);
         uint8_t value        = settings_number(m, item.key);
         if(item.kind == ITEM_LINK) {
             m->parent_tile = m->tile;
-            m->page        = item.target;
-            m->tile        = 0;
+            open_page(m, item.target);
         } else if(item.kind == ITEM_TOGGLE) {
             m->write_failed = !m->backend->write(&m->data, item.key, !value);
         } else {

@@ -31,6 +31,66 @@ static bool source_id(const char * id)
     return token(id, 65, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") && id[0] != '-';
 }
 
+/* Match the packager's numeric x.y.z ordering (e.g. 0.1.10 > 0.1.2).
+ * After an exchange the backup contains the newer build, not a downgrade. */
+static bool older_version(const char * previous, const char * current)
+{
+    int order = 0;
+    for(int i = 0; i < 3; i++) {
+        size_t a = strspn(previous, "0123456789"), b = strspn(current, "0123456789");
+        char delim = i == 2 ? '\0' : '.';
+        if(!a || !b || a > 9 || b > 9 || (a > 1 && *previous == '0') || (b > 1 && *current == '0') ||
+           previous[a] != delim || current[b] != delim)
+            return false;
+        if(!order) order = a == b ? memcmp(previous, current, a) : (a < b ? -1 : 1);
+        previous += a + 1;
+        current += b + 1;
+    }
+    return order < 0;
+}
+
+static bool rollback_runtime(const char * share, const cJSON * info, char path[PGS_PATH_MAX])
+{
+    const cJSON * deps  = cJSON_GetObjectItemCaseSensitive(info, "dependencies");
+    const cJSON * core  = cJSON_GetObjectItemCaseSensitive(deps, "pgs_core");
+    const char *version = field(core, "version"), *name = field(core, "soname");
+    if(!*version || !*name || strchr(version, '/') || strchr(name, '/')) return false;
+    char slot[160];
+    int n = snprintf(slot, sizeof(slot), "libs/pgs_core/%s/%s", version, name);
+    struct stat st;
+    return n > 0 && (size_t)n < sizeof(slot) && pgs_path_join(path, share, slot) && !lstat(path, &st) &&
+           S_ISREG(st.st_mode) && !access(path, R_OK);
+}
+
+/* This is a display hint, not authorization. The package manager revalidates
+ * the complete bundle and its exact runtime under the installation lock. */
+static bool previous_bundle(const app_record_t * app, char version[33])
+{
+    char path[PGS_PATH_MAX], expected[128];
+    struct stat st;
+    int n = snprintf(path, sizeof(path), "%s/apps/.previous-%s", app->share, app->id);
+    if(n < 0 || (size_t)n + sizeof("/info.json") > sizeof(path) || lstat(path, &st) || !S_ISDIR(st.st_mode))
+        return false;
+    strcpy(path + n, "/info.json");
+    char * text = read_text_file(path);
+    if(!text) return false;
+    cJSON * info = cJSON_ParseWithOpts(text, NULL, true);
+    free(text);
+    if(!info) return false;
+    const char * target = field(info, "version");
+    snprintf(expected, sizeof(expected), "com.pgsapp.%s.service", app->id);
+    bool ok = (!cJSON_HasObjectItem(info, "id") || !strcmp(field(info, "id"), app->id)) &&
+              !strcmp(expected, field(info, "package")) && older_version(target, app->version);
+    snprintf(expected, sizeof(expected), "pgs_%s", app->id);
+    int len = snprintf(path + n, sizeof(path) - n, "/%s", expected);
+    ok = ok && !strcmp(expected, field(cJSON_GetObjectItemCaseSensitive(info, "paths"), "executable")) && len > 0 &&
+         (size_t)len < sizeof(path) - n && !lstat(path, &st) && S_ISREG(st.st_mode) && !access(path, X_OK);
+    ok = ok && rollback_runtime(app->share, info, path);
+    if(ok) strcpy(version, target);
+    cJSON_Delete(info);
+    return ok;
+}
+
 /* Unprivileged display hints, never an install plan. Both worker commands
  * re-check the pinned source, signed catalog and the exact approved digest. */
 static bool offer(app_catalog_t * catalog, const cJSON * item)
@@ -228,6 +288,11 @@ bool packages_load(app_catalog_t * catalog, const char * share)
 #endif
     catalog->root = strdup(root);
     if(!catalog->root) return false;
+    /* Offline installs have a rollback slot even without a cached catalog. */
+    for(int i = 0; i < catalog->count; i++) {
+        app_record_t * app = &catalog->items[i];
+        if(!app->source) previous_bundle(app, app->rollback_version);
+    }
     load_sources(catalog);
     cJSON * json = system_json(catalog, "/userdata/pgs/cache/updates.json");
     if(!json) return true;
@@ -256,6 +321,27 @@ bool packages_load(app_catalog_t * catalog, const char * share)
     return ok;
 }
 
+/* Pass the confirmed pair to the locked worker without changing the process
+ * environment or the command line understood by older device images. */
+static int spawn_rollback(pid_t * pid, char * argv[], const app_record_t * app)
+{
+    static const char prefix[] = "PGS_ROLLBACK_EXPECT=";
+    char pin[sizeof(prefix) + 101 + 2 * 33];
+    int len = snprintf(pin, sizeof(pin), "%s%s:%s:%s", prefix, app->id, app->version, app->rollback_version);
+    if(len < 0 || (size_t)len >= sizeof(pin)) return EINVAL;
+    size_t count = 0;
+    while(environ[count]) count++;
+    char ** env = calloc(count + 2, sizeof(*env));
+    if(!env) return ENOMEM;
+    size_t n = 0;
+    for(size_t i = 0; i < count; i++)
+        if(strncmp(environ[i], prefix, sizeof(prefix) - 1)) env[n++] = environ[i];
+    env[n] = pin;
+    int result = posix_spawn(pid, argv[0], NULL, NULL, argv, env);
+    free(env);
+    return result;
+}
+
 bool packages_start(app_catalog_t * catalog, package_job_t job, int index)
 {
     if(!catalog->root || catalog->child > 0) return false;
@@ -270,7 +356,22 @@ bool packages_start(app_catalog_t * catalog, package_job_t job, int index)
         argv[n++] = "--root";
         argv[n++] = catalog->root;
     }
-    if(job == PKG_REFRESH)
+    if(job == PKG_ROLLBACK) {
+        if(index < 0 || index >= catalog->count) return false;
+        app_record_t * app = &catalog->items[index];
+        if(app->available || app->removed || !*app->rollback_version) return false;
+        /* A concurrent install must not silently change the versions shown
+         * in the confirmation dialog. Recheck both before starting the worker. */
+        char path[PGS_PATH_MAX], version[33];
+        int len = snprintf(path, sizeof(path), "%s/apps/%s/info.json", app->share, app->id);
+        if(len < 0 || (size_t)len >= sizeof(path)) return false;
+        cJSON * live = snapshot(path);
+        bool match   = !strcmp(field(live, "version"), app->version);
+        cJSON_Delete(live);
+        if(!match || !previous_bundle(app, version) || strcmp(version, app->rollback_version)) return false;
+        argv[n++] = "rollback";
+        argv[n++] = app->id;
+    } else if(job == PKG_REFRESH)
         argv[n++] = "refresh";
     else if(job == PKG_CACHE_SCAN || job == PKG_CLEAN) {
         static char * categories[] = {"installed", "pending", "old", "unused", "all"};
@@ -339,7 +440,9 @@ bool packages_start(app_catalog_t * catalog, package_job_t job, int index)
         }
     }
     pid_t pid;
-    if(posix_spawn(&pid, tool, NULL, NULL, argv, environ)) return false;
+    int result = job == PKG_ROLLBACK ? spawn_rollback(&pid, argv, &catalog->items[index])
+                                     : posix_spawn(&pid, tool, NULL, NULL, argv, environ);
+    if(result) return false;
     catalog->worker = job;
     catalog->child  = pid;
     return true;

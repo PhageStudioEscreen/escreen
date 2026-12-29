@@ -184,13 +184,17 @@ class Packages:
             sync_dir(self.apps)
             sync_dir(self.services)
 
-    def rollback(self, app):
-        require(self.installed(app), "not installed")
+    def rollback(self, app, *, expected=None):
+        current = self.installed(app)
+        require(current, "not installed")
         previous = self.apps / (".previous-" + app)
         require(previous.is_dir() and not previous.is_symlink(), "no previous version")
         info = load(previous / "info.json", 65536)
         info.setdefault("id", app)  # First-generation bundles used the directory name.
         require(info["id"] == app, "wrong rollback package")
+        # The UI's preflight happens before this process takes the install lock.
+        if expected is not None:
+            require(expected == f"{app}:{current['version']}:{info['version']}", "rollback versions changed")
         check_bundle(previous, info, legacy_id=app)
         require(self.has_runtime(info["dependencies"]["pgs_core"]), "missing rollback dependency")
         self.register(app)

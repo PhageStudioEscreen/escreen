@@ -10,6 +10,7 @@ EScreen 是面向 **Rockchip RK3506** 的多进程嵌入式桌面，基于 Build
 | --- | --- |
 | 为 RK3506 编译应用或固件 | [RK3506 开发](#rk3506-开发)：将完整的配套 SDK 与本仓库放在同一级目录 |
 | 先看界面、调试交互 | [PC 模拟器](#pc-模拟器)：用 Linux 主机运行 SDL2 窗口，不需要 SDK 或开发板 |
+| 诊断键盘、查看电池或重启设备 | [设置使用指南](docs/settings.md)：对照截图操作，区分实板和模拟器行为 |
 | 给已有设备安装应用 | [安装与发布](#安装与发布)：使用签名软件源或离线安装包，不需要编译器 |
 
 ## 获取源码
@@ -119,7 +120,7 @@ make sim-web-detach PGS_APPS=setting
 make sim-status
 ```
 
-用本机浏览器打开输出的 noVNC 地址（默认 `http://<开发机地址>:6080/vnc.html`），用方向键、Enter 和 Esc 操作。修改代码后重新执行启动命令；结束时运行 `make sim-stop`。设置页默认使用模拟后端，不能代替实板硬件验证。
+用本机浏览器打开输出的 noVNC 地址（默认 `http://<开发机地址>:6080/vnc.html`），用方向键、Enter 和 Esc 操作。修改代码后重新执行启动命令；结束时运行 `make sim-stop`。模拟器不会重启主机，但重置设置、清除数据和包管理操作可实际改写测试目录。
 
 > **安全提示**：默认 VNC 无密码，网页连接未加密。仅在可信网络中使用，不要输入真实密码。端口、资源目录、键盘焦点和包管理测试环境见 [模拟器指南](sim/README.md)。
 
@@ -139,7 +140,7 @@ make sim-status
 
 | 官方仓库触发方式 | 执行内容 |
 | --- | --- |
-| 分支推送、PR 或手动运行 [CI Build](.github/workflows/cibuild.yml) | 自建 Runner 只读挂载 Buildroot 工具链，在全新检出中逐个编译默认库和应用，检查安装树并执行包管理回归测试 |
+| 分支推送、PR 或手动运行 [CI Build](.github/workflows/cibuild.yml) | 自建 Runner 逐个交叉编译默认库和应用，检查安装树及包管理；GitHub 托管 Runner 并行执行设置模块静态分析和无屏测试 |
 | 手动运行 [Release](https://github.com/PhageStudioEscreen/escreen/actions/workflows/release.yml) | 重新编译，用临时密钥打包和验签，不创建标签，不发布 |
 | 管理员推送发布标签 | 自建 Runner 重编 ARM 产物，GitHub 托管任务使用官方密钥签名，生成安装包、清单、校验文件和近期提交说明。下载并验证草稿中的文件后才正式[发布](https://github.com/PhageStudioEscreen/escreen/releases) |
 

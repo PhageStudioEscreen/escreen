@@ -7,6 +7,37 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
+
+#if !defined(PC_SIM) || !PC_SIM
+static storage_partition_t read_partition(const char * path)
+{
+    struct statvfs fs;
+    if(statvfs(path, &fs) || !fs.f_frsize || fs.f_bfree > fs.f_blocks || fs.f_blocks > UINT64_MAX / fs.f_frsize)
+        return (storage_partition_t){0};
+    uint64_t total = (uint64_t)fs.f_blocks * fs.f_frsize >> 20;
+    if(!total || total > UINT32_MAX) return (storage_partition_t){0};
+    /* Reserved free blocks are not occupied. Subtract before rounding to MiB. */
+    uint64_t used = (uint64_t)(fs.f_blocks - fs.f_bfree) * fs.f_frsize >> 20;
+    return (storage_partition_t){.used_mib = used, .total_mib = total};
+}
+#endif
+
+void mock_read_partitions(storage_partition_t partitions[PARTITION_COUNT])
+{
+#if defined(PC_SIM) && PC_SIM
+    /* A desktop preview usually has one volume for both directories. */
+    partitions[PARTITION_SYSTEM] = (storage_partition_t){.used_mib = 438, .total_mib = 1434};
+    partitions[PARTITION_USER]   = (storage_partition_t){.used_mib = 102, .total_mib = 2150};
+#else
+    partitions[PARTITION_SYSTEM] = read_partition("/");
+    partitions[PARTITION_USER]   = (storage_partition_t){0};
+    /* An unmounted /userdata is just a directory on the system partition. */
+    struct stat root, user;
+    if(!stat("/", &root) && !stat("/userdata", &user) && root.st_dev != user.st_dev)
+        partitions[PARTITION_USER] = read_partition("/userdata");
+#endif
+}
 
 /* Count allocated blocks like du -skx. Do not follow links, cross mounts,
  * read file contents, or count a multiply linked file twice. */
