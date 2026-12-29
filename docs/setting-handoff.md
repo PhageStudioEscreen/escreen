@@ -4,9 +4,9 @@
 
 ## 交付前检查
 
-**内核改动必须有验证结论、确有必要且已向用户单独说明。** 详见[开发限制](dev-handoff.md#内核改动硬性限制)和[本轮复核](setting-device/phase2/hardware.md#内核改动复核)。
+**内核改动必须有验证结论、确有必要且已向用户单独说明。** 详见[开发限制](dev-handoff.md#内核改动硬性限制)和[显示复核](setting-device/phase2/hardware.md#内核改动复核)。
 
-新版实板先走[第一阶段验收](setting-device/phase1/verification.md#验收记录)：核对服务、系统总线策略和固件模板。第三阶段须按下述顺序成套升级，不能先启动新查询器。下文涉及模拟网络、USB 和音频外设的步骤仅在 PC 模拟后端复测，不代表实板已支持。
+实板先走[第一阶段验收](setting-device/phase1/verification.md#验收记录)：核对服务、系统总线策略和固件模板。第三阶段须按下述顺序成套升级，不能先启动新查询器。下文涉及模拟网络、USB 和音频外设的步骤仅在 PC 模拟后端复测，不代表实板已支持。
 
 - **界面**：在 [PC 模拟器](../sim/README.md)上使用独立数据目录测试按键、触控、取消和错误恢复。不要拿日常环境的配置做清除或重置测试。
 - **应用包**：核对清单版本、共享库、图标、出厂模板和硬件规则。资源或清单有变化时安装完整包，不能只复制二进制。
@@ -30,7 +30,7 @@
 
 设计源：[Figma 蓝牙设备图标](https://www.figma.com/design/rsOQ9SOvLCLuFn0xStbX6v/Escreen?node-id=4082-568) · [Figma 设置图标组](https://www.figma.com/design/rsOQ9SOvLCLuFn0xStbX6v/Escreen?node-id=4073-568)，复用[原菜单图标](https://www.figma.com/design/rsOQ9SOvLCLuFn0xStbX6v/Escreen?node-id=2004-404)的渐变底图、蒙版、圆角和描边。
 
-## 本轮重点回归
+## 键盘、电池和系统管理回归
 
 | 页面 | 操作与期望 |
 | --- | --- |
@@ -79,7 +79,7 @@
 
 1.91 正式规则已启用主亮度、空闲变暗和自动息屏。64 是非零档下限，只有满足唤醒保护条件且到达息屏截止时才写 0。2.29 暂无实板规则。先做[只读盘点](setting-device/phase2/hardware.md#上板先做只读盘点)，再按[工程机标定](setting-device/phase2/hardware.md#工程机标定)和[验收表](setting-device/phase2/verification.md#验收表)分别核对。不要向猜测出的节点试写。
 
-- 增量部署须核对 S31、服务、规则的 root 属主、七个应用的程序和清单、core 0.1.1 槽、键盘直写及旧 Idle 规则。旧槽 0.1.0 保留。核对板端 `/etc/pgs/hardware.json` 中 1.91 的 `allow_off=true`，重启 S31，确认监护和工作进程都在运行，快照 `can_off=true`。只换应用不会更新服务或固件规则，旧前台没有唤醒保护声明时不允许自动息屏。
+- 核对服务、启动脚本和规则的属主、应用清单与实际 core 版本，排除键盘直写和旧 Idle 规则干扰。保留仍有依赖的运行库。检查固件 `/etc/pgs/hardware.json` 中 1.91 的 `allow_off=true`，确认监护和工作进程都在运行，快照 `can_off=true`。只换应用不会更新服务或固件规则，旧前台没有唤醒保护声明时不允许自动息屏。
 - 开机时不打开设置，先读取观察工具和标准背光缓存。状态为 `Accepted` 不代表光学验证通过。测试前备份主备与标记；自动化结束核对版本再恢复，用户后来产生的偏好不能覆盖。实测范围和数据见[1.91 联调记录](setting-device/phase2/evidence.md#191-第二阶段实板联调)。
 
 - [Monitor Input 唤醒](setting-device/phase2/wake.md#monitor-input-唤醒)：输出切换到电脑，桌面和键盘主题页分别等待变暗，再按普通键。确认主档恢复、电脑正常收键、前台不误操作；电量和 WPM 等状态轮询不应阻止再次变暗。
@@ -88,51 +88,13 @@
 
 ## 测试与增量编译
 
-先完成[无屏测试](setting-architecture.md#回归验证)和[SDK 首次构建](../README.md#2-首次构建-sdk)。以下在仓库根目录执行，使用同级 SDK 的 Buildroot 增量编译并生成精简版。仅需暂存单个应用时也可使用 `pgs bundle-setting`，它不生成签名包。
+先完成[无屏回归](setting-architecture.md#回归验证)和[独立模拟](development/agents.md#3-隔离预览)。使用[已构建的同级 SDK](../README.md#2-首次构建-sdk)时，`source ./env.sh` 后执行 `pgs setting` 编译，或用 `pgs bundle-setting` 在本机暂存。两者均不签名、不安装。涉及服务、启动脚本、总线策略或硬件规则时，另按[固件集成](build.md#buildroot-集成)核对，不能用应用包代替。
 
-```bash
-set -e
-stage=$(mktemp -d)
-br="$(realpath ../sdk/buildroot/output/rockchip_rk3506_pgs)"
-make -C ../sdk/buildroot O="$br" ARCH=arm pgs-escreen-rebuild
-"$br/host/bin/arm-linux-strip" --strip-unneeded -R .comment \
-  -o "$stage/pgs_setting" "$br/target/usr/lib/pgs/apps/setting/pgs_setting"
-sha256sum "$stage/pgs_setting"
-(cd "$br/target/usr/lib/pgs/apps/setting/resources" && sha256sum defaults.json config.json icons/*.png icons/bluetooth/*.png)
-```
+## 实板联调
 
-## 实板替换
+1. 使用本次授权的 [BoardDuet 入口](development/pgs-cli.md#连接-boardduet)，核对编译账户、设备绑定、权限和恢复通道。过期、断线或目标不一致时停止，不切换到其他入口。
+2. 核对桌面、服务和运行库。仍从 `/usr/bin/pgs_menu` 启动的设备先按[布局迁移](build.md#单应用升级与旧数据迁移)处理。不要混用两套启动布局或直接覆盖可执行文件。
+3. 只更新设置应用时，按[单应用流程](development/pgs-cli.md#单应用构建与暂存)打包、验签、暂存并[预检](development/pgs-cli.md#单应用部署)。核对目标为 `setting`、版本、签名、依赖和回滚位；涉及新增信任、降级或覆盖备份时先确认。
+4. 获准后分别核对安装回执 `installed` 和启动回执 `running`。结果不明只查原请求。测试真实画面、输入、偏好保存和返回桌面，按机型记录通过与未测项；进程运行不等于功能通过。
 
-**先检查远程状态。** 在 Windows 工作台建立到编译机的反向隧道后，运行 `"$RK" doctor --json`。若服务器本地端口未监听，重连隧道；若板和 ADB 在线但 `control: false`，在「设备设置 → 远程 Agent 授权」勾选交互控制，并为「本次授权」选择有效时长再保存。默认「保持原到期时间」不会给已过期的授权续期。ADB 增量测试不需要开放分区烧录权限。
-
-**不要混用两套启动布局。** 若仍从 `/usr/bin/pgs_menu` 启动，先退出正在运行的设置，按旧布局迁移流程备份并导入数据，再切换匹配的启动脚本、桌面、会话总线入口和版本化运行库。只替换设置会让旧桌面和新设置分别操作不同的“当前应用”记录。新系统服务走 System Bus，桌面切换仍走 Session Bus。[1.91 板验证记录](setting-device/phase1/verification.md#2026-12-22-实板验证)列出了实际验证步骤与边界。
-
-优先走[完整包安装](packages.md#5-下载安装与回滚)，这样清单、签名、资源与版本一致，能够回滚。旧布局首次升级请先按[迁移步骤](build.md#单应用升级与旧数据迁移)处理。
-
-以下单文件替换只用于临时联调，**绕过包管理器，不产生上一版备份**。仅在测试板已有匹配的清单、共享库、图标、出厂模板和硬件配置时使用。先在设置首页按 Esc → MENU，确认桌面恢复且旧应用已退出。
-
-沿用上一步的 `stage`。将 `RK` 指向已配置的 RK-Bench 客户端，`RK_BOARD` 指向测试板别名，核对设备列表和目标绑定后再替换：
-
-```bash
-(
-  set -e
-  : "${RK:?请指定 RK-Bench 客户端}" "${RK_BOARD:?请指定测试板别名}"
-  export RK_BOARD RK_SESSION="setting-$$"
-  "$RK" devices list --json
-  "$RK" adb wait --timeout 15s --json
-  "$RK" adb push "$stage/pgs_setting" /tmp/pgs_setting.new --json
-  "$RK" adb shell --json -- sh -c '
-    set -e
-    if pidof pgs_setting; then echo "设置仍在运行，未替换"; exit 1; fi
-    pidof pgs_menu
-    cp /tmp/pgs_setting.new /usr/lib/pgs/apps/setting/pgs_setting.next
-    chmod 755 /usr/lib/pgs/apps/setting/pgs_setting.next
-    mv /usr/lib/pgs/apps/setting/pgs_setting.next /usr/lib/pgs/apps/setting/pgs_setting
-    sync
-    sha256sum /usr/lib/pgs/apps/setting/pgs_setting'
-)
-```
-
-核对哈希后从桌面启动「设置」，不要直接后台拉起第二个前台应用。遇到 `TARGET_MISMATCH` 时先检查工作台的设备连接和绑定。记录实际测试结果，未执行的硬件操作标为未验证。
-
-另见[应用说明](apps.md)、[进程交接架构](architecture.md)和[Buildroot 集成](build.md#buildroot-集成)。
+应用回滚见[包管理](packages.md#回滚刚更新的应用)。涉及键盘查询器的整套回退见[第三阶段升级与回退](setting-device/phase3/verification.md#升级与回退)，不要让两个进程同时写入键盘。

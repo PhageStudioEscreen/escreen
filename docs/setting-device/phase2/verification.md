@@ -1,6 +1,6 @@
 # 验证与回退
 
-[八阶段计划](../README.md) · [第二阶段：显示与本机信息](README.md) · [上一节：本机信息与分区](system.md) · [下一节：实板证据与历史记录](evidence.md)
+[八阶段计划](../README.md) · [第二阶段：显示与本机信息](README.md) · [上一节：本机信息与分区](system.md) · [下一节：实板证据与验证边界](evidence.md)
 
 ## 分层验证
 
@@ -21,7 +21,7 @@ cmake --build "$work/service" --parallel 4
 ctest --test-dir "$work/service" --output-on-failure --no-tests=error
 ```
 
-**第一版隔离结果（不代表第二轮全部用例已执行）**：原 10 个模型测试、[显示契约单测](../../../services/settingsd/tests/test_display.c)与[25 个私有总线场景](../../../services/settingsd/tests/integration.py)通过。覆盖 630 对亮度、54 组时间、DCS/PWM 交叉拒绝、读回不符、失联救援、节点掉线、存储失败补偿、旧客户端回归和本机信息。ARM 测试服务也经 QEMU user-mode 复跑；模拟输入不验证 Linux 真机事件抓取。SDL 界面用隔离数据复核拖动、联动、快速退出、信息和分区页面。第一版测试时 RK-Bench 未连通；后续[实板非零档验证](evidence.md#191-原版内核调光验证)不覆盖物理唤醒或延迟。
+**第一版隔离结果（不代表第二轮全部用例已执行）**：原 10 个模型测试、[显示契约单测](../../../services/settingsd/tests/test_display.c)与[25 个私有总线场景](../../../services/settingsd/tests/integration.py)通过。覆盖 630 对亮度、54 组时间、DCS/PWM 交叉拒绝、读回不符、失联救援、节点掉线、存储失败补偿、旧客户端回归和本机信息。ARM 测试服务也经 QEMU user-mode 复跑；模拟输入不验证 Linux 真机事件抓取。SDL 界面用隔离数据复核拖动、联动、快速退出、信息和分区页面。[原版内核调光验证](evidence.md#191-原版内核调光验证)只覆盖非零档；唤醒和时序见[实板验收](evidence.md#第二阶段验收复核)。
 
 **ARM 和固件。** 服务仍是 `PGS_BUILD_SETTINGSD=ON` 的独立目标，不链接 LVGL/DRM，不增第八个应用。选择 libudev/libevdev 时分别声明目标 sysroot、Buildroot 依赖和主机测试依赖；不要因为上阶段镜像已有动态库就省略声明。检查 SDK 暂存树、最终根镜像和板上程序三处的 ELF 依赖、模板、规则、启动顺序和其他背光写入者。若修改内核，单独核对 boot 内 FDT 和模块。第一阶段服务组件提交不包含 SDK 工作区原有的新版 `S32escreen` 和完整应用布局迁移；从干净检出复现时，先确认启动入口是 `/usr/lib/pgs/apps/menu/pgs_menu`，不是遗留的 `/usr/bin/pgs_menu`。仅更换设置应用不会安装这些组件。
 
