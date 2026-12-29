@@ -20,6 +20,7 @@
 #include "pgs_modules.h"
 #include "pgs_utils.h"
 #include "pgs_transition.h"
+#include "pgs_desktop_style.h"
 #include "net_icons.h"
 
 #define PGS_MENU_DEFAULT_LANGUAGE "zh-cn"
@@ -51,7 +52,7 @@ static struct _pgs_list global_list;
  * the move away (they would "scale but never slide").
  * -------------------------------------------------------------------------- */
 #define CARD_SCALE_NEIGHBOR 213  /*  80/96 px (LV_SCALE_NONE = 256) */
-#define CARD_SCALE_SELECTED 277  /* 104/96 px */
+#define CARD_SCALE_SELECTED PGS_CARD_SCALE
 #define CARD_OPA_NEIGHBOR   158  /* ~62% */
 #define CARD_OPA_SELECTED   LV_OPA_COVER
 
@@ -60,7 +61,7 @@ static struct _pgs_list global_list;
  * SPRING_MS is the slightly slower, softer return. */
 #define PRESS_SCALE  250   /* ~90% of selected (277 * 0.9 ~= 250) */
 #define PRESS_MS     80
-#define SPRING_MS    180
+#define SPRING_MS    PGS_CARD_SETTLE_MS
 #define CARD_Y_LIFT         (-12)  /* selected card lifted above the middle */
 
 /* Whole selection timeline: row scroll + both cards' scale/opacity on one
@@ -92,8 +93,8 @@ static lv_obj_t * ui_label_app_outline[OUTLINE_COUNT];
 #define POS_DOT_MAX   12
 #define POS_DOT_Y     208 /* clear of the name glyphs + outline (<= 200) and
                            * the bottom divider at screen_h - 5 */
-#define POS_DOT_W     4
-#define POS_DOT_GAP   6
+#define POS_DOT_W     PGS_DOT_SIZE
+#define POS_DOT_GAP   PGS_DOT_GAP
 /* ---- breathing selected card ------------------------------------------------
  * The selected card's opacity oscillates gently around full brightness
  * (a "breathing" pulse) so the current selection feels alive rather than
@@ -106,13 +107,13 @@ static lv_obj_t * ui_label_app_outline[OUTLINE_COUNT];
  * dark at the top because the two eased halves met with mismatched
  * velocity). A 33-entry quarter-sine lookup keeps it float-free on the
  * MCU-class target while staying C1-continuous across the whole cycle. */
-#define BREATH_PERIOD_MS  2600   /* one full in-out cycle */
+#define BREATH_PERIOD_MS  PGS_BREATH_MS
 /* The breath oscillates AROUND the selected card's resting opacity, never
  * dipping into the neighbor range - that would read as a second, slower
  * selection transition. LO = the resting value (CARD_OPA_SELECTED = 255 is
  * the cap, so we breathe just below it: 235..255). HI = LV_OPA_COVER. */
 #define BREATH_OPA_HI     LV_OPA_COVER   /* 255 */
-#define BREATH_OPA_LO     235              /* just below resting - subtle */
+#define BREATH_OPA_LO     PGS_BREATH_MIN
 #define BREATH_LUT_N      33               /* quarter-wave samples, 0..32 */
 
 /* Quarter sine: lut[i] = round(sin(i / (N-1) * PI/2) * 1000), i = 0..N-1.
@@ -786,7 +787,7 @@ static void pos_dots_create(uint32_t n_cards)
         lv_obj_set_size(dot, POS_DOT_W, POS_DOT_W);
         lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
         lv_obj_set_style_bg_color(dot, lv_color_hex(0xffffff), 0);
-        lv_obj_set_style_bg_opa(dot, i == 0 ? LV_OPA_COVER : 80, 0);
+        lv_obj_set_style_bg_opa(dot, i == 0 ? LV_OPA_COVER : PGS_DOT_DIM, 0);
         lv_obj_set_pos(dot, start_x + i * (POS_DOT_W + POS_DOT_GAP), POS_DOT_Y);
         lv_obj_clear_flag(dot, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
         ui_pos_dots[i] = dot;
@@ -799,7 +800,7 @@ static void pos_dots_update(uint32_t sel)
 {
     if(g_pos_dot_cnt < 2 || sel >= g_pos_dot_cnt) return;
     for(uint32_t i = 0; i < g_pos_dot_cnt; i++) {
-        lv_obj_set_style_bg_opa(ui_pos_dots[i], i == sel ? LV_OPA_COVER : 80, 0);
+        lv_obj_set_style_bg_opa(ui_pos_dots[i], i == sel ? LV_OPA_COVER : PGS_DOT_DIM, 0);
     }
 }
 
@@ -997,70 +998,6 @@ static lv_obj_t * create_video_background(void)
 #else
     return NULL;
 #endif
-}
-
-/* Bottom vignette (scrim): darken the lower band of the background so the
- * app name, the bottom divider and the lower card edges stay readable on
- * bright frames. Vertical two-stop gradient - fully transparent at the top
- * edge of the band ramping to ~75% black at the screen bottom. Must be
- * created after the background and before the label/card row: creation
- * order = z-order inside ui_container. Works for the static-image fallback
- * too. */
-static lv_obj_t * create_bottom_scrim(void)
-{
-    int w = lv_disp_get_hor_res(lv_disp_get_default());
-    int h = lv_disp_get_ver_res(lv_disp_get_default());
-    const int scrim_h = 96;
-
-    if(scrim_h > h) {
-        return NULL;
-    }
-
-    lv_obj_t * scrim = lv_obj_create(ui_container);
-    lv_obj_remove_style_all(scrim);
-    lv_obj_set_size(scrim, w, scrim_h);
-    lv_obj_set_pos(scrim, 0, h - scrim_h);
-
-    lv_obj_set_style_bg_opa(scrim, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(scrim, lv_color_black(), 0);      /* top stop */
-    lv_obj_set_style_bg_grad_color(scrim, lv_color_black(), 0); /* bottom stop */
-    lv_obj_set_style_bg_main_opa(scrim, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_bg_grad_opa(scrim, 191, 0);
-    lv_obj_set_style_bg_grad_dir(scrim, LV_GRAD_DIR_VER, 0);
-
-    lv_obj_clear_flag(scrim, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    return scrim;
-}
-
-/* Top vignette (scrim), the macOS-menu-bar counterpart of create_bottom_scrim:
- * soft black at the very top edge fading to fully transparent over 34 px, so
- * the brand lockup and the app subtitle stay readable on bright aurora frames
- * and the top band reads as deliberate chrome instead of floating text. Same
- * creation-order contract: after the background, before the corner widgets. */
-static lv_obj_t * create_top_scrim(void)
-{
-    int w = lv_disp_get_hor_res(lv_disp_get_default());
-    int h = lv_disp_get_ver_res(lv_disp_get_default());
-    const int scrim_h = 34;
-
-    if(scrim_h > h) {
-        return NULL;
-    }
-
-    lv_obj_t * scrim = lv_obj_create(ui_container);
-    lv_obj_remove_style_all(scrim);
-    lv_obj_set_size(scrim, w, scrim_h);
-    lv_obj_set_pos(scrim, 0, 0);
-
-    lv_obj_set_style_bg_opa(scrim, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(scrim, lv_color_black(), 0);       /* top stop */
-    lv_obj_set_style_bg_grad_color(scrim, lv_color_black(), 0);  /* bottom stop */
-    lv_obj_set_style_bg_main_opa(scrim, 96, 0);                  /* ~38 %, light touch */
-    lv_obj_set_style_bg_grad_opa(scrim, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_bg_grad_dir(scrim, LV_GRAD_DIR_VER, 0);
-
-    lv_obj_clear_flag(scrim, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    return scrim;
 }
 
 /* PS5-style focus band: two stacked half-bands (upper half fades in, lower
@@ -1444,7 +1381,6 @@ static void apps_register(const struct pgs_app_item * item)
     lv_obj_add_event_cb(app->button, apps_event_cb, LV_EVENT_PRESSED, app);
     lv_obj_add_event_cb(app->button, apps_event_cb, LV_EVENT_RELEASED, app);
     lv_obj_add_event_cb(app->button, apps_event_cb, LV_EVENT_PRESS_LOST, app);
-    lv_obj_set_size(app->button, 96, 96);
     /* Rounded backing plate: the icon PNGs are 96x96 RGBA with ~48..82%
      * transparent pixels (rounded-corner artwork), so without a plate the
      * background video shines straight through the icon's own transparent
@@ -1452,9 +1388,7 @@ static void apps_register(const struct pgs_app_item * item)
      * transparent rounded square (same 96 px footprint, radius matched to
      * the icon artwork) gives every card a unified base. card_look()'s
      * whole-object opacity fades the plate together with the icon. */
-    lv_obj_set_style_bg_color(app->button, lv_color_hex(0x101418), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(app->button, 166, LV_PART_MAIN);   /* ~65% */
-    lv_obj_set_style_radius(app->button, 20, LV_PART_MAIN);
+    pgs_desktop_plate(app->button);
     lv_obj_set_style_border_width(app->button, 0, LV_PART_MAIN);
     lv_obj_set_style_shadow_width(app->button, 0, LV_PART_MAIN);
     /* selection_start() owns the row scroll - LVGL's focus auto-scroll would
@@ -1508,8 +1442,7 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
 
     int screen_h = lv_disp_get_ver_res(lv_disp_get_default());
 
-    create_top_scrim();
-    create_bottom_scrim();
+    pgs_desktop_shade(ui_container, lv_disp_get_hor_res(lv_disp_get_default()), screen_h);
     create_focus_band();
 
     /* Top/bottom gradient dividers (divider_<W>.png, 5 px tall by design):
@@ -1521,7 +1454,7 @@ lv_obj_t * pgs_apps_menu_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)
     lv_snprintf(divider_name, sizeof(divider_name), "divider_%d.png",
                 lv_disp_get_hor_res(lv_disp_get_default()));
     create_menu_image(divider_name, 0, 0);
-    create_menu_image(divider_name, 0, screen_h - 5);
+    create_menu_image(divider_name, 0, screen_h - PGS_DIVIDER_HEIGHT);
 
     /* App name with a 1 px pseudo outline: four black copies offset by
      * 1 px (left/right/up/down), then the white foreground on top. This

@@ -195,6 +195,26 @@ class Client:
         write_json(self.config, {"official_enabled": self.sources[0]["enabled"], "sources": self.sources[1:]})
 
     def source(self, args):
+        if args.action == "trust-dev":
+            app = identifier(args.app)
+            require(app != "menu", "the system desktop cannot be a development app")
+            path = args.index.resolve(strict=True)
+            index = load(path)
+            name = source_id(index["source"])
+            require(name == "dev-" + args.fingerprint[:24] and len(args.fingerprint) == 64,
+                    "expected an independently checked development fingerprint")
+            key = openssl("pkey", "-pubin", "-in", path.with_name(name+".pub"), "-pubout").decode("ascii")
+            require(fingerprint(key) == args.fingerprint, "development key fingerprint mismatch")
+            verify(index, key)
+            apps, _ = check_index(index, name)
+            require(len(apps) == 1 and next(iter(apps))[0] == app, "development source must contain this app only")
+            require(len(self.sources) < 16 and not any(s["id"] == name for s in self.sources),
+                    "duplicate source or too many sources")
+            self.sources.append(dict(id=name, label="开发测试 · "+app[:24], url=str(path), public_key=key,
+                                     priority=1, enabled=True, apps=[app]))
+            self.save_sources()
+            self.snapshot()
+            return
         if args.action in ("inspect-github", "add-github"):
             return self.github(args)
         if args.action == "list":

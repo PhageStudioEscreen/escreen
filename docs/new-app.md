@@ -14,7 +14,7 @@ cp -r template myapp
 ```
 apps/myapp/
 ├── CMakeLists.txt      # 构建声明(见下)
-├── main.c              # 进程入口:pgs_lvgl_init() + 事件循环
+├── main.c              # 进程入口:pgs_startup_begin() → 首屏 → pgs_startup_ready() → 事件循环
 ├── src/
 │   ├── lv_conf_self.h  # 本应用的 LVGL 配置覆盖层
 │   ├── pgs_app_myapp.c # UI 构建代码(pgs_app_myapp_init)
@@ -70,7 +70,7 @@ pgs_app_src(src/pgs_app_myapp.c)
 }
 ```
 
-程序及其资源统一安装在 `/usr/lib/pgs/apps/myapp/`，上面的配置文件对应 `/userdata/pgs/apps/myapp/config.json`。在 `resources/defaults.json` 中提供只读出厂模板（无偏好时可用 `{}`）。只把可重置的偏好写入用户配置，存档和日志另存。首次启动或用户清除配置后，下次启动自动初始化。调用 `pgs_lvgl_init("myapp")` 后，用 [pgs_paths()](../utils/pgs_paths.h) 获取目录，`pgs_read_config` / `pgs_write_config` 读写私有配置。包内资源只读，其他私有文件使用 `pgs_write_data`。详见[路径约定](architecture.md#应用元数据)。
+程序及其资源统一安装在 `/usr/lib/pgs/apps/myapp/`，上面的配置文件对应 `/userdata/pgs/apps/myapp/config.json`。在 `resources/defaults.json` 中提供只读出厂模板（无偏好时可用 `{}`）。只把可重置的偏好写入用户配置，存档和日志另存。首次启动或用户清除配置后，下次启动自动初始化。调用 `pgs_startup_begin("myapp")` 后，用 [pgs_paths()](../utils/pgs_paths.h) 获取目录，`pgs_read_config` / `pgs_write_config` 读写私有配置。包内资源只读，其他私有文件使用 `pgs_write_data`。详见[路径约定](architecture.md#应用元数据)。
 
 同时把 `src/pgs_app_myapp.c` 里的初始化函数改名为 `pgs_app_myapp_init()`
 并在 `main.c` 中调用(模板已按此命名组织,复制后全局替换 `template` → `myapp`
@@ -78,6 +78,19 @@ pgs_app_src(src/pgs_app_myapp.c)
 
 `main.c` 骨架已处理好消息:非桌面应用以背景态启动,等待桌面指派前台后才开始
 渲染;ESC 键经 backlist 面板回桌面。
+
+### 应用启动：先显示图标，首页就绪后再接收输入
+
+**旧页面淡到全黑 → 交接显示设备 → 新应用显示桌面风格的启动页 → 图标已显示至少 1 秒且首屏就绪后淡入。** 黑屏交接不能省略。图标直接使用应用的 `base/icon.png`（96 × 96），无需制作第二份资源。图标缺失或无法解码时显示应用 ID。图标从桌面选中位置轻抬，随后按桌面节奏呼吸；下方的小圆点往返点亮，只表示正在准备，不代表完成百分比。启动页使用[桌面卡片、遮罩和动效参数](../utils/pgs_desktop_style.h)，用静态渐变还原极光底色，复用桌面的上下分割线，不额外启动视频解码器。
+
+![设置启动页，536 × 240，PC 模拟器](images/setting-startup.png)
+
+使用[模板](../apps/template/main.c)和[公共启动接口](../utils/pgs_startup.h)。`pgs_app()` 会把实现编入普通应用，无需另换共享库。
+
+1. `pgs_startup_begin("myapp")` 代替单独调用 `pgs_lvgl_init`。等到前台并初始化显示后先提交图标帧，再创建应用页面。它不能覆盖进程启动前、等待前台或显示设备尚不可用的时间。
+2. 若有耗时的数据准备，在建立页面前调用 `pgs_startup_prepare(work, context)`。回调在工作线程运行，主线程维护动画；回调不能调用 LVGL，外部 I/O 应有超时和错误处理。返回后再使用结果。对于必须在主线程执行的长循环，在各批次之间调用 `pgs_startup_step()`，例如[分批解码首页图标](../apps/setting/src/ui/home.c)。不要在构造控件的中途重入整个事件循环。
+3. 创建首屏和焦点组，隐藏返回面板后调用一次 `pgs_startup_ready(gmain, PGS_TRANSITION_MS)`。从图标首帧提交后开始计时，准备数据和构建首屏的时间计入这 1 秒。若已用时 1 秒或更久，直接开始淡入；否则继续播放动画补足余下时间。淡入时长另计，之后才交给应用处理按键。桌面 `menu` 不接入此流程，启动和恢复均不等待。非首屏的目录扫描和控件可在首次需要时再初始化。
+4. 自定义退出流程仍须在交出屏幕之前执行 `pgs_transition_fade_out(PGS_TRANSITION_MS)`。内置返回面板已处理此步骤，不要重复淡出。
 
 ## 4. 加入构建集并验证
 

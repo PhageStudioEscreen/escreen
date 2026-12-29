@@ -15,6 +15,7 @@
 
 #include "pgs_modules.h"
 #include "pgs_utils.h"
+#include "pgs_startup.h"
 #include "pgs_input.h"
 #include "pgs_transition.h"
 #include "../../modules/backlist/pgs_backlist.h"
@@ -121,8 +122,8 @@ static void back_key_cb(uint32_t keycode)
 
 int main(void)
 {
-    pgs_lvgl_init("sushi");
-    sushi_main_log("after pgs_lvgl_init");
+    pgs_startup_begin("sushi");
+    sushi_main_log("after pgs_startup_begin");
 
     srand((unsigned)time(NULL));
 
@@ -141,11 +142,9 @@ int main(void)
 
     pgs_input_reader_t keyboard = {.fd = -1};
 
-    lv_indev_set_group(pgs_get_keyboard(), gmain);
     pgs_backlist_hidden(true, true);
 
-    /* Reveal the app UI from black instead of a hard cut. */
-    pgs_transition_fade_in(300);
+    pgs_startup_ready(gmain, PGS_TRANSITION_MS);
 
     while (1) {
         struct input_event ev;

@@ -9,6 +9,7 @@
 #include "pgs_modules.h"
 #include "pgs_utils.h"
 #include "pgs_transition.h"
+#include "pgs_preview.h"
 #include "menu.h"
 #include "launch.h"
 
@@ -75,6 +76,7 @@ static void back_key_cb(uint32_t keycode)
 int main(void)
 {
     pgs_lvgl_init(PGS_DBUS_MENU);
+    pgs_preview_open();
 
     gmain = lv_group_create();
     gback = lv_group_create();
@@ -108,6 +110,9 @@ int main(void)
             char name[128], path[128];
             snprintf(name, sizeof(name), PGS_DBUS_NAME_PREFIX "%s", app);
             snprintf(path, sizeof(path), PGS_DBUS_PATH_PREFIX "%s", app);
+            /* BoardDuet launches must also reach full black before DRM
+             * handover, just like a physical click in the carousel. */
+            pgs_transition_fade_out(PGS_TRANSITION_MS);
             pgs_lvgl_suspend();
             pgs_dbus_method_call(name, path, 1, getpid());
             for(;;) sleep(1);
@@ -118,6 +123,7 @@ int main(void)
         } else {
             pgs_wait_become_foreground();
             pgs_lvgl_resume();
+            pgs_preview_open();
             /* Coming back from an app that faded out to black: fade the
              * desktop back in instead of hard-cutting from black. */
             pgs_transition_fade_in(PGS_TRANSITION_MS);

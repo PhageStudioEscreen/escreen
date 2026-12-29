@@ -1,4 +1,5 @@
 #include "pgs_app_setting.h"
+#include "pgs_startup.h"
 #include "core/battery_config.h"
 #include "ui/view.h"
 
@@ -10,10 +11,20 @@ settings_ui_t setting_ui;
 static void (*show_backlist)(uint32_t);
 static uint32_t last_tick;
 static const settings_view_t * rendered;
+static bool created[PAGE_COUNT];
+
+static void ensure_view(settings_page_t page)
+{
+    const settings_view_t * view = setting_views[page];
+    if(!view || !view->create || created[page]) return;
+    view->create(lv_obj_get_parent(setting_ui.body));
+    created[page] = true;
+}
 
 static void input(settings_key_t key)
 {
-    const settings_view_t * view = setting_views[setting_ui.model.page];
+    const settings_view_t * view = rendered;
+    if(view != setting_views[setting_ui.model.page]) return;
     if(setting_ui.model.data.preferences.dragging && key != NAV_BACK) return;
     if(view && view->input && view->input(key)) return;
     if(!settings_input(&setting_ui.model, key)) {
@@ -50,7 +61,8 @@ static void key_event(lv_event_t * event)
         ui_press_home(false);
     } else if(code == LV_EVENT_KEY) {
         uint32_t key                 = lv_event_get_key(event);
-        const settings_view_t * view = setting_views[setting_ui.model.page];
+        const settings_view_t * view = rendered;
+        if(view != setting_views[setting_ui.model.page]) return;
         if(view && view->text_key && view->text_key(key)) return;
         switch(key) {
             case LV_KEY_LEFT: input(NAV_LEFT); break;
@@ -95,9 +107,14 @@ static void load_hardware_policy(void)
     free(json);
 }
 
+static void prepare_model(void * data)
+{
+    settings_init(data);
+}
+
 lv_obj_t * pgs_app_setting_init(lv_obj_t * parent, lv_group_t * group, void (*key_cb)(uint32_t))
 {
-    settings_init(&setting_ui.model);
+    pgs_startup_prepare(prepare_model, &setting_ui.model);
     if(!setting_ui.model.backend->stage) load_hardware_policy();
     last_tick       = lv_tick_get();
     show_backlist   = key_cb;
@@ -111,9 +128,7 @@ lv_obj_t * pgs_app_setting_init(lv_obj_t * parent, lv_group_t * group, void (*ke
     lv_obj_add_event_cb(root, ui_free_icons, LV_EVENT_DELETE, NULL);
     ui_chrome(root);
     rendered = NULL;
-    for(int i = 0; i < PAGE_COUNT; i++) {
-        if(setting_views[i] && setting_views[i]->create) setting_views[i]->create(root);
-    }
+    memset(created, 0, sizeof(created));
     ui_create_home(root);
     setting_ui.body  = ui_box(root, 0, BODY_Y, 536, BODY_H, 0, NO_FILL);
     setting_ui.dirty = true;
@@ -135,6 +150,10 @@ void pgs_app_setting_update(void)
     lv_obj_update_flag(setting_ui.home, LV_OBJ_FLAG_HIDDEN, !at_home);
     lv_obj_update_flag(setting_ui.body, LV_OBJ_FLAG_HIDDEN, at_home);
     if(rendered && rendered->reset) rendered->reset();
+    /* Defer detail controls until needed. Only the Apps category needs
+     * its catalog while focused on Home (for the counts in the header). */
+    if(at_home && settings_home[setting_ui.model.home] == PAGE_APPS) ensure_view(PAGE_APPS);
+    if(!at_home) ensure_view(setting_ui.model.page);
     rendered                = setting_views[setting_ui.model.page];
     setting_ui.text_input   = NULL;
     setting_ui.replace_text = false;

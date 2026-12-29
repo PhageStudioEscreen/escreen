@@ -9,6 +9,7 @@
 
 #include "pgs_modules.h"
 #include "pgs_utils.h"
+#include "pgs_startup.h"
 #include "pgs_transition.h"
 #include "nes_app.h"
 
@@ -48,6 +49,7 @@ static void rom_find(const char * dir_path)
     }
 
     while ((entry = readdir(dir)) != NULL) {
+        pgs_startup_step();
         if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
             continue;
         }
@@ -120,7 +122,7 @@ static uint32_t randomseed(void)
 
 int main(void)
 {
-    pgs_lvgl_init("nes");
+    pgs_startup_begin("nes");
 
     srand(randomseed());
 
@@ -138,11 +140,9 @@ int main(void)
 
     nes_app_init(lv_screen_active(), gmain, main_key_cb);
 
-    lv_indev_set_group(pgs_get_keyboard(), gmain);
     pgs_backlist_hidden(true, true);
 
-    /* Reveal the app UI from black instead of a hard cut. */
-    pgs_transition_fade_in(300);
+    pgs_startup_ready(gmain, PGS_TRANSITION_MS);
 
     while(1) {
         nes_app_update();

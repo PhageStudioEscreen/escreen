@@ -7,6 +7,7 @@ import sys
 from pgs_pkg.formats import TARGET
 from . import CommandError, VERSION
 from .device import Device
+from .development import dev_package
 from .project import doctor, package
 
 
@@ -42,6 +43,11 @@ def parse(argv):
     pack.add_argument("--key", type=Path, required=True, action=Once, help="指定源的签名密钥")
     pack.add_argument("--out", type=Path, required=True, action=Once)
     pack.add_argument("--revision", type=int)
+    dev = commands.add_parser("dev-package", help="用独立的本机开发签名打包，不安装或信任软件源")
+    dev.add_argument("app")
+    dev.add_argument("--out", type=Path, required=True, action=Once)
+    dev.add_argument("--root", type=Path, action=Once, help="已有 ARM 暂存树")
+    dev.add_argument("--revision", type=int)
 
     device = commands.add_parser("device", help="设备状态、文件、截图和单应用部署")
     actions = device.add_subparsers(dest="operation", required=True)
@@ -88,7 +94,7 @@ def execute(args):
     if args.version:
         return {"version": VERSION}, []
     if args.command == "capabilities":
-        return dict(target=TARGET, commands=["doctor --device", "package", "device status", "device version",
+        return dict(target=TARGET, commands=["doctor --device", "package", "dev-package", "device status", "device version",
                                              "device stage", "device fetch", "device receipt", "device screenshot",
                                              "device deploy-list", "device deploy-plan", "device deploy", "device deploy-receipt"],
                     transport="boardduet.program.v1", package_manager="pgs-pkg"), []
@@ -96,6 +102,8 @@ def execute(args):
         return doctor(), []
     if args.command == "package":
         return package(args)
+    if args.command == "dev-package":
+        return dev_package(args)
     return Device(args).execute()
 
 
@@ -107,8 +115,10 @@ def show(result, args):
         print("可用操作：" + "、".join(result["commands"]))
     elif args.command == "doctor":
         print(f"交叉编译环境已核对 · {result['compiler']} · CMake {result['cmake']}（未连接设备）")
-    elif args.command == "package":
+    elif args.command in ("package", "dev-package"):
         print(f"已打包 {result['app']} {result['version']} · 未安装，未发布")
+        if args.command == "dev-package":
+            print("开发公钥指纹（请在可信终端独立核对，未更改设备信任）：" + result["fingerprint"])
     else:
         print(f"{result['station']} · {result['board']} · {result['system']}")
         if args.operation == "status":

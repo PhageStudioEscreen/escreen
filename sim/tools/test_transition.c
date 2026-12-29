@@ -1,10 +1,6 @@
 /* Headless regression for MENU clicks dispatched inside lv_timer_handler().
- * From the project root, after the default "source env.sh && pgs sim":
- *   /usr/bin/cc -DPC_SIM=1 -DPGS_SIM_FFMPEG=1 -I. -Iutils -Iapps/menu/src \
- *     $(/usr/bin/pkg-config --cflags sdl2 freetype2) sim/tools/test_transition.c \
- *     build-sim/libpgs_core_menu.a -lm -lz -lpthread -ldbus-1 -lpng -ljpeg \
- *     -lfreetype -lasound -lSDL2 -lavcodec -lavformat -lswscale -lavutil -o /tmp/test_transition
- *   /tmp/test_transition
+ * From the project root, after "make sim PGS_APPS=setting":
+ *   PGS_TEST_SIM_BUILD="$PWD/build-sim" python3 tools/tests/test_startup.py -v
  */
 #include <assert.h>
 #include <time.h>

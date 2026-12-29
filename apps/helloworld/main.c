@@ -3,6 +3,7 @@
 
 #include "pgs_modules.h"
 #include "pgs_utils.h"
+#include "pgs_startup.h"
 #include "pgs_transition.h"
 #include "audio_player.h"
 #include "spectrum_view.h"
@@ -59,7 +60,7 @@ static void apps_event_cb(lv_event_t * event)
 
 int main(void)
 {
-    pgs_lvgl_init("helloworld");
+    pgs_startup_begin("helloworld");
 
     gmain = lv_group_create();
     gback = lv_group_create();
@@ -89,7 +90,6 @@ int main(void)
 
     lv_group_add_obj(gmain, label);
 
-    lv_indev_set_group(pgs_get_keyboard(), gmain);
     pgs_backlist_hidden(true, true);
 
     const char *mp3_list = getenv("PGS_MP3_LIST");
@@ -105,7 +105,7 @@ int main(void)
         audio_player_start(mp3_path);
     }
 
-    pgs_transition_fade_in(PGS_TRANSITION_MS);
+    pgs_startup_ready(gmain, PGS_TRANSITION_MS);
 
     while(1) {
         usleep(1000 * lv_timer_handler());
