@@ -35,6 +35,12 @@ set(setting_model src/settings_model.c src/core/catalog.c src/core/ipv4.c ${sett
 if(PGS_SETTING_TESTS_ONLY AND NOT DEFINED PGS_CONFIG_INCLUDED)
     enable_testing()
     add_compile_definitions(PGS_SETTING_TESTS_ONLY=1)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(GLIB REQUIRED IMPORTED_TARGET glib-2.0)
+    add_executable(test_setting_wlan tests/test_wlan.c src/backend/device/wlan.c
+        src/backend/device/wlan_results.c src/backend/device/wlan_station.c tests/wlan_link_fixture.c ${setting_model})
+    target_compile_definitions(test_setting_wlan PRIVATE PGS_WLAN_FIXTURE=1)
+    target_link_libraries(test_setting_wlan PRIVATE PkgConfig::GLIB crypto)
     add_executable(test_setting ../../sim/tools/test_setting.c ${setting_model} ${setting_provider})
     add_executable(test_setting_system ../../sim/tools/test_setting_system.c ${setting_model} ${setting_provider})
     add_executable(test_setting_battery ../../sim/tools/test_setting_battery.c
@@ -53,8 +59,8 @@ if(PGS_SETTING_TESTS_ONLY AND NOT DEFINED PGS_CONFIG_INCLUDED)
     add_executable(test_pgs_paths ../../sim/tools/test_pgs_paths.c)
     # Intentionally link a second implementation, without any mock objects.
     add_executable(test_setting_backend ../../sim/tools/test_setting_backend.c ${setting_model})
-    foreach(test IN ITEMS test_setting test_setting_system test_setting_bluetooth test_setting_usb test_setting_backend
-                          test_setting_microphone test_setting_battery test_uart_hid test_setting_apps test_pgs_paths)
+    foreach(test IN ITEMS test_setting test_setting_wlan test_setting_system test_setting_bluetooth test_setting_usb
+                          test_setting_backend test_setting_microphone test_setting_battery test_uart_hid test_setting_apps test_pgs_paths)
         if(NOT test STREQUAL "test_setting_backend")
             target_link_libraries(${test} PRIVATE setting_test_support m pthread)
         endif()
@@ -80,8 +86,12 @@ pgs_app_src(main.c src/pgs_app_setting.c src/core/mic_config.c src/core/battery_
     ${setting_model} ${setting_provider} ${setting_views})
 
 if(backend STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/src/backend/device")
+    # Never probe host networking, including PC builds with a backend override.
+    if(STAGING_DIR AND NOT PC_SIM)
+        target_compile_definitions(pgs_setting PRIVATE PGS_SETTING_DEVICE_WLAN=1)
+    endif()
     if(NOT TARGET pgs_settings)
         add_subdirectory(../../modules/settings_client "${CMAKE_BINARY_DIR}/settings-client")
     endif()
-    target_link_libraries(pgs_setting pgs_settings)
+    target_link_libraries(pgs_setting pgs_settings crypto)
 endif()

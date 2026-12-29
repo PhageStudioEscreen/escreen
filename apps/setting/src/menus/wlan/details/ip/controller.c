@@ -63,7 +63,8 @@ void wifi_ip_input(settings_wifi_t * w, settings_key_t key)
                 if(e->error) return;
             }
             w->backend->save_ip(&w->state, w->state.connected, &e->draft);
-            *e = (wifi_ip_editor_t){0};
+            /* Keep a correctable draft until the manager publishes success. */
+            if(!w->state.flow.count && !w->state.failure) *e = (wifi_ip_editor_t){0};
         } else if(e->focus == IP_MODE) {
             e->draft.manual = !e->draft.manual;
         } else {

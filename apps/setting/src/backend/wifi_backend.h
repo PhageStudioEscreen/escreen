@@ -6,7 +6,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Network IDs are stable slots within one provider instance, not row numbers.
+/* Interactive network IDs are stable slots, not row numbers. Read-only
+ * snapshots may reorder slots and carry explicit identity tokens instead.
  * A provider owns the strings and publishes snapshots on the main thread. */
 enum { WIFI_CAPACITY = 32 };
 typedef struct
@@ -35,7 +36,18 @@ static inline bool wifi_ip_equal(const wifi_ip_config_t * a, const wifi_ip_confi
     return a->manual == b->manual && (!a->manual || ipv4_values_equal(a->value, b->value));
 }
 
-typedef enum { WIFI_IDLE, WIFI_SCANNING, WIFI_JOINING, WIFI_LEAVING, WIFI_DISABLING, WIFI_FORGETTING } wifi_operation_t;
+typedef enum {
+    WIFI_IDLE,
+    WIFI_SCANNING,
+    WIFI_JOINING,
+    WIFI_LEAVING,
+    WIFI_DISABLING,
+    WIFI_FORGETTING,
+    WIFI_ENABLING,
+    WIFI_SET_AUTO,
+    WIFI_SET_IP,
+    WIFI_TEST
+} wifi_operation_t;
 typedef enum { STEP_DISCONNECT, STEP_ASSOCIATE, STEP_AUTH, STEP_IP, STEP_CHECK, WIFI_STEP_COUNT } wifi_step_t;
 typedef struct
 {
@@ -46,8 +58,41 @@ typedef struct
     uint32_t elapsed_ms, duration_ms;
 } wifi_flow_t;
 
+/* The legacy mock is interactive. Observed hardware stays read-only until
+ * a compatible manager advertises control for this specific binding. */
+typedef enum {
+    WLAN_INTERACTIVE,
+    WLAN_PROBING,
+    WLAN_ABSENT,
+    WLAN_MULTIPLE,
+    WLAN_BLOCKED,
+    WLAN_NO_CONTROL,
+    WLAN_UNAVAILABLE,
+    WLAN_DISABLED,
+    WLAN_READY
+} wlan_status_t;
+
+typedef enum { RADIO_UNKNOWN, RADIO_CLEAR, RADIO_SOFT_BLOCK, RADIO_HARD_BLOCK } wlan_radio_t;
+typedef enum { SCAN_NONE, SCAN_COMPLETE, SCAN_REFUSED, SCAN_TIMEOUT, SCAN_FAILED } wlan_scan_t;
+
 typedef struct
 {
+    wlan_status_t status;
+    wlan_radio_t radio;
+    wlan_scan_t scan;
+    char interface[16], address[16];
+    bool up, truncated, managed;
+    bool unsupported[WIFI_CAPACITY], reauthenticate[WIFI_CAPACITY];
+    /* Nonzero tokens survive reordering, not replacement or rebinding. */
+    uint64_t token[WIFI_CAPACITY];
+} wlan_observation_t;
+
+typedef struct
+{
+    wlan_observation_t observation;
+    uint64_t scan_focus;  /* Keep this observation if the scan exceeds capacity. */
+    const char * failure; /* Localized, never a controller reply or a credential. */
+    void * context;
     const settings_network_t * networks;
     int network_count;
     int visible[WIFI_CAPACITY], visible_count;
@@ -60,6 +105,11 @@ typedef struct
     network_ping_t ping; /* Only for the currently associated network. */
     bool poll_pending;   /* Finish asynchronous cleanup even after leaving the page. */
 } wifi_snapshot_t;
+
+static inline bool wifi_read_only(const wifi_snapshot_t * w)
+{
+    return w->observation.status != WLAN_INTERACTIVE && !w->observation.managed;
+}
 
 typedef enum { WIFI_NO_CHANGE, WIFI_PROGRESS, WIFI_SNAPSHOT } wifi_update_t;
 
@@ -77,4 +127,6 @@ typedef struct
     void (*save_ip)(wifi_snapshot_t *, int id, const wifi_ip_config_t * config);
     void (*cancel)(wifi_snapshot_t *);
     wifi_update_t (*poll)(wifi_snapshot_t *, uint32_t elapsed_ms);
+    void (*close)(wifi_snapshot_t *);
+    void (*test)(wifi_snapshot_t *, int id);
 } wifi_backend_t;

@@ -21,10 +21,11 @@ typedef struct
     wifi_snapshot_t state;
     int ids[WIFI_CAPACITY], count, group_size[WIFI_GROUPS];
     int cursor, return_id, action;
-    bool details, confirm, password;
+    bool details, confirm, password, scan_on_ready;
     wifi_ip_editor_t editor;
 } settings_wifi_t;
 
+const char * wifi_status_text(const wifi_snapshot_t * state);
 void settings_wifi_init(settings_wifi_t * w, const wifi_backend_t * backend);
 bool settings_wifi_select(settings_wifi_t * w, int index);
 bool settings_wifi_input(settings_wifi_t * w, settings_key_t key);

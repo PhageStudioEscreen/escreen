@@ -45,8 +45,9 @@ void settings_refresh(settings_model_t * m)
 
 static bool supported(const settings_model_t * m, settings_page_t page)
 {
+    if(page == PAGE_WLAN) return m->wifi.backend != NULL;
     if(!m->backend->stage) return true;
-    return page != PAGE_WLAN && page != PAGE_BT && page != PAGE_USB && page != PAGE_LANGUAGE;
+    return page != PAGE_BT && page != PAGE_USB && page != PAGE_LANGUAGE;
 }
 
 uint8_t settings_number(const settings_model_t * m, setting_id_t key)
@@ -190,7 +191,11 @@ bool settings_tick(settings_model_t * m, uint32_t elapsed_ms)
     m->data.preferences_changed = m->data.info_changed = m->data.display_changed = false;
     bool changed = m->backend->poll && m->backend->poll(&m->data, elapsed_ms);
     /* A skipped test can still have a child to reap after leaving WLAN. */
-    if(m->page != PAGE_WLAN && m->wifi.state.poll_pending) settings_wifi_tick(&m->wifi, elapsed_ms);
+    bool wifi_home = m->page == PAGE_HOME && settings_home[m->home] == PAGE_WLAN &&
+                     m->wifi.state.observation.status != WLAN_INTERACTIVE;
+    bool wifi_changed = false;
+    if(m->page != PAGE_WLAN && (m->wifi.state.poll_pending || wifi_home))
+        wifi_changed = settings_wifi_tick(&m->wifi, elapsed_ms) && wifi_home;
     const settings_controller_t * controller = m->page == PAGE_HOME ? NULL : settings_pages[m->page]->controller;
     /* A background change to an ordinary tile must not recreate a custom
      * page's input field or interrupt an in-progress animation. */
@@ -212,7 +217,7 @@ bool settings_tick(settings_model_t * m, uint32_t elapsed_ms)
                    (m->data.info_watched || (m->page == PAGE_HOME && settings_home[m->home] == PAGE_MORE)));
     }
     if(controller && controller->tick) return controller->tick(m, elapsed_ms) || (changed && m->backend->stage);
-    return changed;
+    return changed || wifi_changed;
 }
 
 static void open_page(settings_model_t * m, settings_page_t page)
