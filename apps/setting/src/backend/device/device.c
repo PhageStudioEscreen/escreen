@@ -5,6 +5,7 @@
 #include "backend/common/uart_hid.h"
 #include "pgs_settings.h"
 #include "backend/device/about.h"
+#include "backend/device/wlan.h"
 #include <glib.h>
 
 #include <stdlib.h>
@@ -452,4 +453,7 @@ const settings_backend_t settings_default_backend = {
     .apps           = &platform_apps_backend,
     .prepare_action = prepare_action,
     .system_action  = system_action,
+#ifdef PGS_SETTING_DEVICE_WLAN
+    .wifi = &device_wifi_backend,
+#endif
 };

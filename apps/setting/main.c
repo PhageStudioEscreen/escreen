@@ -34,6 +34,7 @@ static void check_exit(void)
         return;
     }
     pgs_transition_fade_out(PGS_TRANSITION_MS);
+    if(m->wifi.backend && m->wifi.backend->close) m->wifi.backend->close(&m->wifi.state);
     if(m->backend->close) m->backend->close(&m->data);
     pgs_cleanup();
 }

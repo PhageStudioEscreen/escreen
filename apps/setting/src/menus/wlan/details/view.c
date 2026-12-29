@@ -2,19 +2,23 @@
 #include "menus/wlan/view.h"
 
 #include <stdio.h>
+#include <string.h>
 
 static void connected_facts(lv_obj_t * facts, const settings_network_t * n, const char * signal, const char * channel)
 {
     const settings_wifi_t * w   = &setting_ui.model.wifi;
     const wifi_ip_config_t * ip = &w->state.ip[w->state.connected];
     char speed[24];
-    snprintf(speed, sizeof(speed), "%u Mbps", n->mbps);
+    if(n->mbps)
+        snprintf(speed, sizeof(speed), "%u Mbps", n->mbps);
+    else
+        strcpy(speed, "未知");
     const char * labels[] = {"IP 地址",     "路由器",   "连接速度", "Wi-Fi 标准",
                              "频段 / 信道", "信号强度", "安全性",   "IP 设置"};
     const char * values[] = {settings_wifi_ip(n, ip, IP_ADDRESS),
                              settings_wifi_ip(n, ip, IP_ROUTER),
                              speed,
-                             n->standard,
+                             n->standard ? n->standard : "未知",
                              channel,
                              signal,
                              n->security,
@@ -45,7 +49,9 @@ void wifi_show_network_details(void)
         /* Joining a LAN alone does not establish internet access. */
         network_ping_state_t state = w->state.ping.state;
         bool offline               = state == NET_PING_NO_REPLY || state == NET_PING_UNAVAILABLE;
-        caption       = offline ? ui_network_offline : state == NET_PING_ONLINE ? "已连接" : "已加入 WLAN";
+        caption = offline ? ui_network_offline : state == NET_PING_ONLINE ? "已连接" : "已加入 WLAN";
+        if(w->state.observation.managed && offline) caption = "检测未通过";
+        if(w->state.observation.managed && (!n->ip || !*n->ip)) caption = "暂无 IPv4";
         caption_color = offline ? 0xff928f : CONNECTED;
     }
     ui_radio_heading("WLAN  /  网络详情", n->ssid, caption, caption_color);
@@ -56,6 +62,8 @@ void wifi_show_network_details(void)
     char signal[24], channel[24];
     snprintf(signal, sizeof(signal), "%d dBm", n->dbm);
     snprintf(channel, sizeof(channel), "%s · %u", n->band, n->channel);
+    if(!n->dbm) strcpy(signal, "未知");
+    if(!n->channel) strcpy(channel, "未知");
     if(active)
         connected_facts(facts, n, signal, channel);
     else {

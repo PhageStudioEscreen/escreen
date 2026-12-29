@@ -2,6 +2,7 @@
 #include "backend/mock/network_ping.h"
 
 #include <string.h>
+#include <stdlib.h>
 
 static const settings_network_t networks[] = {
     /* SSID, RSSI, channel, secured, DHCP address, router, link Mbps, standard */
@@ -51,6 +52,27 @@ static void init(wifi_snapshot_t * w)
                            .saved         = {true, true, true},
                            .auto_join     = {true, true}};
     publish_scan(w);
+#ifndef PGS_SETTING_TESTS_ONLY
+    /* Exercise the device UI without ever probing the host network. */
+    const char * mode = getenv("PGS_SIM_WLAN");
+    if(mode && (!strcmp(mode, "ready") || !strcmp(mode, "waiting"))) {
+        bool ready     = !strcmp(mode, "ready");
+        w->observation = (wlan_observation_t){.status    = ready ? WLAN_READY : WLAN_NO_CONTROL,
+                                              .interface = "wlan0",
+                                              .up        = ready,
+                                              .radio     = RADIO_CLEAR,
+                                              .scan      = ready ? SCAN_COMPLETE : SCAN_NONE};
+        if(ready)
+            strcpy(w->observation.address, networks[0].ip);
+        else {
+            w->enabled       = false;
+            w->connected     = -1;
+            w->visible_count = 0;
+        }
+        memset(w->saved, 0, sizeof(w->saved));
+        for(int i = 0; i < w->network_count; i++) w->observation.token[i] = i + 1;
+    }
+#endif
 }
 
 static uint32_t duration_ms(const wifi_flow_t * f)

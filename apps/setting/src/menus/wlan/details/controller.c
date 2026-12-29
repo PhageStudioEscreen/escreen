@@ -26,7 +26,10 @@ void wifi_detail_input(settings_wifi_t * w, settings_key_t key)
         w->confirm = false;
         return;
     }
-    if(key == NAV_SCAN) return;
+    if(key == NAV_SCAN) {
+        if(w->state.connected == id && !w->confirm && w->backend->test) w->backend->test(&w->state, id);
+        return;
+    }
     if(key != NAV_ENTER) {
         int step = key == NAV_LEFT || key == NAV_UP ? -1 : 1;
         if(id == w->state.connected && (key == NAV_UP || key == NAV_DOWN))
