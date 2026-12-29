@@ -80,7 +80,7 @@ unset _escreen_env_self _escreen_env_home _escreen_sdk_home \
 pgs() {
     # Keep all Make targets (including install/clean) on the original path.
     case "${1:-}" in
-        capabilities|doctor|check|device|package|dev-package|--json|--version|--help|-h)
+        capabilities|doctor|check|app-info|developer-key|device|package|dev-package|--json|--version|--help|-h)
             "$ESCREEN_HOME/tools/escreen" "$@"
             return $?
             ;;

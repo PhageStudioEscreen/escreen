@@ -14,7 +14,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from pgs_pkg.formats import (BLOCK, FILE_LIMIT, FORMAT, INDEX_LIMIT, TARGET, check_bundle,
+from pgs_pkg.formats import (BLOCK, FILE_LIMIT, FORMAT, INDEX_LIMIT, TARGET, check_bundle, development_version,
                              check_index, check_library, core_key, identifier, load, openssl,
                              relative, require, sha256, sign, source_id, verify, version)
 from pgs_pkg.local import seal
@@ -95,6 +95,9 @@ def build(args, out):
         require(not any(path.samefile(args.key) for path in files.values()), "signing key inside app payload")
         check_bundle(bundle, info)
         core = info["dependencies"]["pgs_core"]
+        if source == "official":
+            require(not info["version"].endswith("-dev") and not core["version"].endswith("-dev"),
+                    "development builds cannot be published as official releases")
         soname = core_key(core)
         library = runtime / core["version"] / soname
         if soname not in checked and (args.full or soname not in libs or library.exists()):
@@ -109,9 +112,16 @@ def build(args, out):
             else:
                 libs[soname] = {"id": "pgs_core", **core, "asset": asset}
         checked.add(soname)
-        file = out / f"{app}-{info['version']}-{TARGET}.pgsapp"
-        asset = archive(file, files, base_url, offline=dict(info=info, source=source,
-                                                            library=libs[soname], key=args.key))
+        # Mark the signed payload, never edit the checkout or input staging tree.
+        with tempfile.TemporaryDirectory(dir=out) as tmp:
+            if getattr(args, "dev_version", False):
+                require(re.fullmatch("dev-[0-9a-f]{24}", source), "expected a development publisher")
+                info["version"] = development_version(info["version"])
+                files["info.json"] = Path(tmp)/"info.json"
+                files["info.json"].write_text(json.dumps(info, ensure_ascii=False, indent=2)+"\n", encoding="utf8")
+            file = out / f"{app}-{info['version']}-{TARGET}.pgsapp"
+            asset = archive(file, files, base_url, offline=dict(info=info, source=source,
+                                                                library=libs[soname], key=args.key))
         prior = [v for name, v in apps if name == app]
         if prior:
             old = apps[app, max(prior, key=version)]
@@ -149,6 +159,7 @@ def main():
     parser.add_argument("--root", type=Path, required=True, help="installed rootfs or staged DESTDIR")
     parser.add_argument("--runtime-root", type=Path, help="separate shared-library DESTDIR")
     parser.add_argument("--app", action="append", help="application ID; repeatable, default: all")
+    parser.add_argument("--dev-version", action="store_true", help="label the signed application as a development build")
     parser.add_argument("--source", required=True, help="stable source ID")
     parser.add_argument("--key", type=Path, required=True, help="private Ed25519 key, outside the project")
     parser.add_argument("--out", type=Path, required=True, help="new or empty release directory")

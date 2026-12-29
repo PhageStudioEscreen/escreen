@@ -65,6 +65,8 @@ def package(args):
           "OUTPUT_EXISTS", "请使用新的或空的输出目录，不覆盖现有文件")
     check(args.key.is_file(), "KEY_MISSING", "请指定已有的软件源签名密钥，不会创建或替换密钥")
     flags = ["--app", app, "--source", source, "--key", str(args.key.absolute()), "--out", str(out)]
+    if getattr(args, "dev_version", False):
+        flags.append("--dev-version")
     if args.revision is not None:
         check(args.revision > 0, "BAD_ARGUMENTS", "修订号须为正整数")
         flags.extend(["--revision", str(args.revision)])
@@ -137,7 +139,7 @@ def snapshot(package, public_key, directory, limit):
                     dst.write(block)
                 check(not src.read(1), "BAD_PACKAGE", "读取期间应用包发生变化")
         inspector = PackageClient(directory / "inspection")
-        summary, entry, lib, _ = local.inspect(inspector, copy, public_key)
+        summary, entry, lib, _ = local.inspect(inspector, copy, public_key, verify_only=True)
         return copy, dict(app=summary["id"], version=summary["version"], source=summary["source"],
                           runtime=lib["asset"]["file"], bytes=entry["asset"]["bytes"], sha256=summary["sha256"])
     except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, subprocess.SubprocessError) as exc:

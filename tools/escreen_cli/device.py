@@ -14,6 +14,9 @@ from .project import host_env, snapshot
 
 
 HINTS = {
+    "NO_ORIGINAL": "设备上没有此应用的非开发版备份",
+    "BAD_ORIGINAL": "原版备份或所需运行库无法核验，未替换应用",
+    "HAS_ORIGINAL": "此应用有原版备份，请使用恢复原版",
     "PKG_UNAVAILABLE": "请核对板端 pgs-pkg 是否提供 deploy，不回退到 Shell",
     "UNTRUSTED_SOURCE": "请在设备上独立核对来源和指纹，不自动信任公钥",
     "BAD_PACKAGE": "核对设备上的包签名、目标平台及内容",
@@ -68,13 +71,38 @@ def deployment_result(row, operation, args):
         formats.version(value["version"])
         formats.source_id(value["source"])
         protocol(isinstance(value["name"], str) and value["name"].isprintable() and 0 < len(value["name"]) <= 128)
-        return {k: value[k] for k in ("pick", "app", "name", "source", "version")}
+        result = {k: value[k] for k in ("pick", "app", "name", "source", "version")}
+        if kind == "launch" and "uninstall" in value:
+            protocol(value["uninstall"] == "uninstall:"+app and type(value["system"]) is bool)
+            result.update(uninstall=value["uninstall"], system=value["system"])
+        if "original" in value:
+            original = value["original"]
+            protocol(kind in ("launch", "install") and value["version"].endswith("-dev")
+                     and "uninstall" not in value)
+            if original is None:
+                protocol(kind == "install")
+                result["original"] = None
+            else:
+                formats.version(original["version"])
+                protocol(not original["version"].endswith("-dev"))
+                result["original"] = dict(version=original["version"], source=formats.source_id(original["source"]))
+                if kind == "launch":
+                    protocol(value["restore"] == "restore:"+app)
+                    result["restore"] = value["restore"]
+        if kind == "launch" and value.get("original_error") is True:
+            protocol("original" not in value and "uninstall" not in value)
+            result["original_error"] = True
+        return result
 
     try:
         if operation == "list":
             protocol(isinstance(row["items"], list) and len(row["items"]) <= 96
                      and type(row["skipped"]) is int and row["skipped"] >= 0)
-            return dict(items=[item(v) for v in row["items"]], skipped=row["skipped"])
+            result = dict(items=[item(v) for v in row["items"]], skipped=row["skipped"])
+            if "installed_complete" in row:
+                protocol(type(row["installed_complete"]) is bool)
+                result["installed_complete"] = row["installed_complete"]
+            return result
         plan = row if operation == "plan" else row["plan"]
         result = item(plan)
         if operation != "receipt":
@@ -90,8 +118,16 @@ def deployment_result(row, operation, args):
         formats.core_key(dict(soname=plan["core"], version=plan["core"].split(".so.")[-1]))
         protocol(type(plan["install_runtime"]) is bool and type(plan["required"]) is int and plan["required"] >= 0
                  and isinstance(plan["risks"], list) and len(set(plan["risks"])) == len(plan["risks"])
-                 and set(plan["risks"]) <= {"unofficial", "downgrade", "replace_previous", "switch_app"}
-                 and ("switch_app" not in plan["risks"] or plan["pick"].startswith("launch:")))
+                 and set(plan["risks"]) <= {"unofficial", "downgrade", "replace_previous", "switch_app",
+                                            "exit_app", "remove_app", "remove_system"}
+                 and ("switch_app" not in plan["risks"] or plan["pick"].startswith("launch:"))
+                 and ("exit_app" not in plan["risks"] or plan["pick"].startswith(("install:", "uninstall:", "rollback:", "restore:")))
+                 and len(set(plan["risks"]) & {"remove_app", "remove_system"}) == int(plan["pick"].startswith("uninstall:")))
+        if plan["pick"].startswith("uninstall:"):
+            protocol(plan["current"] == plan["version"] and not plan["install_runtime"] and not plan["required"])
+        if plan["pick"].startswith("restore:"):
+            protocol(plan["current"].endswith("-dev") and not plan["version"].endswith("-dev")
+                     and not plan["install_runtime"] and not plan["required"])
         result.update({k: plan[k] for k in ("current", "sha256", "token", "publisher", "core", "install_runtime",
                                             "required", "risks")})
         if operation == "plan":
@@ -102,7 +138,7 @@ def deployment_result(row, operation, args):
                  and type(row["expires"]) in (int, float) and math.isfinite(row["expires"])
                  and re.fullmatch(r"[\w.-]{0,48}", row["project"]))
         if row["state"] == "succeeded":
-            expected = "running" if plan["pick"].startswith("launch:") else "installed"
+            expected = {"launch":"running", "uninstall":"removed", "restore":"restored"}.get(plan["pick"].partition(":")[0], "installed")
             protocol(row.get("verified") == expected and "code" not in row)
         else:
             protocol("verified" not in row)
@@ -252,6 +288,32 @@ class Device:
             exc.result["request_id"] = args.request_id
             raise
 
+    def build_stage(self, result):
+        from types import SimpleNamespace
+        from .development import dev_package
+        from .workspace import app_info
+        args = self.args
+        check(result["can_deploy"] and self.files and "adb.push" in self.allowed,
+              "DENIED", "编译安装需要同时拥有文件传输和应用部署权限")
+        check(re.fullmatch("[0-9a-f]{64}", args.fingerprint), "BAD_ARGUMENTS", "请先核对签名")
+        original = app_info(args.app)
+        check(original["revision"] == args.manifest, "MANIFEST_CHANGED", "应用信息已变化")
+        with tempfile.TemporaryDirectory(prefix="escreen-workspace-") as tmp:
+            out = Path(tmp)/"release"
+            built, files = dev_package(SimpleNamespace(app=args.app, out=out, legacy_app_key=False,
+                                                       fingerprint=args.fingerprint, root=None, revision=None))
+            check(app_info(args.app) == original and built["version"] == formats.development_version(original["version"]),
+                  "MANIFEST_CHANGED", "编译期间应用信息已变化，未发送应用包")
+            packages = [f["file"] for f in files if f["file"].endswith(".pgsapp")]
+            check(len(packages) == 1, "PACKAGE_FAILED", "没有找到唯一的应用包")
+            args.package, args.public_key = out/packages[0], out/(built["source"]+".pub")
+            # The grant, policy or device may have changed during compilation.
+            current = self.identify()
+            check(current["scope"] == result["scope"], "STALE_REQUEST", "授权模式已变化，未发送")
+            self.online()
+            transfer, _ = self.stage()
+            return dict(result, transfer=transfer), []
+
     def stage(self):
         args = self.args
         with tempfile.TemporaryDirectory(prefix="escreen-stage-") as tmp:
@@ -285,7 +347,7 @@ class Device:
                      "deploy-receipt": "receipt"}[args.operation]
         flags = []
         if operation in ("plan", "submit"):
-            check(re.fullmatch(r"install:[a-f0-9]{64}|(?:rollback|launch):[A-Za-z_][A-Za-z0-9_]{0,99}", args.pick),
+            check(re.fullmatch(r"install:[a-f0-9]{64}|(?:rollback|launch|uninstall|restore):[A-Za-z_][A-Za-z0-9_]{0,99}", args.pick),
                   "BAD_SELECTION", "请使用 deploy-list 返回的完整选项标识")
             flags.append("--pick="+args.pick)
         if operation in ("submit", "receipt"):
@@ -306,6 +368,8 @@ class Device:
             return dict(result, transfer=self.receipt(self.call("job", "find", "--request-id="+args.request_id))), []
         self.online()
         result["adb"] = "online"
+        if args.operation == "build-stage":
+            return self.build_stage(result)
         if args.operation == "status":
             return result, []
         if args.operation == "screenshot":
