@@ -35,6 +35,18 @@ static bool receive(pgs_settings_t * client, unsigned job, pgs_snapshot_t * snap
             if(d->has_observation) printf(" observed=%u", d->observed_raw);
             putchar('\n');
         }
+        const pgs_keyboard_t * k = &snapshot->keyboard;
+        if(k->valid) {
+            printf("keyboard seq=%" PRIu64 " generation=%" PRIu64 " %s %s charge=%s reason=%s", k->sequence,
+                   k->generation, k->link, k->sample,
+                   k->charge == PGS_CHARGE_ACTIVE ? "Charging"
+                   : k->charge == PGS_CHARGE_IDLE ? "Idle"
+                                                  : "Unknown",
+                   *k->reason ? k->reason : "-");
+            if(k->has_protocol) printf(" protocol=%04x", k->protocol);
+            if(k->has_level) printf(" level=%u", k->level);
+            putchar('\n');
+        }
         fflush(stdout);
         return true;
     }

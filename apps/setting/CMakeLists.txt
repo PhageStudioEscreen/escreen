@@ -40,7 +40,7 @@ if(PGS_SETTING_TESTS_ONLY AND NOT DEFINED PGS_CONFIG_INCLUDED)
     add_executable(test_setting_battery ../../sim/tools/test_setting_battery.c
         src/core/battery_config.c ${setting_model} ${setting_provider})
     add_executable(test_uart_hid ../../sim/tools/test_uart_hid.c src/backend/common/uart_hid.c
-        src/backend/common/hid_reports.c src/backend/common/hid_version.c)
+        src/backend/common/hid_reports.c src/backend/common/hid_transport.c)
     target_include_directories(test_uart_hid PRIVATE ../../utils)
     add_executable(test_setting_bluetooth ../../sim/tools/test_setting_bluetooth.c ${setting_model} ${setting_provider})
     add_executable(test_setting_usb ../../sim/tools/test_setting_usb.c ${setting_model} ${setting_provider})

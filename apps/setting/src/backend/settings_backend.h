@@ -115,6 +115,10 @@ typedef struct
     /* The asynchronous provider publishes independently refreshed groups. */
     bool info_watched, request_info, info_changed, display_changed, preferences_changed;
     const char * display_notice;
+    bool keyboard_watched, request_keyboard, keyboard_changed;
+    bool battery_watched, battery_visible, battery_changed;
+    const char * battery_notice;
+    keyboard_info_t keyboard_info;
     /* Optional device provider. values[] is its UI projection (including
      * drafts); the committed snapshot and outstanding patch stay private. */
     struct

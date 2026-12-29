@@ -181,7 +181,12 @@ static void edit_input(settings_model_t * m, settings_key_t key)
 
 bool settings_tick(settings_model_t * m, uint32_t elapsed_ms)
 {
-    m->data.info_watched        = m->page == PAGE_MORE || m->page == PAGE_ABOUT || m->page == PAGE_STORAGE;
+    m->data.info_watched     = m->page == PAGE_MORE || m->page == PAGE_ABOUT || m->page == PAGE_STORAGE;
+    m->data.keyboard_watched = m->page == PAGE_KEYBOARD_DETAILS;
+    m->data.battery_watched  = m->page == PAGE_BATTERY;
+    m->data.battery_visible =
+        m->data.battery_watched || (m->page == PAGE_HOME && settings_home[m->home] == PAGE_BATTERY);
+    m->data.keyboard_changed = m->data.battery_changed = false;
     m->data.preferences_changed = m->data.info_changed = m->data.display_changed = false;
     bool changed = m->backend->poll && m->backend->poll(&m->data, elapsed_ms);
     /* A skipped test can still have a child to reap after leaving WLAN. */
@@ -192,11 +197,17 @@ bool settings_tick(settings_model_t * m, uint32_t elapsed_ms)
     if(m->backend->stage && changed) {
         m->battery_internal = m->data.preferences.internal;
         m->mic_filter       = m->data.preferences.mic;
-        if(m->page == PAGE_BATTERY && m->battery_internal && m->tile == BATTERY_READ_ONLY) m->tile = BATTERY_WARNING;
+        if(m->page == PAGE_BATTERY) {
+            if(!m->battery_internal)
+                m->tile = BATTERY_READ_ONLY;
+            else if(m->tile == BATTERY_READ_ONLY)
+                m->tile = BATTERY_WARNING;
+        }
         if(m->page == PAGE_DISPLAY && !display_row_enabled(m, m->tile)) m->tile = DISPLAY_BRIGHTNESS;
         bool prefs = m->page == PAGE_HOME || m->page == PAGE_DISPLAY || m->page == PAGE_SOUND ||
                      m->page == PAGE_BATTERY || (m->page == PAGE_SYSTEM && !m->system.confirm);
-        changed = (m->data.preferences_changed && prefs) || (m->data.display_changed && m->page == PAGE_DISPLAY) ||
+        changed = (m->data.battery_changed && m->data.battery_visible) || (m->data.preferences_changed && prefs) ||
+                  (m->data.display_changed && m->page == PAGE_DISPLAY) ||
                   (m->data.info_changed &&
                    (m->data.info_watched || (m->page == PAGE_HOME && settings_home[m->home] == PAGE_MORE)));
     }

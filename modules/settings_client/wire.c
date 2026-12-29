@@ -121,12 +121,12 @@ bool display_unpack(GVariant * caps, pgs_display_t * out)
     GVariantIter iter;
     GVariant * value;
     const char * key;
-    g_autoptr(GHashTable) seen = g_hash_table_new(g_str_hash, g_str_equal);
+    g_autoptr(GHashTable) seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     g_variant_iter_init(&iter, dict);
     while(g_variant_iter_next(&iter, "{&sv}", &key, &value)) {
         bool raw = !strcmp(key, "max_raw") || !strcmp(key, "min_visible_raw") || !strcmp(key, "observed_raw") ||
                    !strcmp(key, "requested_raw");
-        bool ok = g_hash_table_add(seen, (void *)key) && (!raw || g_variant_is_of_type(value, G_VARIANT_TYPE_UINT32));
+        bool ok = g_hash_table_add(seen, g_strdup(key)) && (!raw || g_variant_is_of_type(value, G_VARIANT_TYPE_UINT32));
         g_variant_unref(value);
         if(!ok) return false;
     }
@@ -144,8 +144,8 @@ bool display_unpack(GVariant * caps, pgs_display_t * out)
        (max && (!d.min_visible_raw || d.max_raw < d.min_visible_raw)) || (set && (!max || !strcmp(d.driver, "none"))) ||
        ((off || dim) && !set) || ((d.has_request || d.has_observation) && !max) || d.observed_raw > d.max_raw ||
        d.requested_raw > d.max_raw ||
-       (!strcmp(d.status, "Verified") &&
-        (blank || strcmp(d.readback, "hardware") || !d.has_request || !d.has_observation || d.observed_raw != d.requested_raw)))
+       (!strcmp(d.status, "Verified") && (blank || strcmp(d.readback, "hardware") || !d.has_request ||
+                                          !d.has_observation || d.observed_raw != d.requested_raw)))
         return false;
     d.can_set = set;
     d.can_dim = dim;

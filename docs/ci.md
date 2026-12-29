@@ -13,9 +13,9 @@
 | 作业 | 执行环境 | 检查内容 |
 | --- | --- | --- |
 | `arm` | 自建 Linux x64 Runner，挂载只读 Buildroot 工具链 | 检出固定版本子模块，逐个构建默认应用、库和独立设置服务，检查 ARM 安装树、迁移、签名安装、更新及回滚 |
-| `Settings · static analysis and headless tests` | GitHub 托管 Ubuntu 24.04，不需要 SDK、显示器或硬件 | 对不依赖 LVGL 的设置模型和后端运行 GCC `-fanalyzer`，将告警视为错误；再用 AddressSanitizer 和 UBSan 运行原有 10 项[无屏测试](setting-architecture.md#回归验证)、[私有总线集成测试](setting-device-phase1.md#验收记录)和[显示契约测试](setting-device-phase2.md#分层验证) |
+| `Settings · static analysis and headless tests` | GitHub 托管 Ubuntu 24.04，不需要 SDK、显示器或硬件 | 对不依赖 LVGL 的设置模型和后端运行 GCC `-fanalyzer`，将告警视为错误；再用 AddressSanitizer 和 UBSan 运行原有 10 项[无屏测试](setting-architecture.md#回归验证)、[私有总线集成测试](setting-device/phase1/verification.md#验收记录)、[显示契约测试](setting-device/phase2/verification.md#分层验证)和[键盘契约测试](../services/settingsd/tests/test_keyboard.c) |
 
-静态分析包含设备电源命令分支，但不执行它。无屏测试只走预览分支，不能重启 Runner。显示测试覆盖原版 DCS/PWM 路由、显示状态和偏好事务、前台锁、输入丢失、监护恢复及独立总线断线；ARM 产物检查还须验证 core 0.1.1 及唤醒过滤包装确实链接。上述作业不创建 Release，也不代替实板验收或 PR 代码评审。
+静态分析包含设备电源命令分支，但不执行它。无屏测试只走预览分支，不能重启 Runner。显示测试覆盖原版 DCS/PWM 路由、显示状态和偏好事务、前台锁、输入丢失、监护恢复及独立总线断线；ARM 产物检查还须验证 core 0.1.1 及唤醒过滤包装确实链接。第三阶段增加[键盘工作线程](../services/settingsd/keyboard/)、主题收包与只读监听分析；私有总线使用独立临时目录、包边界保真的模拟设备和测试时钟，不访问真实 HID。ARM 安装检查核对两应用和服务的 GIO 依赖、硬件规则、总线策略及测试开关。上述作业不创建 Release，也不代替实板验收或 PR 代码评审。
 
 ## ARM 构建范围
 

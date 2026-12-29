@@ -8,6 +8,7 @@ typedef struct
 {
     GMutex mutex;
     int wake_fd;
+    gint * inhibit_queries;
     GThread * thread;
     bool running, automatic, supervised, provisional, blank_pending;
     preferences_t prefs;
@@ -19,7 +20,7 @@ typedef struct
     int heartbeat;
 } display_t;
 
-void display_start(display_t * d, const store_t * s, int heartbeat);
+void display_start(display_t * d, const store_t * s, int heartbeat, gint * inhibit_queries);
 bool display_stop(display_t * d);
 bool display_prepare(display_t * d, const preferences_t * candidate);
 void display_finish(display_t * d, const store_t * s, bool success);

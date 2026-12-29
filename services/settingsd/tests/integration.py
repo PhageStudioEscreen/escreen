@@ -38,6 +38,7 @@ class Service(unittest.TestCase):
         # Phase-one compatibility tests have no commissioned panel.
         hw = json.loads(HARDWARE.read_text())
         hw.pop("display", None)
+        hw.pop("keyboard", None)
         self.hardware.write_text(json.dumps(hw))
         self.system = r / "userdata/pgs/system"
         self.legacy = r / "userdata/pgs/apps/setting/config.json"
@@ -146,6 +147,478 @@ class Service(unittest.TestCase):
                 return reply
             time.sleep(.02)
         self.fail(f"Expected {status}, got {reply}")
+
+    def keyboard(self, enabled=True, port="serial2-0", name="hidraw7"):
+        self.channel = self.root / "run" / name
+        self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        self.addCleanup(self.listener.close)
+        self.listener.bind(str(self.channel))
+        self.listener.listen(4)
+        self.listener.settimeout(3)
+        hw = json.loads(self.hardware.read_text())
+        hw["keyboard"] = dict(version=1, allow_queries=enabled)
+        self.hardware.write_text(json.dumps(hw))
+        self.clock = self.root / "clock"
+        self.advance(0)
+        self.port = self.root / "sys/bus/serial/devices" / port
+        self.hid = self.port / "0013:4152:A401.0001"
+        (self.hid / "hidraw" / name).mkdir(parents=True)
+        (self.port / "of_node").mkdir()
+        (self.port / "of_node/compatible").write_bytes(b"pgs,hid-over-uart\0")
+        (self.hid / "uevent").write_text("HID_ID=0013:00004152:0000A401\nHID_NAME=Fixture\n")
+        self.descriptor = self.hid / "report_descriptor"
+        self.descriptor.write_bytes(bytes.fromhex(
+            "06 a0 ff 09 a1 a1 01 85 0d 09 a2 15 00 26 ff 00 95 20 75 08 81 02 "
+            "85 0e 09 a3 15 00 26 ff 00 95 16 75 08 91 02 c0"))
+
+    def advance(self, ms):
+        temp = self.clock.with_suffix(".tmp")
+        temp.write_text(str(ms))
+        temp.replace(self.clock)
+
+    def query(self, cmd):
+        self.peer.settimeout(3)
+        self.assertEqual(self.peer.recv(64), bytes([14,cmd]))
+
+    def report(self, cmd, *payload):
+        self.peer.send(bytes([13,cmd,*payload]).ljust(22, b"\xaa"))
+
+    def quiet(self, channel=None):
+        import select
+        self.assertFalse(select.select([channel or self.peer], [], [], .12)[0])
+
+    def connect_keyboard(self, version=1):
+        self.peer, _ = self.listener.accept()
+        self.addCleanup(self.peer.close)
+        self.query(1)
+        if version is not None:
+            self.report(1, version, 0)
+
+    def kb(self, expected, state="Ready"):
+        deadline = time.monotonic() + 3
+        while True:
+            reply=self.snapshot(state)
+            self.assertIn("'keyboard': <",reply)
+            part=reply.split("'keyboard': <",1)[1].split("}>",1)[0]
+            if expected in part:
+                self.generation=int(re.search(r"'generation': <uint64 (\d+)>",part).group(1))
+                return part
+            if time.monotonic()>deadline:
+                self.fail(f"{expected} not found in {part}")
+            time.sleep(.03)
+
+    def hint(self, scope, error=None, generation=None, epoch=None):
+        return self.call("RequestKeyboardRefresh",epoch or self.epoch,
+                         str(generation or self.generation),scope,error=error)
+
+    def test_keyboard_queries(self):
+        self.keyboard()
+        self.start()
+        before=self.main.read_bytes()
+        self.connect_keyboard()
+        self.query(36)
+        self.report(36,2,95)
+        data=self.kb("'level': <uint32 95>")
+        self.assertIn("Charging",data)
+        self.assertIn("'protocol': <uint32 1>",data)
+        self.hint("battery")
+        self.hint("details")
+        self.quiet()
+        self.advance(5000)
+        self.hint("battery")
+        self.query(36)
+        self.hint("theme")
+        self.report(37,45)
+        self.quiet()
+        self.report(36,0,78)
+        self.assertIn("Unknown",self.kb("'level': <uint32 78>"))
+        for cmd in (32,33,34,35,37):
+            self.query(cmd)
+            self.report(cmd,0)
+        self.quiet()
+        self.assertEqual(before,self.main.read_bytes())
+        self.assertFalse(self.backup.exists())
+        self.snapshot(revision=1)
+
+    def test_keyboard_battery(self):
+        self.keyboard()
+        self.start()
+        self.connect_keyboard()
+        self.query(36)
+        for frame in (b'\x0d\x24\x02\x60', bytes(22), bytes([15])+bytes(21),
+                      bytes([13,36])+bytes(19), bytes([13,36])+bytes(21), bytes([13,36])+bytes(120)):
+            self.peer.send(frame)
+        self.report(36,0,100)
+        self.assertNotIn("'level'", self.kb("InvalidSample"))
+        self.report(36,0,78)
+        self.assertIn("Unknown",self.kb("'level': <uint32 78>"))
+        self.report(36,0,100)
+        self.assertIn("Unknown",self.kb("'level': <uint32 100>"))
+        self.report(36,1,0)
+        self.assertIn("Idle",self.kb("'level': <uint32 0>"))
+        self.report(36,2,255)
+        data=self.kb("Charging")
+        self.assertNotIn("'level'",data)
+        self.assertIn("PartialSample",data)
+        self.report(36,3,50)
+        self.assertIn("Unknown",self.kb("'level': <uint32 50>"))
+
+    def test_keyboard_timeout(self):
+        self.keyboard()
+        self.start()
+        self.connect_keyboard()
+        self.query(36)
+        self.report(36,1,70)
+        self.kb("Fresh")
+        self.advance(30000)
+        self.query(36)
+        self.advance(30350)
+        self.assertIn("'level': <uint32 70>",self.kb("Timeout"))
+        self.hint("battery")
+        self.advance(31349)
+        self.quiet()
+        self.advance(31350)
+        self.query(36)
+        self.advance(74999)
+        self.assertIn("Fresh",self.kb("Timeout"))
+        self.advance(75000)
+        self.assertNotIn("'level'", self.kb("Stale"))
+        self.report(36,1,70)
+        renewed=self.kb("Fresh")
+        self.advance(100000)
+        self.report(36,1,70)
+        self.quiet()
+        self.assertEqual(renewed,self.kb("Fresh"))
+        self.advance(150001)
+        self.query(36)
+        self.assertIn("Fresh",self.kb("Ready"))
+        self.advance(175000)
+        self.kb("Stale")
+
+    def test_keyboard_identity_and_generation(self):
+        self.keyboard()
+        self.start()
+        self.connect_keyboard()
+        self.query(36)
+        self.report(36,2,92)
+        self.kb("Fresh")
+        old=self.generation
+        self.peer.close()
+        self.connect_keyboard(None)
+        self.assertNotIn("'level'", self.kb("Probing"))
+        self.assertGreater(self.generation,old)
+        self.hint("theme",error="Conflict",generation=old)
+        self.report(1,2,0)
+        self.assertIn("ProtocolVersion",self.kb("Unsupported"))
+        self.advance(45000)
+        self.quiet()
+        self.hid.rename(self.root/"gone")
+        self.advance(46000)
+        self.assertNotIn("'instance'", self.kb("NotEnumerated"))
+
+    def test_keyboard_no_queries(self):
+        self.keyboard(enabled=False)
+        self.start()
+        self.kb("Disabled")
+        self.hint("theme")
+        self.quiet(self.listener)
+        self.stop()
+        hw=json.loads(self.hardware.read_text())
+        hw["keyboard"]["allow_queries"]=True
+        self.hardware.write_text(json.dumps(hw))
+        (self.port/"of_node/compatible").write_bytes(b"pgs,hid-over-uart-extra\0")
+        self.start()
+        self.kb("NoInterface")
+        self.quiet(self.listener)
+        self.stop()
+        (self.port/"of_node/compatible").write_bytes(b"pgs,hid-over-uart\0")
+        other=self.hid/"hidraw/hidraw9"
+        other.mkdir()
+        self.start()
+        self.kb("MultipleDevices")
+        self.quiet(self.listener)
+        self.stop()
+        other.rmdir()
+        self.descriptor.write_bytes(self.descriptor.read_bytes().replace(b'\x95\x20', b'\x95\x04'))
+        self.start()
+        self.kb("NoCollection")
+        self.quiet(self.listener)
+
+    def test_keyboard_access(self):
+        self.keyboard()
+        self.fault.write_text("nomount")
+        self.start("ReadOnly")
+        self.connect_keyboard()
+        self.query(36)
+        self.report(36,1,56)
+        self.kb("Fresh","ReadOnly")
+        self.hint("bad",error="InvalidArgs")
+        self.hint("details",error="Conflict",epoch="wrong")
+        (self.root/"deny-query").touch()
+        self.hint("theme",error="AccessDenied")
+        self.quiet()
+        self.assertFalse(self.system.exists())
+
+    def test_keyboard_write_faults(self):
+        self.keyboard()
+        for fault in ("eintr", "again", "short"):
+            (self.root / ("keyboard-" + fault)).touch()
+        self.start()
+        self.peer, _ = self.listener.accept()
+        self.addCleanup(self.peer.close)
+        self.quiet()
+        self.assertFalse((self.root / "keyboard-eintr").exists())
+        self.assertFalse((self.root / "keyboard-again").exists())
+        self.advance(10)
+        self.kb("WriteError")
+        self.report(1, 1, 0)  # a short write cannot authorize the v1 commands
+        self.quiet()  # no tail of a short write, no battery query
+        self.assertNotIn("'protocol'", self.kb("WriteError"))
+        self.advance(1009)
+        self.quiet()
+        self.advance(1010)
+        self.query(1)
+        self.report(1, 1, 0)
+        self.query(36)
+        self.report(36, 1, 80)
+        self.kb("Fresh")
+
+    def test_keyboard_flood(self):
+        self.keyboard()
+        self.start()
+        self.connect_keyboard()
+        self.query(36)
+        self.report(36, 1, 90)
+        self.kb("Fresh")
+        self.hint("theme")
+        self.query(32)
+        # More than one drain budget, with neither a status nor a valid reply.
+        batch = bytes([11]) + bytes(32)
+        for _ in range(256):
+            self.peer.send(batch)
+        self.advance(350)
+        self.query(33)
+        self.report(33, 0)
+        self.query(34)
+        self.report(34, 2)
+        self.query(35)
+        self.report(35, 0)
+        self.query(37)
+        self.report(37, 0)
+        self.quiet()
+        self.advance(1350)
+        self.query(32)
+        self.report(32, 0)
+        self.assertIn("'level': <uint32 90>", self.kb("Fresh"))
+
+    def test_keyboard_inconsistent_identity(self):
+        self.keyboard()
+        self.start()
+        self.connect_keyboard()
+        self.query(36)
+        self.report(36, 2, 95)
+        self.kb("Fresh")
+        # The bus matches, but the sysfs child and its uevent disagree.
+        (self.hid / "uevent").write_text("HID_ID=0013:00004152:0000A402\n")
+        self.advance(1000)
+        self.assertNotIn("'level'", self.kb("NotEnumerated"))
+        self.quiet(self.listener)
+        (self.hid / "uevent").write_text("HID_ID=0013:00004152:0000A401\n")
+        self.hid.rename(self.port / "0013:4152:A401.not-hex")
+        self.advance(2000)
+        self.quiet(self.listener)
+
+    def test_keyboard_sender_limit(self):
+        self.keyboard()
+        self.start()
+        self.connect_keyboard()
+        self.query(36)
+        self.report(36, 1, 72)
+        self.kb("Fresh")
+        subprocess.run([CLIENT, "burst", self.epoch, str(self.generation)], env=self.env,
+                       check=True, timeout=10)
+        # Another sender can still read and ask for a refresh.
+        self.hint("details")
+        self.snapshot(revision=1)
+        self.quiet()
+
+    def test_keyboard_same_name_rebind(self):
+        self.keyboard()
+        self.start()
+        self.connect_keyboard()
+        self.query(36)
+        self.report(36, 1, 68)
+        self.kb("Fresh")
+        self.hint("theme")
+        self.query(32)
+        old = self.generation
+        # Retain the old fd while replacing the inode at precisely the same path.
+        node = self.hid / "hidraw/hidraw7"
+        node.rename(self.root / "retired")
+        node.mkdir()
+        self.advance(1000)
+        previous = self.peer
+        self.connect_keyboard(None)
+        self.kb("Probing")
+        self.assertGreater(self.generation, old)
+        self.assertEqual(previous.recv(64), b"")
+        self.report(1, 1, 0)
+        self.query(36)
+        self.report(36, 0, 100)
+        self.assertNotIn("'level'", self.kb("InvalidSample"))
+        self.report(36, 2, 96)
+        self.kb("'level': <uint32 96>")
+        self.quiet()
+
+    def test_keyboard_off_traffic(self):
+        self.panel(auto=True)
+        self.keyboard()
+        self.start(supervise=True)
+        self.connect_keyboard()
+        self.query(36)
+        self.report(36,1,10)
+        self.kb("Fresh")
+        self.advance(30000)
+        self.raw(51)
+        self.query(36)
+        self.report(36,1,22)
+        self.kb("'level': <uint32 22>")
+        self.advance(300000)
+        self.raw(0)
+        self.kb("Stale")
+        # A 270s jump can make a background poll due in the same tick as
+        # blanking. Finish that in-flight query, not a new one while Off.
+        import select
+        if select.select([self.peer], [], [], .05)[0]:
+            self.query(36)
+        self.report(36,2,24)
+        self.kb("'level': <uint32 24>")
+        self.raw(0)
+        self.assertIn("'Off'",self.snapshot(revision=1))
+        self.hint("theme")
+        self.advance(330000)
+        self.quiet()
+        with socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as m:
+            m.sendto(bytes([15,1,2,3,4,5,1,1]),str(self.root/"run/monitor.sock"))
+        self.raw(166)
+        self.query(36)
+
+    def test_keyboard_multi_port_and_limits(self):
+        self.keyboard()
+        diag=self.port / "uart_hid"
+        diag.mkdir()
+        for name,limit in (("input_max",21),("output_max",1)):
+            node=diag / name
+            node.write_text(str(limit))
+            self.start()
+            self.kb("NoCollection")
+            self.quiet(self.listener)
+            self.stop()
+            node.unlink()
+        other=self.port.parent / "serial3-1"
+        (other / "of_node").mkdir(parents=True)
+        (other / "of_node/compatible").write_bytes(b"pgs,hid-over-uart\0")
+        self.start()
+        self.kb("Ambiguous")
+        self.quiet(self.listener)
+        shutil.rmtree(other)
+        self.advance(1000)
+        self.connect_keyboard()
+        self.query(36)
+        self.report(36,1,90)
+        old=self.kb("Fresh")
+        self.assertIn("90",old)
+        (self.hid/"uevent").write_text("HID_ID=0003:00004152:0000A401\n")
+        self.advance(2000)
+        self.assertNotIn("'level'",self.kb("NotEnumerated"))
+
+    def test_keyboard_version_gate(self):
+        self.keyboard()
+        self.start()
+        self.connect_keyboard(None)
+        self.report(36,2,95)
+        self.advance(350)
+        data=self.kb("Timeout")
+        self.assertNotIn("'level'",data)
+        self.hint("details")
+        self.hint("theme")
+        self.advance(1349)
+        self.quiet()
+        self.advance(1350)
+        self.query(1)
+        self.report(1,1,0)
+        self.query(36)
+        self.report(36,1,56)
+        self.kb("Fresh")
+        for cmd in (32,33,34,35,37):
+            self.query(cmd)
+            self.report(cmd,0)
+        self.quiet()
+
+    def test_keyboard_internal(self):
+        self.keyboard()
+        hw=json.loads(self.hardware.read_text())
+        hw["battery"]={"type":"internal"}
+        self.hardware.write_text(json.dumps(hw))
+        self.start()
+        self.connect_keyboard()
+        self.kb("Ready")
+        self.advance(30000)
+        self.hint("battery")
+        self.quiet()
+        self.hint("theme")
+        self.query(36)
+        self.report(36,2,95)
+        self.assertIn("Charging",self.kb("Fresh"))
+        self.assertIn("'battery.internal': <true>",self.snapshot(revision=1))
+        self.apply({"battery.saver":True})
+        self.snapshot(revision=2)
+
+    def test_keyboard_with_draft_and_reset(self):
+        self.panel(auto=True)
+        self.keyboard()
+        self.start(supervise=True)
+        self.connect_keyboard()
+        self.query(36)
+        self.report(36, 2, 60)
+        self.kb("Fresh")
+        with subprocess.Popen([CLIENT, "mixed"], env=self.env, stdout=subprocess.PIPE, text=True) as child:
+            try:
+                self.assertEqual(child.stdout.readline().strip(), "draft")
+                self.advance(30000)
+                self.raw(51)
+                self.snapshot(revision=1)
+                self.report(36, 1, 72)
+                self.assertEqual(child.stdout.readline().strip(), "confirm")
+                self.snapshot(revision=2)
+                self.report(36, 2, 81)
+                self.assertEqual(child.wait(timeout=9), 0)
+            finally:
+                if child.poll() is None:
+                    child.terminate()
+        self.snapshot(revision=3)
+        self.assertIn("Charging", self.kb("'level': <uint32 81>"))
+
+    def test_keyboard_device_projection(self):
+        self.keyboard()
+        self.start()
+        self.connect_keyboard()
+        self.query(36)
+        self.report(36,0,78)
+        self.kb("Fresh")
+        self.advance(6000)
+        with subprocess.Popen([CLIENT,"battery"],env=self.env,stdout=subprocess.PIPE,text=True) as client:
+            try:
+                self.query(36)
+                self.assertEqual(client.stdout.readline().strip(),"battery ready")
+                self.report(36,2,95)
+                self.assertEqual(client.stdout.readline().strip(),"battery updated")
+                self.peer.close()
+                self.assertEqual(client.wait(timeout=6),0)
+            finally:
+                if client.poll() is None:client.terminate()
+        self.snapshot(revision=1)
+        self.assertFalse(self.backup.exists())
 
     def test_dcs_transaction(self):
         self.panel()

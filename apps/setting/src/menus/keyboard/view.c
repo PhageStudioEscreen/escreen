@@ -110,9 +110,10 @@ static void details_show(void)
     ui_center(side, state, base_font_16, present ? 0x7addb6 : MUTED, 0, 42);
     if(!present && (info->state != KBD_NOT_ENUMERATED || page != KEYBOARD_LINK)) {
         lv_obj_t * panel     = ui_box(setting_ui.body, 122, 0, 402, BODY_H, 12, PANEL);
-        const char * message = info->state == KBD_NO_INTERFACE  ? "未检测到 UART-HID 接口"
-                               : info->state == KBD_UNAVAILABLE ? "无法读取键盘信息"
-                                                                : "等待键盘枚举";
+        const char * message = info->state == KBD_AMBIGUOUS      ? "检测到多个键盘接口"
+                               : info->state == KBD_NO_INTERFACE ? "未检测到 UART-HID 接口"
+                               : info->state == KBD_UNAVAILABLE  ? "无法读取键盘信息"
+                                                                 : "等待键盘枚举";
         ui_center(panel, message, base_font_18, MUTED, 0, 0);
     } else if(page == KEYBOARD_FEATURES) {
         features(info);
@@ -133,5 +134,5 @@ static void details_show(void)
     lv_obj_add_event_cb(surface, swipe, LV_EVENT_RELEASED, NULL);
 }
 
-const settings_view_t keyboard_view = {.show = menu_show};
+const settings_view_t keyboard_view         = {.show = menu_show};
 const settings_view_t keyboard_details_view = {.create = create, .show = details_show, .reset = reset};

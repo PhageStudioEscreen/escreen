@@ -164,7 +164,7 @@ void pgs_app_setting_update(void)
         rendered->show();
     else
         ui_show_tiles();
-    if((prefs || m->page == PAGE_BATTERY) && m->data.preferences.notice)
+    if((prefs || (m->page == PAGE_BATTERY && m->battery_internal)) && m->data.preferences.notice)
         lv_label_set_text(setting_ui.status, m->data.preferences.notice);
     else if(m->page == PAGE_DISPLAY && m->data.display_notice)
         lv_label_set_text(setting_ui.status, m->data.display_notice);

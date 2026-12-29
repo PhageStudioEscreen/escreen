@@ -39,3 +39,32 @@ enum escreen_report_ids {
     /* escreen monitor report */
     ESCREEN_REPORT_ID_MONITOR_INPUT = 0x0f,
 };
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/* These are query IDs, not HID report IDs. No generic output command. */
+enum escreen_command_id {
+    id_scr_get_protocol_version = 0x01,
+    id_scr_get_macro            = 0x20,
+    id_scr_get_layer,
+    id_scr_get_led,
+    id_scr_get_output,
+    id_scr_get_bat,
+    id_scr_get_wpm,
+    id_scr_get_sleep
+};
+
+enum { ESCREEN_STATE_SIZE = 22, ESCREEN_READ_SIZE = 64 };
+
+static inline bool escreen_status(const uint8_t * data, size_t size)
+{
+    return size == ESCREEN_STATE_SIZE && data[0] == ESCREEN_REPORT_ID_ESCREEN_INPUT &&
+           (data[1] == id_scr_get_protocol_version || (data[1] >= id_scr_get_macro && data[1] <= id_scr_get_sleep));
+}
+
+static inline bool escreen_monitor(const uint8_t * data, size_t size)
+{
+    return (size == 8 || size == 9) && data[0] == ESCREEN_REPORT_ID_MONITOR_INPUT && data[7] <= 1;
+}
