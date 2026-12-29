@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Create a sibling checkout. Never move the developer's branch or clean their files.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+cd "$root"
+case "${1:-}" in
+    list) exec git worktree list ;;
+    new) ;;
+    *) echo 'usage: tools/agent-worktree list | new <task-name> [commit-or-branch]' >&2; exit 2 ;;
+esac
+if (( $# < 2 || $# > 3 )) || [[ ! $2 =~ ^[a-z0-9][a-z0-9_-]{0,47}$ ]]; then
+    echo "use a short lowercase task name (letters, digits, - or _)" >&2
+    exit 2
+fi
+base=$(git rev-parse --verify --end-of-options "${3:-HEAD}^{commit}")
+dest="$(dirname "$root")/escreen-agent-$2"
+if [[ -e "$dest" || -L "$dest" ]]; then
+    echo "destination already exists: $dest" >&2
+    exit 1
+fi
+if [[ -n $(git status --porcelain --ignore-submodules=none) ]]; then
+    echo "Note: uncommitted changes are NOT copied to the new worktree." >&2
+fi
+git worktree add -b "agent/$2" "$dest" "$base"
+
+# Prefer the exact pinned commits from initialized local submodules, without
+# changing shared submodule URLs or copying the developer's uncommitted files.
+for path in lvgl modules/cherryrb; do
+    pin=$(git -C "$dest" rev-parse --verify "HEAD:$path")
+    if [[ -e "$root/$path/.git" ]] && git -C "$root/$path" cat-file -e "$pin^{commit}" 2>/dev/null; then
+        git clone --quiet --no-checkout --local "$root/$path" "$dest/$path"
+        git -C "$dest/$path" checkout --quiet --detach "$pin"
+        url=$(git -C "$dest" config -f .gitmodules --get "submodule.$path.url")
+        git -C "$dest/$path" remote set-url origin "$url"
+    fi
+done
+git -C "$dest" submodule update --init --recursive --checkout
+git -C "$dest" submodule status --recursive
+printf 'Worktree: %s\nBase: %s\n' "$dest" "$base"

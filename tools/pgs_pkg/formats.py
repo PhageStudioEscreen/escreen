@@ -2,11 +2,11 @@
 import base64
 import hashlib
 import json
-import mmap
 import re
 import struct
 import subprocess
 import tempfile
+import zipfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -40,8 +40,16 @@ def parse(data):
     return obj
 
 
+def file_size(path):
+    # Only use ZIP views after validating the archive member types and names.
+    if isinstance(path, zipfile.Path):
+        return path.root.getinfo(path.at).file_size
+    require(path.is_file() and not path.is_symlink(), f"invalid file: {path}")
+    return path.stat().st_size
+
+
 def load(path, limit=INDEX_LIMIT):
-    require(path.is_file() and not path.is_symlink() and path.stat().st_size <= limit, f"invalid file: {path}")
+    require(file_size(path) <= limit, f"invalid file: {path.name}")
     return parse(path.read_bytes())
 
 
@@ -115,35 +123,56 @@ def elf_tags(path):
     def check(ok):
         require(ok, f"{path.name}: expected ARM Linux hard-float ELF with valid dynamic tags")
 
-    check(path.is_file() and not path.is_symlink() and 52 <= path.stat().st_size <= UNPACK_LIMIT)
-    with path.open("rb") as fp, mmap.mmap(fp.fileno(), 0, access=mmap.ACCESS_READ) as data:
-        header = struct.unpack_from("<16sHHIIIIIHHHHHH", data)
+    length = file_size(path)
+    check(52 <= length <= UNPACK_LIMIT)
+    # The same checks work on the signed ZIP and the installed file. Read
+    # bounded ranges, never materialize a full application in RAM or on disk.
+    with path.open("rb") as fp:
+        def read_at(offset, count):
+            check(offset + count <= length)
+            fp.seek(offset)
+            data = fp.read(count)
+            check(len(data) == count)
+            return data
+
+        header = struct.unpack("<16sHHIIIIIHHHHHH", read_at(0, 52))
         check(header[0][:7] == b"\x7fELF\x01\x01\x01" and header[1] in (2, 3) and header[2] == 40 and header[7] & 0x400)
         phoff, entsize, count = header[5], header[9], header[10]
-        check(entsize == 32 and 0 < count <= 256 and phoff + count * 32 <= len(data))
+        check(entsize == 32 and 0 < count <= 256)
         loads, tags = [], []
-        for i in range(count):
-            kind, offset, addr, _, size, _, _, _ = struct.unpack_from("<8I", data, phoff + i * 32)
-            check(offset + size <= len(data))
+        for kind, offset, addr, _, size, _, _, _ in struct.iter_unpack("<8I", read_at(phoff, count * 32)):
+            check(offset + size <= length)
             if kind == 1:  # PT_LOAD
                 loads.append((addr, offset, size))
             if kind == 2:  # PT_DYNAMIC
                 check(size <= 65536 and size % 8 == 0)
-                for tag, value in struct.iter_unpack("<II", data[offset:offset + size]):
+                for tag, value in struct.iter_unpack("<II", read_at(offset, size)):
                     if tag == 0:
                         break
                     tags.append((tag, value))
         strings = dict(tags)
         check(5 in strings and 10 in strings)
-        start, length = strings[5], strings[10]
-        base = next((off + start - addr for addr, off, n in loads if addr <= start and start + length <= addr + n), None)
+        start, strsize = strings[5], strings[10]
+        base = next((off + start - addr for addr, off, n in loads if addr <= start and start + strsize <= addr + n), None)
         check(base is not None)
+        # ZIP backwards seeks replay decompression. Visit string offsets once
+        # in ascending order, keeping an overlapping read window.
+        names = {}
+        window, first = b"", 0
+        for value in sorted({v for tag, v in tags if tag in (1, 14, 15, 29)}):
+            check(value < strsize)
+            stop = min(strsize, value + 1024)
+            if value >= first + len(window):
+                first, window = value, b""
+            end = first + len(window)
+            window = window[value-first:] + read_at(base + end, stop - end)
+            first = value
+            check(b"\0" in window)
+            names[value] = window.split(b"\0", 1)[0].decode()
         result = {}
         for tag, value in tags:
             if tag in (1, 14, 15, 29):  # NEEDED, SONAME, RPATH, RUNPATH
-                end = data.find(b"\0", base + value, min(base + length, base + value + 1024))
-                check(end >= 0)
-                result.setdefault(tag, []).append(data[base + value:end].decode())
+                result.setdefault(tag, []).append(names[value])
         return result
 
 
@@ -162,12 +191,12 @@ def check_bundle(bundle, info, legacy_id=None):
     service = bundle / info["package"]
     expected = (f"[D-BUS Service]\nName=com.pgsapp.{app}\n"
                 f"Exec=/usr/lib/pgs/apps/{app}/pgs_{app}\n")
-    require(service.stat().st_size < 1024 and service.read_text() == expected, "invalid D-Bus activation file")
+    require(file_size(service) < 1024 and service.read_text() == expected, "invalid D-Bus activation file")
     with (bundle / "icon.png").open("rb") as icon:
         require(icon.read(8) == b"\x89PNG\r\n\x1a\n" and icon.read(8)[4:] == b"IHDR"
                 and struct.unpack(">II", icon.read(8)) == (96, 96), "expected 96x96 PNG icon")
     factory = bundle / paths["defaults"]
-    require(0 < factory.stat().st_size <= 65536, "invalid factory template")
+    require(0 < file_size(factory) <= 65536, "invalid factory template")
     if paths["config"].endswith(".json"):
         load(factory, 65536)
     elif Path(paths["config"]).name == "current":

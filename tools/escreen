@@ -1,0 +1,12 @@
+#!/usr/bin/python3 -I
+"""Host-side EScreen / PGS CLI. This entry point is not installed on the board."""
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from escreen_cli.cli import main
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

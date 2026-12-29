@@ -89,24 +89,33 @@ def fetch(location, asset=None, output=None):
 
 
 class Client:
-    def __init__(self, root):
+    def __init__(self, root, *, read_only=False):
         self.root = root.resolve()
         if self.root == Path("/"):
             require(os.path.ismount("/userdata") and (self.root / "usr/lib/pgs/apps").is_dir(),
                     "expected an EScreen device with mounted userdata; for testing use --root")
         self.packages = Packages(self.root)
         self.config = self.root / "etc/pgs/sources.json"
-        self.cache = directory(self.root / "userdata/pgs/cache", 0o700)
-        self.indexes = directory(self.cache / "indexes", 0o700)
-        self.objects = directory(self.cache / "packages", 0o700)
-        self.records = directory(self.cache / "records", 0o700)
+        self.read_only = read_only
+        self.cache = self.root / "userdata/pgs/cache"
+        self.indexes = self.cache / "indexes"
+        self.objects = self.cache / "packages"
+        self.records = self.cache / "records"
+        for path in (self.cache, self.indexes, self.objects, self.records):
+            if not read_only or path.exists():
+                directory(path, 0o700)
         self.sources = [official()]
         self.catalogs = {}
 
     @contextlib.contextmanager
     def locked(self):
-        with (self.cache / ".lock").open("a") as lock:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        path = self.cache / ".lock"
+        # A first, read-only preview must not create a cache or a lock. Apply
+        # always takes the normal exclusive lock and recomputes the plan.
+        with contextlib.ExitStack() as stack:
+            if not self.read_only or path.exists():
+                lock = stack.enter_context(path.open("rb" if self.read_only else "a"))
+                fcntl.flock(lock.fileno(), (fcntl.LOCK_SH if self.read_only else fcntl.LOCK_EX) | fcntl.LOCK_NB)
             if self.config.exists():
                 cfg = load(self.config)
                 entries = cfg["sources"]
