@@ -81,7 +81,8 @@ void wifi_show_networks(void)
 {
     const settings_wifi_t * w = &setting_ui.model.wifi;
     bool scan                 = w->state.enabled && w->cursor == w->count + 1;
-    lv_label_set_text(setting_ui.hint_enter, !w->cursor ? "切换" : scan ? "刷新" : "详情");
+    bool gear                 = w->cursor == WIFI_SETTINGS;
+    lv_label_set_text(setting_ui.hint_enter, gear ? "设置" : !w->cursor ? "切换" : scan ? "刷新" : "详情");
     wifi_power_show();
     if(!w->state.enabled) {
         network_top = 0;
@@ -102,7 +103,7 @@ void wifi_show_networks(void)
     }
     if(scan || w->cursor == 1)
         network_top = 0;
-    else if(w->cursor)
+    else if(w->cursor && !gear)
         network_top = LV_CLAMP(selected_row - capacity, network_top, selected_row - 1);
     network_top = LV_CLAMP(0, network_top, LV_MAX(0, rows_total - capacity));
     if(rows_total > capacity) {

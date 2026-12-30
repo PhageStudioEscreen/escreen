@@ -7,7 +7,7 @@ bool wifi_progress_update(void)
                                             "正在测试互联网连接"};
     const wifi_snapshot_t * net = &setting_ui.model.wifi.state;
     const wifi_flow_t * f       = &net->flow;
-    if(!f->count) return false;
+    if(!f->count || f->op == WIFI_SET_PARAM) return false;
     char text[128];
     const char * message;
     const char * note = NULL;

@@ -1,4 +1,5 @@
 #include "backend/device/wlan.h"
+#include "backend/device/wlan_link.h"
 #include "settings_model.h"
 
 #include <assert.h>
@@ -102,11 +103,38 @@ static int saves, attempts;
 static bool slow_select;
 static char saved_tag[160];
 
+#define PARAM_DIR "proc/net/rtl8723du/test7"
+#define RATE_PATH PARAM_DIR "/rate_ctl"
+#define LPS_PATH PARAM_DIR "/ps_info"
+#define TX_INFO PARAM_DIR "/tx_info_msg"
+#define TARGETS PARAM_DIR "/txpwr_total_dbm"
+#define TX_HEADER                                                                                                      \
+    "antenna_gain: 0\n20MHz, cch20:1\nrate         target = min((byr + btc + extra), rlmt, lmt, ulmt) + tpc\n"
+#define TX_SAMPLE "status=station mode\nTx_Data_Rate=MCS7\nBW=20M,sgi=0\n"
+#define TX_ROWS " OFDM_36M 1T   15 = ((17 0 -2), NA, NA, NA)  0\n MCS7 1T  13.50 = ((15 0 0), 13.50, NA, NA)  0\n"
+#define HIGH_LPS "*IPS:\n IPS mode: Card Disable\n*LPS:\n LPS mode: MAX\n"
+
+/* Emulate proc reports on the STATUS round trip following a write. A
+ * regular file by itself would just echo commands, which must not pass. */
+static bool emulate_driver;
+static void driver_report(const char * path, const char * command, const char * report)
+{
+    g_autofree char * contents = NULL;
+    assert(g_file_get_contents(path, &contents, NULL, NULL));
+    if(g_str_has_prefix(contents, command)) write_value(path, report);
+}
+
 /* Only test-owned datagrams and a synthetic hotspot; never read a key back. */
 static bool management_reply(const char * cmd, char * buf, size_t size)
 {
     strcpy(buf, "OK\n");
     if(!strcmp(cmd, "STATUS")) {
+        if(emulate_driver) {
+            driver_report(RATE_PATH, "09 0\n", "FIXED OFDM_36M\n0x09 0\n");
+            driver_report(RATE_PATH, "ff 0\n", "RA\n");
+            driver_report(LPS_PATH, "1 0\n", "*LPS:\n LPS mode: NO LPS\n");
+            driver_report(LPS_PATH, "1 2\n", HIGH_LPS);
+        }
         if(associated)
             strcpy(buf,
                    protected_network
@@ -330,6 +358,146 @@ static void check_control(void)
     assert(!wifi->details && !wifi->cursor && wifi->count == 1 && state->observation.token[0] != token);
 }
 
+static void check_tx_power(void)
+{
+    wlan_link_t link = {.name = "test7", .index = 10};
+    assert(!g_mkdir_with_parents(PARAM_DIR, 0700));
+    assert(!wlan_tx_power_read(&link, 1, WIFI_RATE_AUTO).valid);
+    write_value(TX_INFO, TX_SAMPLE);
+    write_value(TARGETS, TX_HEADER TX_ROWS);
+    wifi_tx_power_t tx = wlan_tx_power_read(&link, 1, WIFI_RATE_AUTO);
+    assert(tx.valid && tx.mbm == 1350);
+    assert(!wlan_tx_power_read(&link, 2, WIFI_RATE_AUTO).valid);
+    assert(!wlan_tx_power_read(&link, 1, WIFI_RATE_36).valid);
+    write_value(TX_INFO, "status=station mode\nTx_Data_Rate=OFDM_36M\n");
+    tx = wlan_tx_power_read(&link, 1, WIFI_RATE_36);
+    assert(tx.valid && tx.mbm == 1500);
+    write_value(TX_INFO, TX_SAMPLE "Tx_Data_Rate=MCS0\n");
+    assert(!wlan_tx_power_read(&link, 1, WIFI_RATE_AUTO).valid);
+    write_value(TX_INFO, TX_SAMPLE);
+    write_value(TARGETS, TX_HEADER TX_ROWS TX_ROWS);
+    assert(!wlan_tx_power_read(&link, 1, WIFI_RATE_AUTO).valid);
+    write_value(TARGETS, TX_HEADER "MCS7 1T NA = (13)\n");
+    assert(!wlan_tx_power_read(&link, 1, WIFI_RATE_AUTO).valid);
+    write_value(TARGETS, TX_HEADER "MCS7 1T 13 = (13)");
+    assert(!wlan_tx_power_read(&link, 1, WIFI_RATE_AUTO).valid);
+    write_value(TARGETS, TX_HEADER "MCS7 1T -0.50 = (0)\n");
+    tx = wlan_tx_power_read(&link, 1, WIFI_RATE_AUTO);
+    assert(tx.valid && tx.mbm == -50);
+    write_value(TARGETS, TX_HEADER "MCS7 1T 0 = (0)\n");
+    tx = wlan_tx_power_read(&link, 1, WIFI_RATE_AUTO);
+    assert(tx.valid && !tx.mbm);
+    write_value(TARGETS, TX_HEADER TX_ROWS);
+    write_value(RATE_PATH, "RA\n");
+    refresh();
+    assert(state->observation.tx_power.valid && state->observation.tx_power.mbm == 1350);
+    assert(!unlink(TARGETS));
+    refresh();
+    assert(!state->observation.tx_power.valid && state->observation.param[WIFI_TX_RATE] == WIFI_RATE_AUTO);
+    write_value(TARGETS, TX_HEADER TX_ROWS);
+    refresh();
+    assert(state->observation.tx_power.valid);
+}
+
+static void check_params(void)
+{
+    assert(!g_mkdir_with_parents(PARAM_DIR, 0700));
+    write_value(RATE_PATH, "RA\n");
+    write_value(LPS_PATH, HIGH_LPS);
+    emulate_driver = true;
+    refresh();
+    assert(state->observation.param[WIFI_TX_RATE] == WIFI_RATE_AUTO);
+    assert(state->observation.param[WIFI_LPS] == WIFI_LPS_MAX);
+    assert(settings_select(&m, 2));
+    key(NAV_LEFT);
+    key(NAV_DOWN);
+    assert(wifi->cursor == WIFI_SETTINGS);
+    key(NAV_SCAN);
+    key(NAV_ENTER);
+    assert(wifi->local.open && state->flow.op == WIFI_IDLE);
+    key(NAV_ENTER);
+    assert(wifi->local.picking && !wifi->local.choice && !settings_select(&m, 4));
+    key(NAV_DOWN);
+    key(NAV_BACK);
+    assert(!wifi->local.picking && !state->flow.count && state->observation.param[WIFI_TX_RATE] == WIFI_RATE_AUTO);
+    key(NAV_ENTER);
+    key(NAV_DOWN);
+    key(NAV_DOWN);
+    key(NAV_ENTER);
+    assert(state->flow.op == WIFI_SET_PARAM && !settings_select(&m, 1));
+    drain();
+    assert(!state->failure && state->observation.param[WIFI_TX_RATE] == WIFI_RATE_36);
+    assert(wifi->local.open && wifi->cursor == WIFI_SETTINGS);
+    assert(settings_select(&m, WIFI_LPS));
+    key(NAV_ENTER);
+    assert(wifi->local.choice == 2 && settings_select(&m, 0));
+    key(NAV_ENTER);
+    drain();
+    assert(!state->failure && state->observation.param[WIFI_LPS] == WIFI_LPS_OFF);
+    assert(state->observation.param[WIFI_TX_RATE] == WIFI_RATE_36 && !configured && !saves);
+
+    /* Stale draft: do not overwrite an external change between polls. */
+    key(NAV_ENTER);
+    key(NAV_DOWN);
+    write_value(LPS_PATH, HIGH_LPS);
+    key(NAV_ENTER);
+    drain();
+    assert(state->failure && state->observation.param[WIFI_LPS] == WIFI_LPS_MAX);
+    key(NAV_UP);
+    key(NAV_ENTER);
+    assert(settings_select(&m, 0));
+    key(NAV_ENTER);
+    drain();
+    assert(!state->failure && state->observation.param[WIFI_TX_RATE] == WIFI_RATE_AUTO);
+
+    /* Exercise write denial where the runner enforces owner permissions
+     * (a privileged CI process may still be able to write). */
+    assert(!chmod(RATE_PATH, 0400));
+    if(access(RATE_PATH, W_OK) != 0) {
+        key(NAV_ENTER);
+        key(NAV_DOWN);
+        key(NAV_ENTER);
+        drain();
+        assert(state->failure && state->observation.param[WIFI_TX_RATE] == WIFI_RATE_AUTO);
+        assert(state->observation.param[WIFI_LPS] == WIFI_LPS_MAX && wifi->local.open);
+    }
+    assert(!chmod(RATE_PATH, 0600));
+
+    /* An unrecognized response is not a successful write. */
+    emulate_driver = false;
+    key(NAV_ENTER);
+    key(NAV_DOWN);
+    key(NAV_ENTER);
+    drain();
+    assert(state->failure && !state->observation.param[WIFI_TX_RATE]);
+    assert(state->observation.param[WIFI_LPS] == WIFI_LPS_MAX);
+    key(NAV_ENTER);
+    assert(state->failure && !wifi->local.picking);
+    key(NAV_BACK);
+    assert(wifi->cursor == WIFI_SETTINGS);
+    key(NAV_RIGHT);
+    assert(wifi->cursor == 2);
+
+    write_value(RATE_PATH, "FIXED OFDM_54M\n0x0b 0\n");
+    write_value(LPS_PATH, "*LPS:\n LPS mode: MIN\n");
+    refresh();
+    assert(state->observation.param[WIFI_TX_RATE] == WIFI_RATE_54 &&
+           state->observation.param[WIFI_LPS] == WIFI_LPS_MIN);
+    assert(settings_select(&m, WIFI_SETTINGS));
+    key(NAV_ENTER);
+    key(NAV_ENTER);
+    assert(wifi->local.picking);
+    write_value("sys/class/net/test7/ifindex", "10");
+    wifi->backend->scan(state); /* force background publication with an identical value but new binding */
+    drain();
+    assert(!wifi->local.picking && state->failure && wifi->local.open);
+    key(NAV_BACK);
+    assert(!unlink(RATE_PATH) && !unlink(LPS_PATH));
+    assert(!rmdir(PARAM_DIR) && !rmdir("proc/net/rtl8723du") && !rmdir("proc/net") && !rmdir("proc"));
+    refresh();
+    assert(!state->observation.param[WIFI_TX_RATE] && !state->observation.param[WIFI_LPS]);
+}
+
 static void check_managed(void)
 {
     managing = true;
@@ -337,6 +505,7 @@ static void check_managed(void)
     mode = NORMAL;
     refresh();
     assert(state->observation.managed && state->connected < 0 && wifi->count == 3);
+    check_params();
     assert(settings_select(&m, 2));
     key(NAV_ENTER);
     key(NAV_ENTER);
@@ -367,6 +536,7 @@ static void check_managed(void)
     assert(!state->failure && configured && associated && saves == 1 && state->connected == 0);
     assert(state->saved[0] && state->auto_join[0] && state->ping.state == NET_PING_NO_REPLY);
     assert(state->networks[0].mbps == 72 && !strcmp(state->networks[0].ip, "192.0.2.10"));
+    check_tx_power();
     assert(settings_select(&m, 1));
     key(NAV_ENTER);
     assert(settings_select(&m, WIFI_AUTO));
@@ -394,6 +564,9 @@ static void check_managed(void)
     key(NAV_ENTER);
     drain();
     assert(!associated && configured && state->connected < 0 && wifi->group_size[WIFI_SAVED] == 1);
+    assert(!state->observation.tx_power.valid);
+    assert(!unlink(TX_INFO) && !unlink(TARGETS) && !unlink(RATE_PATH));
+    assert(!rmdir(PARAM_DIR) && !rmdir("proc/net/rtl8723du") && !rmdir("proc/net") && !rmdir("proc"));
     assert(settings_select(&m, 1));
     key(NAV_ENTER);
     /* A slow radio may take more than half a second to start the scan
@@ -435,6 +608,12 @@ static void check_managed(void)
     key(NAV_ENTER);
     drain();
     assert(configured && !associated && !state->enabled);
+    key(NAV_RIGHT);
+    key(NAV_ENTER);
+    key(NAV_ENTER);
+    assert(wifi->local.open && !wifi->local.picking && state->failure && state->flow.op == WIFI_IDLE);
+    key(NAV_BACK);
+    key(NAV_LEFT);
     key(NAV_ENTER);
     drain();
     assert(configured && associated && state->enabled && state->connected == 0 && state->auto_join[0]);

@@ -337,9 +337,10 @@ static navigation_t navigation(const settings_model_t * m)
             break;
         case PAGE_KEYBOARD_DETAILS: n.panel = m->keyboard.page; break;
         case PAGE_WLAN:
-            n.focus  = m->wifi.cursor;
-            n.action = m->wifi.action;
-            n.panel  = m->wifi.details;
+            n.focus    = m->wifi.cursor;
+            n.action   = m->wifi.action;
+            n.panel    = m->wifi.details;
+            n.subpanel = m->wifi.local.open;
             break;
         case PAGE_APPS:
             n.focus    = m->apps.selected;

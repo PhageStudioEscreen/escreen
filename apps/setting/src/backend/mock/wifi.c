@@ -41,17 +41,30 @@ static void publish_scan(wifi_snapshot_t * w)
     w->visible_count = SCAN_SIZE;
 }
 
+/* Simulated RF targets depend on the rate, not the sleep policy. */
+static void update_tx_power(wifi_snapshot_t * w)
+{
+    static const int mbm[] = {
+        [WIFI_RATE_AUTO] = 1300, [WIFI_RATE_24] = 1600, [WIFI_RATE_36] = 1500, [WIFI_RATE_54] = 1400};
+    int mode                = w->observation.param[WIFI_TX_RATE];
+    w->observation.tx_power = (wifi_tx_power_t){0};
+    if(w->connected >= 0 && mode >= WIFI_RATE_AUTO && mode <= WIFI_RATE_54)
+        w->observation.tx_power = (wifi_tx_power_t){.valid = true, .mbm = mbm[mode]};
+}
+
 static void init(wifi_snapshot_t * w)
 {
-    *w = (wifi_snapshot_t){.networks      = networks,
-                           .network_count = sizeof(networks) / sizeof(networks[0]),
-                           .enabled       = true,
-                           .simulated     = true,
-                           .connected     = 0,
-                           .last          = 0,
-                           .saved         = {true, true, true},
-                           .auto_join     = {true, true}};
+    *w = (wifi_snapshot_t){.observation.param = {[WIFI_TX_RATE] = WIFI_RATE_AUTO, [WIFI_LPS] = WIFI_LPS_MAX},
+                           .networks          = networks,
+                           .network_count     = sizeof(networks) / sizeof(networks[0]),
+                           .enabled           = true,
+                           .simulated         = true,
+                           .connected         = 0,
+                           .last              = 0,
+                           .saved             = {true, true, true},
+                           .auto_join         = {true, true}};
     publish_scan(w);
+    update_tx_power(w);
 #ifndef PGS_SETTING_TESTS_ONLY
     /* Exercise the device UI without ever probing the host network. */
     const char * mode = getenv("PGS_SIM_WLAN");
@@ -125,12 +138,21 @@ static void publish_connection(wifi_snapshot_t * w)
         if(w->flow.op == WIFI_FORGETTING) wifi_forget(w, id);
     }
     if(!w->enabled) w->visible_count = 0;
+    update_tx_power(w);
 }
 
 static void scan(wifi_snapshot_t * w)
 {
     w->flow             = (wifi_flow_t){.op = WIFI_SCANNING};
     w->flow.duration_ms = duration_ms(&w->flow);
+}
+
+static void set_param(wifi_snapshot_t * w, wifi_param_t param, int value)
+{
+    if(w->enabled && !wifi_read_only(w) && w->flow.op == WIFI_IDLE && value > 0 && value <= wifi_param_count(param)) {
+        w->observation.param[param] = value;
+        if(param == WIFI_TX_RATE) update_tx_power(w);
+    }
 }
 
 static void power(wifi_snapshot_t * w, bool enabled)
@@ -267,5 +289,6 @@ const wifi_backend_t mock_wifi_backend = {.init          = init,
                                           .forget        = forget,
                                           .set_auto_join = set_auto_join,
                                           .save_ip       = save_ip,
+                                          .set_param     = set_param,
                                           .cancel        = cancel,
                                           .poll          = poll};

@@ -3,7 +3,7 @@
 void wifi_power_show(void)
 {
     const settings_wifi_t * w = &setting_ui.model.wifi;
-    ui_radio_power(w->state.enabled, w->cursor, 0, -1);
+    ui_radio_power(w->state.enabled, w->cursor, 0, WIFI_SETTINGS);
     if(!w->state.enabled) {
         bool readonly = wifi_read_only(&w->state);
         lv_label_set_text(setting_ui.status, readonly ? wifi_status_text(&w->state) : "");

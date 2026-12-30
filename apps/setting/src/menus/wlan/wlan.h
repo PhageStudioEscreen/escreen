@@ -2,6 +2,14 @@
 
 #include "core/network_form.h"
 
+/* Row slots 1..count and count+1 (refresh) must never alias the gear. */
+enum { WIFI_SETTINGS = WIFI_CAPACITY + 2 };
+typedef struct
+{
+    bool open, picking;
+    int item, choice;
+} wifi_local_t;
+
 enum { WIFI_CURRENT, WIFI_SAVED, WIFI_NEARBY, WIFI_GROUPS };
 enum { WIFI_CONNECT, WIFI_AUTO, WIFI_FORGET, WIFI_IP };
 enum { WIFI_PASSWORD_MIN = 8, WIFI_PASSWORD_MAX = 63 };
@@ -23,6 +31,7 @@ typedef struct
     int cursor, return_id, action;
     bool details, confirm, password, scan_on_ready;
     wifi_ip_editor_t editor;
+    wifi_local_t local;
 } settings_wifi_t;
 
 const char * wifi_status_text(const wifi_snapshot_t * state);

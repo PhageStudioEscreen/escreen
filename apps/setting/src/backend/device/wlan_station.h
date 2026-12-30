@@ -25,6 +25,8 @@ typedef struct
     wlan_ap_t target;
     int profile;
     bool value;
+    wifi_param_t param;
+    int choice;
     wifi_ip_config_t ip;
     char password[64];
 } wlan_command_t;
