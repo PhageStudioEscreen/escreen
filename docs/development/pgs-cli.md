@@ -146,12 +146,16 @@ python3 -I -B "$ENTRY" device deploy --pick "$PICK" --request-id "$REQUEST_ID" -
 
 查询结果使用 `python3 -I -B "$ENTRY" device deploy-receipt --request-id "$REQUEST_ID" --json`。安装和启动是两笔独立操作，分别选取候选、预检、生成请求号并核对回执。
 
+- `restore:<应用 ID>` 只恢复该应用[最近保存的本机正式版](../packages.md#保留开发前的原版)。从 `deploy-list` 中核对已安装项的 `restore` 和 `original`，预检核对目标版本、来源和风险。恢复无需下载，若目标应用在前台会列出 `exit_app`。成功只认 `verified=restored`，不回退个人数据。没有原版备份时没有此操作。
 - `uninstall:<应用 ID>` 仅使用已安装项的 `uninstall` 字段，不从暂存包或回滚项推断。预检标出 `remove_app` 或 `remove_system`，若需退出目标前台，还会标出 `exit_app`。核对两个槽位、服务注册、应用身份和前台进程后移除安装与回滚副本；保留用户数据、共享库及系统 ID 保护。桌面不能卸载。成功回执为 `verified=removed`，其中版本是已移除的版本。
 - `install:<sha256>` 只处理设备交换目录内同摘要的内嵌签名包。使用设备已启用的软件源和应用范围，检查平台、精确运行库、空间及版本。正式版相同版本不同内容拒绝覆盖。同一开发者签名允许同号 `-dev` 应用迭代，仍需通过设备信任和安装预检。设备锁内重新核对方案，复用现有[安装器](../../tools/pgs_pkg/install.py)进行解包、ELF 校验、原子切换与备份，安装后不自动启动。
+- 实机已是 `-dev` 时，同一应用的正式包方案应有 `backup_only=true`。此时 `current` 是实机开发版，`backup_current` 是将被替换的正式版（空串表示首次备份），`version` 是备份目标。替换已有备份会列出 `replace_release`，降级按备份版本判断。操作不退出应用，也不替换开发版回滚副本。核验 `verified=backed_up` 后结束，不要再启动或重试安装；只有主动恢复才切换版本。
 - `rollback:<应用 ID>` 仅切换回设备上的上一个版本。核对回滚目录、当前目录和运行库。降级或覆盖回滚备份属于风险操作；不会回滚用户数据。
 - `launch:<应用 ID>` 只对已安装的应用发起前台交接，不支持菜单自身。如果另一个应用持有屏幕，预检会将前台实例纳入本次方案摘要并列出 `switch_app` 风险。预检不会退出应用。执行时，设备重新核对前台实例，以 pidfd 向该应用发送一次 SIGTERM，让公共退出流程交还显示；未保存的进度可能丢失。等桌面真正接管显示后，再由[设备菜单](../../apps/menu/src/launch.c)的本机 Unix 套接字接收限时请求，核对本机身份和已安装的可执行文件，再通过已有会话 D-Bus 激活应用。没有配套菜单时停止，不直接在 ADB 会话执行应用。[设备端](../../tools/pgs_pkg/launch.py)核对进程可执行文件与显示设备，`running` 不是像素、亮度或长期稳定性证明。
 
 ### 开发版本和工作区对比
+
+从源码执行 `dev-package`、BoardDuet 的 `build` 或 `device build-stage` 时，打包器在签名前给临时应用清单统一加一次 `-dev`，不会反写源码。显式传入 `--root` 时默认照原暂存树打包，若是测试包可同时指定 `--dev-version`。安装方案中的 `original` 是设备保留的非开发版，显式为空代表此前没有原版。不能仅凭发布者签名判断是否为开发版本。
 
 新建或开始修改应用时，只在当前应用版本后加一次 `-dev`，例如 `0.1.1-dev`。不因读取、运行或排查改号。仅实际修改 pgs_core 时，才将 `cmake/pgs-runtime.cmake` 的 `PGS_CORE_VERSION` 和目标应用清单中的精确依赖同步为核心当前版本加 `-dev`。检查目标应用，其他固定版本仍需要对应的归档库。开发版不能代替正式运行库；新的核心槽仍需单独核对、授权和提供匹配的库。
 
@@ -165,7 +169,7 @@ python3 -I -B "$ENTRY" device deploy --pick "$PICK" --request-id "$REQUEST_ID" -
 
 列表和预检不提交申请。设备在预检时直接读取已验签的 ZIP，不解压到安装目录；检查包内清单、启动入口、模板、ARM ELF 依赖和待安装运行库的 SONAME。签名有效但内容不符的候选不会进入审批。
 
-`device deploy` 在 `full` 下预检通过即执行，包含降级、覆盖备份和设备已信任的非官方来源。`ask` 和 `deploy` 单项授权由接板人逐次确认；`result.deployment.state` 为 `pending` 时不能判断成功。只有 `succeeded` 才可核对 `verified=installed`、`running` 或 `removed`。CLI 对缺失字段、应用不匹配或互相矛盾的执行结果返回 `BAD_REPLY`。查询仍使用原授权和会话；中断、超时或 `unknown` 只查原请求，不换号重发。不要用文件回执推断安装结果。
+`device deploy` 在 `full` 下预检通过即执行，包含降级、覆盖备份和设备已信任的非官方来源。`ask` 和 `deploy` 单项授权由接板人逐次确认；`result.deployment.state` 为 `pending` 时不能判断成功。只有 `succeeded` 才可核对 `verified=installed`、`backed_up`、`running`、`restored` 或 `removed`。CLI 对缺失字段、应用不匹配或互相矛盾的执行结果返回 `BAD_REPLY`。查询仍使用原授权和会话；中断、超时或 `unknown` 只查原请求，不换号重发。不要用文件回执推断安装结果。
 
 ## 机器接口与错误
 
