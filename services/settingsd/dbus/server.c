@@ -5,6 +5,7 @@
 #include "keyboard_stream.h"
 #include "wire.h"
 #include "interface.h"
+#include "../proxy/proxy.h"
 
 #include <fcntl.h>
 #include <glib-unix.h>
@@ -73,6 +74,7 @@ static gboolean reload_storage(gpointer data)
     server->keyboard_generation = 1;
     server->keyboard_notify     = 0;
     notify(server, 0);
+    proxy_changed(server->bus, server->epoch, 0);
     return G_SOURCE_CONTINUE;
 }
 
@@ -228,7 +230,10 @@ static void complete(server_t * server, GDBusMethodInvocation * call)
         error = "NotReady";
     else if(!permissions(bus, sender, &access))
         error = "AccessDenied";
-    else if(!strcmp(method, "GetSnapshot")) {
+    else if(!g_strcmp0(g_dbus_method_invocation_get_interface_name(call), PROXY_IFACE)) {
+        error = access.query ? proxy_handle(s, server->epoch, access.apply, call) : "AccessDenied";
+        if(!error) return;
+    } else if(!strcmp(method, "GetSnapshot")) {
         g_dbus_method_invocation_return_value(call, snapshot(server, access));
         return;
     } else if(!strcmp(method, "OpenKeyboardStream")) {
@@ -384,9 +389,11 @@ int main(int argc, char ** argv)
     }
     server_t server = {.bus = bus, .store.dir = -1};
     g_signal_connect(bus, "closed", G_CALLBACK(closed), loop);
-    g_autoptr(GDBusNodeInfo) node     = g_dbus_node_info_new_for_xml(SETTINGS_XML, NULL);
-    const GDBusInterfaceVTable vtable = {.method_call = dispatch};
-    if(!node ||
+    g_autoptr(GDBusNodeInfo) node       = g_dbus_node_info_new_for_xml(SETTINGS_XML, NULL);
+    g_autoptr(GDBusNodeInfo) proxy_node = g_dbus_node_info_new_for_xml(PROXY_XML, NULL);
+    const GDBusInterfaceVTable vtable   = {.method_call = dispatch};
+    if(!node || !proxy_node ||
+       !g_dbus_connection_register_object(bus, PROXY_PATH, proxy_node->interfaces[0], &vtable, &server, NULL, NULL) ||
        !g_dbus_connection_register_object(bus, SETTINGS_OBJECT, node->interfaces[0], &vtable, &server, NULL, NULL))
         return 2;
     g_autoptr(GVariant) result = g_dbus_connection_call_sync(

@@ -1,4 +1,5 @@
 """Exercise real GDBus dispatch and the headless device UI on a disposable bus."""
+import concurrent.futures
 import json
 import os
 from pathlib import Path
@@ -88,6 +89,86 @@ class Service(unittest.TestCase):
             changes = "{" + ", ".join(f"'{k}': <{str(v).lower() if type(v) is bool else 'uint32 '+str(v)}>"
                                        for k, v in changes.items()) + "}"
         return self.call("Apply", self.epoch, self.rev, changes, **kwargs)
+
+    def proxy(self, method, *args, error=None):
+        result = subprocess.run(["gdbus", "call", "--address", ADDRESS, "--dest", BUS,
+                                 "--object-path", "/com/pgs/Settings1/Proxy", "--method", BUS+".Proxy1."+method, "--",
+                                 *map(str, args)], text=True, capture_output=True, timeout=12, env=self.env)
+        if error:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(error, result.stderr)
+        else:
+            self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def test_proxy_storage(self):
+        self.start()
+        cfg = self.system / "proxy.json"
+        original = self.main.read_bytes()
+        self.assertIn("uint32 0, false", self.proxy("GetProxy"))
+        self.assertFalse(cfg.exists())
+        for host in ("127.1", "0x7f000001", "bad..lan", "user@host", "https://host", "host:80",
+                     "123.456.789.1", "a" * 64, "-bad", "host\\nname", "test-"):
+            self.proxy("SetProxy", self.epoch, 0, "true", 0, host, 80, error="InvalidChange")
+        for kind, port in ((1, 0), (2, 65536), (3, 7890)):
+            self.proxy("TestProxy", kind, "proxy.lan", port, error="InvalidChange")
+        self.assertFalse(cfg.exists())
+        self.proxy("SetProxy", self.epoch, 0, "true", 1, "proxy.lan", 1080)
+        self.assertEqual(cfg.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.main.read_bytes(), original)
+        self.proxy("SetProxy", self.epoch, 0, "false", 0, "proxy.lan", 1080, error="Conflict")
+        before = cfg.read_bytes()
+        for fault in ("full", "proxy.json", "file-sync"):
+            self.fault.write_text(fault)
+            self.proxy("SetProxy", self.epoch, 1, "true", 2, "proxy.lan", 80, error="WriteFailed")
+            self.assertEqual(cfg.read_bytes(), before)
+        self.fault.unlink()
+        epoch = self.epoch
+        self.start()
+        self.proxy("SetProxy", epoch, 1, "true", 1, "other.lan", 80, error="Conflict")
+        self.assertIn("uint32 1, true, uint32 1, 'proxy.lan', uint32 1080", self.proxy("GetProxy"))
+        self.call("Reset", self.epoch, self.rev)
+        self.assertEqual(cfg.read_bytes(), before)
+        (self.root / "deny-apply").touch()
+        self.assertIn("1080, false", self.proxy("GetProxy"))
+        self.proxy("SetProxy", self.epoch, 1, "true", 1, "proxy.lan", 80, error="AccessDenied")
+        self.proxy("TestProxy", 1, "proxy.lan", 80, error="AccessDenied")
+        (self.root / "deny-apply").unlink()
+        cfg.write_text('{"schema_version":2}')
+        self.proxy("GetProxy", error="UnsupportedSchema")
+        self.proxy("SetProxy", self.epoch, 1, "true", 0, "proxy.lan", 80, error="UnsupportedSchema")
+        cfg.write_text("{")
+        self.proxy("GetProxy", error="StorageError")
+        cfg.unlink()
+        cfg.symlink_to(self.main)
+        self.proxy("GetProxy", error="StorageError")
+        self.assertEqual(self.main.read_bytes(), original)
+
+    def test_proxy_client(self):
+        self.start()
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            listener.settimeout(5)
+            port = listener.getsockname()[1]
+            with subprocess.Popen([CLIENT.with_name("test_proxy"), str(port)], env=self.env) as client:
+                conn, _ = listener.accept()
+                with conn:
+                    self.assertEqual(conn.recv(3, socket.MSG_WAITALL), b"\x05\x01\x00")
+                    self.proxy("TestProxy", 1, "127.0.0.1", port, error="Busy")
+                    self.snapshot()
+                    conn.sendall(b"\x05\xff")
+                self.assertEqual(client.wait(timeout=5), 0)
+            for kind in (0, 2):
+                with concurrent.futures.ThreadPoolExecutor(1) as pool:
+                    result = pool.submit(self.proxy, "TestProxy", kind, "127.0.0.1", port)
+                    conn, _ = listener.accept()
+                    with conn:
+                        self.assertTrue(conn.recv(1024).startswith(b"CONNECT www.python.org:443 "))
+                        conn.sendall(b"HTTP/1.1 407 Authentication Required\r\nContent-Length: 0\r\n\r\n")
+                    self.assertIn("AuthRequired", result.result())
+            self.assertIn("Timeout", self.proxy("TestProxy", 0, "127.0.0.1", port))
+        self.assertIn("ConnectionFailed", self.proxy("TestProxy", 1, "127.0.0.1", port))
 
     def panel(self, kind="dcs", readback="cached", auto=False):
         r = self.root

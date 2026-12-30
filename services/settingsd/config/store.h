@@ -24,3 +24,7 @@ bool store_reload_needed(const store_t * s);
 panel_rule_t store_panel_rule(void);
 const char * store_prepare(store_t * s, preferences_t * candidate, bool reset);
 const char * store_publish(store_t * s, const preferences_t * candidate, bool reset);
+
+/* Trusted, single-component filenames owned by service modules only. */
+file_status_t store_read_file(int parent, const char * name, char ** out);
+const char * store_replace_file(const store_t * s, const char * name, const char * text);

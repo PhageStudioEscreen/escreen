@@ -124,7 +124,7 @@ bool store_reload_needed(const store_t * s)
     return mount != s->mount || ro != s->readonly;
 }
 
-static file_status_t read_file(int parent, const char * name, char ** out)
+file_status_t store_read_file(int parent, const char * name, char ** out)
 {
     *out = NULL;
     if(parent < 0) return errno == ENOENT ? MISSING : INACCESSIBLE;
@@ -161,7 +161,7 @@ done:
 static file_status_t read_config(int dir, const char * name, bool factory, preferences_t * out)
 {
     char * text;
-    file_status_t result = read_file(dir, name, &text);
+    file_status_t result = store_read_file(dir, name, &text);
     if(result == VALID) result = config_parse(text, factory, out);
     g_free(text);
     return result;
@@ -183,7 +183,7 @@ static void hardware(store_t * s, int dir)
             model[0] = 0;
         fclose(f);
     }
-    if(read_file(dir, "hardware.json", &text) != VALID) return;
+    if(store_read_file(dir, "hardware.json", &text) != VALID) return;
     cJSON * root = config_json(text);
     if(root) {
         const cJSON * keyboard = cJSON_GetObjectItemCaseSensitive(root, "keyboard");
@@ -220,7 +220,7 @@ static bool legacy(store_t * s, preferences_t * p)
     }
     int dir = descend(descend(descend(data, "pgs", false), "apps", false), "setting", false);
     char * text;
-    file_status_t status = read_file(dir, "config.json", &text);
+    file_status_t status = store_read_file(dir, "config.json", &text);
     if(dir >= 0) close(dir);
     if(status == DAMAGED || (status == VALID && !config_import(text, p))) s->reason = "InvalidLegacy";
     g_free(text);
@@ -255,16 +255,24 @@ static bool publish(const store_t * s, const char * tmp, const char * name)
     return false;
 }
 
+const char * store_replace_file(const store_t * s, const char * name, const char * text)
+{
+    if(s->readonly || s->dir < 0 || !same_directory(s)) return "ReadOnly";
+    char tmp[64];
+    if(!prepare(s, tmp, text) || !publish(s, tmp, name)) return "WriteFailed";
+    if(fault("aux-sync") || fsync(s->dir) || !same_directory(s)) return "CommitUncertain";
+    return NULL;
+}
+
 static bool replace(const store_t * s, const char * name, const char * text)
 {
-    char tmp[64];
-    return prepare(s, tmp, text) && publish(s, tmp, name) && !fault("aux-sync") && !fsync(s->dir);
+    return !store_replace_file(s, name, text);
 }
 
 static bool marker_valid(int dir, bool * missing)
 {
     char * text;
-    file_status_t status = read_file(dir, MARKER, &text);
+    file_status_t status = store_read_file(dir, MARKER, &text);
     *missing             = status == MISSING;
     bool ok              = *missing || (status == VALID && !strcmp(text, "1"));
     g_free(text);
