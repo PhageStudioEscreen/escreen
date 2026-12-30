@@ -27,7 +27,7 @@ tools/package-release.sh --key "$KEY" --source official --repo "$REPO" --tag "$T
 
 **Egahp 是官方发布者。** 设备以固件中固定的公钥验证 `official` 来源，不能凭作者名、登录名或软件源别名认定官方。Egahp 的日常开发包仍用独立开发身份。官方签名私钥路径约定为 `~/.config/escreen/official.key`，固件只安装[公钥](../tools/pgs_pkg/official.pub)。官方仓库用 `official` 源打包会校验密钥是否匹配。**不要为了打包而重建官方私钥**；换机时从安全备份恢复。若要轮换官方公钥，需要通过可信固件更新，同时考虑旧版设备仍需验证的历史包。
 
-[一键打包脚本](../tools/package-release.sh)使用项目的 ARM 构建封装，安装、精简到新的暂存目录，再调用[发布工具](../tools/pgs_pack.py)。不访问 GitHub，不刷机，不把密钥写入包。输出必须是新目录或空目录。默认打包标准应用集；可重复传 `--app setting` 等选项筛选。默认清单修订号使用 Unix 时间秒，也可传入严格递增的整数 `--revision`。相同输入和修订号可复现相同包和清单。
+[一键打包脚本](../tools/package-release.sh)使用项目的 ARM 构建封装，安装、精简到新的暂存目录，再调用[发布工具](../tools/pgs_pack.py)。不访问 GitHub，不刷机，不把密钥写入包。输出必须是新目录或空目录。官方渠道默认按 [release.json](../release.json) 打包；可重复传 `--app setting` 等选项筛选。默认清单修订号使用 Unix 时间秒，也可传入严格递增的整数 `--revision`。相同输入和修订号可复现相同包和清单。
 
 已有 ARM 安装树时，无需重新编译。省略 `--repo` 与 `--tag` 生成相对文件名，适合本地目录或静态 HTTPS 服务器：
 
@@ -41,6 +41,21 @@ python3 tools/pgs_pack.py --root "$ESCREEN_BR_OUTPUT/target" --app setting \
 ```
 
 若 `--root` 为独立的应用暂存目录，使用 `--runtime-root <共享库暂存根>` 指向包含 `usr/lib/pgs/libs` 的另一棵树。运行库分组与旧版本归档见[构建指南](build.md)。
+
+### 个人应用：离线包与可订阅目录
+
+[个人发布工具](../tools/pgs_publish.py)调用现有打包器，不修改源码、Git 或软件源配置，不创建 GitHub Release。默认使用当前 Linux 账户已存在的个人开发身份；可用 `--key` 明确指定工程外仅本人可读的个人密钥。拒绝官方密钥、官方仓库、桌面和任何开发版本。先在源清单中确定并测试正式版本。仅有构建目录时，用 `--root` 指定已安装应用和共享库的 ARM 暂存树。
+
+```bash
+# 二选一：分别在新的目录中生成，不覆盖旧产物
+python3 tools/pgs_publish.py --app pomodoro --out dist/pomodoro-offline
+python3 tools/pgs_publish.py --app pomodoro --repo YOUR_LOGIN/escreen-pomodoro --out dist/pomodoro-first
+# 提高应用版本并验证后，用来自同一个仓库上次正式 Release 的已签名清单续发
+python3 tools/pgs_publish.py --app pomodoro --repo YOUR_LOGIN/escreen-pomodoro \
+    --previous dist/pomodoro-first/index.json --out dist/pomodoro-next
+```
+
+一个个人发布仓库对应一个应用。源 ID 由应用 ID 和签名公钥指纹共同确定，独立于开发授权。在线模式的文件地址指向 `v<应用版本>`，需按返回的 tag 创建 Release 并上传整个输出目录中的五个文件，设为 Latest。必须保留历史 Release。离线模式使用相对文件名，直接分享这组文件；接收者仍须独立核对公钥和信任范围。两者都不会自动请求设备信任。BoardDuet 可代办个人仓库准备、上传、回读和分享，不需要提交应用源码；这与向官方主线提 PR 分开。
 
 ## 3. GitHub Releases
 
@@ -57,7 +72,7 @@ gh release edit "$TAG" --repo "$REPO" --draft=false --latest
 参考 GitHub CLI 的 [release create](https://cli.github.com/manual/gh_release_create) 和 [release edit](https://cli.github.com/manual/gh_release_edit)。单独更新某个应用时先改它的版本，再传上次发布的签名清单：
 
 ```bash
-tools/package-release.sh --app setting --key "$KEY" --source official --repo "$REPO" \
+tools/package-release.sh --app pomodoro --key "$KEY" --source official --repo "$REPO" \
   --tag apps-20261220 --previous "$OUT/index.json" --out dist/apps-20261220
 ```
 
