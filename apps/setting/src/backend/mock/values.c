@@ -1,4 +1,6 @@
 #include "backend/mock/network_ping.h"
+#include "menus/audio/feedback/feedback.h"
+#include "menus/microphone/microphone.h"
 #include "backend/common/storage.h"
 #include "backend/common/packages.h"
 #include "backend/common/uart_hid.h"
@@ -155,6 +157,58 @@ static bool init_data(settings_data_t * data, const cJSON * profile)
 {
     *data = defaults;
     load_battery(data);
+#if defined(PC_SIM) && PC_SIM
+    const char * clock_mode = getenv("PGS_SIM_CLOCK");
+    if(clock_mode && !strcmp(clock_mode, "ready"))
+        data->clock = (clock_info_t){.mode        = CLOCK_OBSERVED,
+                                     .desktop     = LANGUAGE_ZH,
+                                     .local_zone  = ZONE_UTC,
+                                     .ntpd        = OBS_YES,
+                                     .kernel_sync = OBS_NO,
+                                     .rtc         = OBS_NO,
+                                     .available   = {true, true, true},
+                                     .offset      = {0, 28800, 32400}};
+    else if(clock_mode && !strcmp(clock_mode, "missing"))
+        data->clock =
+            (clock_info_t){.mode = CLOCK_OBSERVED, .local_zone = ZONE_UNKNOWN, .available = {true, false, false}};
+    const char * mode = getenv("PGS_SIM_AUDIO");
+    if(mode && (!strcmp(mode, "local") || !strcmp(mode, "mismatch"))) {
+        data->audio        = (audio_inventory_t){.status = AUDIO_READY,
+                                                 .count  = 3,
+                                                 .items  = {{"rockchipes8311", 0, 0, false, .instance = 1},
+                                                            {"rockchipes8311", 0, 0, true},
+                                                            {"rk3506acodecmic", 1, 0, true}}};
+        const char * model = getenv("PGS_ESCREEN_MODEL");
+        if(model && !strcmp(model, "229"))
+            data->audio =
+                (audio_inventory_t){.status = AUDIO_READY, .count = 1, .items = {{"rk3506acodecmic", 0, 0, true}}};
+    } else if(mode && !strcmp(mode, "empty"))
+        data->audio.status = AUDIO_READY;
+    else if(mode && !strcmp(mode, "error"))
+        data->audio.status = AUDIO_UNREADABLE;
+    if(mode && (!strcmp(mode, "mic") || !strcmp(mode, "mic-error") || !strcmp(mode, "mic-agc"))) {
+        data->audio = (audio_inventory_t){
+            .status = AUDIO_READY,
+            .count  = 1,
+            .items  = {{.card     = "USB_Mic",
+                        .index    = 2,
+                        .capture  = true,
+                        .instance = 42,
+                        .input = {.gain = true, .gate = true, .automatic = !strcmp(mode, "mic-agc"), .percent = 60}}}};
+    }
+    if(data->audio.status && data->audio.count == 1 && !strcmp(data->audio.items[0].card, "rk3506acodecmic")) {
+        audio_pcm_t * pcm  = &data->audio.items[0];
+        pcm->instance      = 1;
+        pcm->input.gain    = true;
+        pcm->input.percent = 50;
+    }
+    if(data->audio.status) {
+        data->playback = data->audio.status == AUDIO_UNREADABLE ? PLAYBACK_FAILED
+                         : data->audio.count != 3               ? PLAYBACK_WAIT
+                         : !strcmp(mode, "mismatch")            ? PLAYBACK_DIFFERENT
+                                                                : PLAYBACK_MATCH;
+    }
+#endif
     bool complete = apply_preferences(data, profile);
     /* An enumerated PCM is not proof of working hardware. Keep both raw
      * endpoints so the 191 exclusions are also exercised in the simulator. */
@@ -230,6 +284,9 @@ static bool write_value(settings_data_t * data, setting_id_t key, uint8_t value)
         if(!value || value > display_dim_limit(brightness)) return false;
         data->dim_ratio = (display_dim_ratio_t){.screen = brightness, .dim = value};
     }
+    if((key == KEY_SOUND_VOLUME || key == KEY_SOUND_MUTE) && data->playback == PLAYBACK_DIFFERENT)
+        data->playback = PLAYBACK_MATCH;
+    if(data->values[key].number != value) feedback_saved(data, key, value);
     data->values[key].number = value;
     return true;
 }
@@ -261,6 +318,36 @@ static bool save_usb_network(settings_data_t * data, const usb_network_t * confi
     return true;
 }
 
+static bool poll_mock(settings_data_t * data, uint32_t elapsed)
+{
+    bool changed          = mock_poll_usb_ping(data, elapsed);
+    input_command_t * cmd = &data->input_command;
+    if(cmd->op) {
+        const char * mode  = getenv("PGS_SIM_AUDIO");
+        data->input_failed = true;
+        for(int i = 0; i < data->audio.count; i++) {
+            audio_pcm_t * pcm = &data->audio.items[i];
+            if(!mic_same_input(pcm, &cmd->target) || (mode && !strcmp(mode, "mic-error"))) continue;
+            if(cmd->op == INPUT_SET_GAIN && pcm->input.gain && !pcm->input.automatic)
+                pcm->input.percent = cmd->value;
+            else if(cmd->op == INPUT_SET_MUTE && pcm->input.gate)
+                pcm->input.muted = cmd->value;
+            else
+                break;
+            data->input_failed = false;
+        }
+        cmd->op             = INPUT_NO_WRITE;
+        data->audio_changed = changed = true;
+    }
+    if(data->request_playback) {
+        data->request_playback = false;
+        if(data->playback == PLAYBACK_DIFFERENT) data->playback = PLAYBACK_MATCH;
+        data->audio_changed = true;
+        changed             = true;
+    }
+    return changed;
+}
+
 const settings_backend_t settings_default_backend = {
     .apps             = &platform_apps_backend,
     .load             = load,
@@ -273,5 +360,5 @@ const settings_backend_t settings_default_backend = {
     .read_partitions  = platform_read_partitions,
     .read_keyboard    = platform_read_keyboard,
     .system_action    = system_action,
-    .poll             = mock_poll_usb_ping,
+    .poll             = poll_mock,
 };

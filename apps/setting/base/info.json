@@ -10,7 +10,7 @@
   },
   "index": 3,
   "author": "Egahp",
-  "version": "0.1.3",
+  "version": "0.1.3-dev",
   "package": "com.pgsapp.setting.service",
   "dependencies": {
     "pgs_core": {

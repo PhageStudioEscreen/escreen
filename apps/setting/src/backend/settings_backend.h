@@ -1,6 +1,8 @@
 #pragma once
 
 #include "backend/display_config.h"
+#include "backend/playback.h"
+#include "backend/clock_info.h"
 #include "core/mic_config.h"
 #include "backend/ipv4_config.h"
 #include "backend/network_ping.h"
@@ -66,6 +68,8 @@ typedef struct
     const char * text;
 } setting_value_t;
 
+typedef enum { FEEDBACK_NONE, FEEDBACK_KEY, FEEDBACK_SAVED, FEEDBACK_TEST, FEEDBACK_VOLUME } feedback_event_t;
+
 typedef enum { USB_RNDIS, USB_ECM } usb_mode_t;
 typedef struct
 {
@@ -114,7 +118,18 @@ typedef struct
 {
     /* The asynchronous provider publishes independently refreshed groups. */
     bool info_watched, request_info, info_changed, display_changed, preferences_changed;
+    clock_info_t clock;
+    bool clock_watched;
     const char * display_notice;
+    feedback_event_t feedback;
+    bool feedback_failed;
+    audio_inventory_t audio;
+    input_command_t input_command;
+    bool input_watched, input_failed;
+    playback_status_t playback;
+    bool playback_busy, request_playback;
+    bool audio_watched, audio_changed, request_audio, audio_suspended;
+    unsigned audio_session;
     bool keyboard_watched, request_keyboard, keyboard_changed;
     bool battery_watched, battery_visible, battery_changed;
     const char * battery_notice;

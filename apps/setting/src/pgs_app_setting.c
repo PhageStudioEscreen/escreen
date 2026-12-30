@@ -2,6 +2,7 @@
 #include "pgs_startup.h"
 #include "core/battery_config.h"
 #include "ui/view.h"
+#include "menus/audio/feedback/feedback.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -138,9 +139,15 @@ lv_obj_t * pgs_app_setting_init(lv_obj_t * parent, lv_group_t * group, void (*ke
 
 void pgs_app_setting_update(void)
 {
-    uint32_t now = lv_tick_get();
-    bool changed = settings_tick(&setting_ui.model, now - last_tick);
-    last_tick    = now;
+    uint32_t now        = lv_tick_get();
+    bool changed        = settings_tick(&setting_ui.model, now - last_tick);
+    last_tick           = now;
+    audio_trial_t trial = setting_ui.model.sound.trial;
+    bool failed         = setting_ui.model.data.feedback_failed;
+    feedback_update(&setting_ui.model, now);
+    if(setting_ui.model.page == PAGE_SOUND &&
+       (failed != setting_ui.model.data.feedback_failed || trial != setting_ui.model.sound.trial))
+        changed = true;
     if(!setting_ui.dirty && !changed) return;
     /* Only a backend update can reuse the existing view. Input may have
      * switched pages, in which case reset the old view before deleting it. */
@@ -187,6 +194,4 @@ void pgs_app_setting_update(void)
         lv_label_set_text(setting_ui.status, m->data.preferences.notice);
     else if(m->page == PAGE_DISPLAY && m->data.display_notice)
         lv_label_set_text(setting_ui.status, m->data.display_notice);
-    else if(m->page == PAGE_SOUND && m->backend->stage && !m->sound.picking)
-        lv_label_set_text(setting_ui.status, "仅保存偏好 · 未控制声卡");
 }

@@ -6,6 +6,68 @@
 static ui_pairs_t rows;
 static lv_obj_t *mute_focus, *slider, *reading;
 static int slider_device;
+static lv_obj_t * retry;
+
+static void create(lv_obj_t * root)
+{
+    retry = ui_box(root, 430, 2, 94, 30, 8, PANEL);
+    ui_key_face(retry, "R", base_font_14, 5, 4, 26);
+    ui_text_at(retry, "应用音量", base_font_14, WHITE, LV_ALIGN_LEFT_MID, 34, 0);
+    ui_clickable(retry, ui_click_key, NAV_SCAN);
+    lv_obj_add_flag(retry, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void reset(void)
+{
+    lv_obj_add_flag(retry, LV_OBJ_FLAG_HIDDEN);
+}
+
+static const char * feedback_label(const settings_model_t * m)
+{
+    if(m->sound.mute_focus) return NULL;
+    if(m->tile == SOUND_KEYS) return "设置内  ·  导航按键音";
+    if(m->tile == SOUND_SYSTEM) return "设置内  ·  保存确认音";
+    return NULL;
+}
+
+static void playback_status(const settings_model_t * m, unsigned volume)
+{
+    const settings_data_t * data = &m->data;
+    const char * text            = "正在核对声卡";
+    bool warn                    = false;
+    if(data->playback_busy)
+        text = "正在应用音量…";
+    else
+        switch(data->playback) {
+            case PLAYBACK_MATCH:
+                if(settings_number(m, KEY_SOUND_MUTE))
+                    text = m->backend->stage ? "ES8311  ·  已静音" : "模拟  ·  已静音";
+                else if(!volume)
+                    text = "媒体音量为 0";
+                else if(data->feedback_failed && feedback_label(m)) {
+                    text = "提示音播放失败";
+                    warn = true;
+                } else if(feedback_label(m))
+                    text = feedback_label(m);
+                else
+                    text = m->backend->stage ? "ES8311  ·  音量已同步" : "模拟  ·  音量已同步";
+                break;
+            case PLAYBACK_WAIT: text = "仅保存偏好  ·  等待输出设备"; break;
+            case PLAYBACK_UNSUPPORTED: text = "仅保存偏好  ·  不支持本机控制"; break;
+            case PLAYBACK_FAILED:
+            case PLAYBACK_DIFFERENT:
+                warn = true;
+                text = data->playback == PLAYBACK_FAILED ? "声卡操作未确认" : "声卡与偏好不一致";
+                if(!data->preferences.notice) {
+                    lv_obj_align(setting_ui.status, LV_ALIGN_RIGHT_MID, -102, 0);
+                    lv_obj_remove_flag(retry, LV_OBJ_FLAG_HIDDEN);
+                }
+                break;
+            default: break;
+        }
+    lv_label_set_text(setting_ui.status, text);
+    if(warn) lv_obj_set_style_text_color(setting_ui.status, lv_color_hex(0xff928f), 0);
+}
 
 static const settings_item_t * mute_item(void)
 {
@@ -36,11 +98,23 @@ static void status(unsigned volume)
     if(m->write_failed) {
         lv_obj_set_style_text_color(label, lv_color_hex(0xff928f), 0);
         lv_label_set_text(label, "设置未保存，请重试");
+    } else if(m->data.preferences.dragging) {
+        bool audible = volume && !settings_number(m, KEY_SOUND_MUTE) &&
+                       (!m->data.audio.status || m->data.playback == PLAYBACK_MATCH);
+        lv_label_set_text(label, audible ? "松开后试听" : "松开后应用音量");
+    } else if(m->tile == SOUND_VOLUME && !m->sound.mute_focus && m->data.feedback_failed && volume &&
+              !settings_number(m, KEY_SOUND_MUTE) && (!m->data.audio.status || m->data.playback == PLAYBACK_MATCH)) {
+        lv_obj_set_style_text_color(label, lv_color_hex(0xff928f), 0);
+        lv_label_set_text(label, "声音播放失败，点按滑条重试");
+    } else if(m->data.audio.status) {
+        playback_status(m, volume);
     } else if(settings_number(m, mute_item()->key)) {
         lv_obj_set_style_text_color(label, lv_color_hex(CONNECTED), 0);
         lv_label_set_text_fmt(label, "已静音  ·  %s", bt_output_name(&m->bt));
     } else if(!volume) {
         lv_label_set_text(label, "媒体音量为 0");
+    } else if(feedback_label(m)) {
+        lv_label_set_text(label, m->data.feedback_failed ? "提示音播放失败" : feedback_label(m));
     } else if(id >= BT_CAPACITY) {
         lv_label_set_text(label, "本机输出");
     } else {
@@ -86,7 +160,9 @@ static void volume_event(lv_event_t * event)
         unsigned level = lv_slider_get_value(slider) * settings_item(m, AUDIO_LEVEL).step;
         if(code == LV_EVENT_RELEASED) {
             m->data.preferences.dragging = false;
-            if(slider_device == audio_current_device(m)) audio_set_level(m, level);
+            /* A tap on the current position is also a request to hear it.
+             * Don't write the preference again just to trigger playback. */
+            if(slider_device == audio_current_device(m) && audio_set_level(m, level)) m->sound.preview = VOLUME_RELEASE;
             settings_flush(m);
             setting_ui.dirty = true;
         } else {
@@ -139,4 +215,4 @@ static bool refresh(void)
            slider_device == audio_current_device(&setting_ui.model);
 }
 
-const settings_view_t audio_view = {.refresh = refresh, .show = show};
+const settings_view_t audio_view = {.create = create, .reset = reset, .refresh = refresh, .show = show};

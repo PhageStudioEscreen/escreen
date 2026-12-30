@@ -84,6 +84,10 @@ void audio_devices_show(void)
 {
     settings_model_t * m       = &setting_ui.model;
     const settings_audio_t * s = audio_state(m);
+    if(m->data.audio.status) {
+        audio_inventory_show();
+        return;
+    }
     heading(m);
     int pinned = s->count && s->ids[0] >= BT_CAPACITY;
     if(pinned) {

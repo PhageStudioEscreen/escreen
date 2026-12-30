@@ -7,6 +7,7 @@
 static const char * summary(const settings_model_t * m, char scratch[SETTINGS_SUMMARY_SIZE])
 {
     (void)scratch;
+    if(m->data.audio.status) return audio_inventory_summary(m, true);
     int id = mic_current_input(m);
     if(id == MIC_NONE) return "无可用麦克风";
     if(settings_number(m, KEY_MIC_MUTE)) return "已静音";
@@ -105,6 +106,7 @@ static void enter(settings_model_t * m)
 static bool select_item(settings_model_t * m, int index)
 {
     settings_audio_t * s = &m->microphone;
+    if(m->data.audio.status) return audio_inventory_select(m, index);
     if(mic_in_detail(m)) {
         if(!allowed(m, index)) return false;
         m->tile = index;
@@ -119,6 +121,7 @@ static bool select_item(settings_model_t * m, int index)
 static bool input(settings_model_t * m, settings_key_t key)
 {
     settings_audio_t * s = &m->microphone;
+    if(m->data.audio.status) return audio_inventory_input(m, key);
     if(mic_in_detail(m)) {
         detail_input(m, key);
         return true;
@@ -155,8 +158,13 @@ static bool input(settings_model_t * m, settings_key_t key)
 static bool tick(settings_model_t * m, uint32_t elapsed_ms)
 {
     settings_audio_t * s = &m->microphone;
-    bool changed         = bt_poll(&m->bt, elapsed_ms);
-    uint64_t mask        = input_mask(m);
+    if(m->data.audio.status) {
+        if(!m->data.audio_changed && !m->data.preferences_changed) return false;
+        audio_inventory_refresh(m);
+        return true;
+    }
+    bool changed  = bt_poll(&m->bt, elapsed_ms);
+    uint64_t mask = input_mask(m);
     if(!changed && s->input_mask == mask) return false;
     s->input_mask = mask;
     /* Never transfer an open editor (or a pending drag) to the fallback mic. */

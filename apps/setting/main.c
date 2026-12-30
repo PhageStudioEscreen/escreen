@@ -6,12 +6,19 @@
 #include "pgs_transition.h"
 #include "pgs_app_setting.h"
 #include "ui/view.h"
+#include "menus/audio/feedback/feedback.h"
 
 static lv_group_t * gmain;
 static lv_group_t * gback;
 
 static bool exiting, exit_anyway;
 static uint32_t exit_start;
+
+/* Keep the platform header and its LVGL dependencies out of the audio worker. */
+bool feedback_in_foreground(void)
+{
+    return pgs_get_lvgl_foreground() != 0;
+}
 
 static void menu_click(lv_event_t * event)
 {
@@ -26,13 +33,15 @@ static void check_exit(void)
 {
     if(!exiting) return;
     settings_model_t * m = &setting_ui.model;
-    if(!exit_anyway && (m->data.preferences.busy || m->data.preferences.failed)) {
-        if(m->data.preferences.busy && lv_tick_elaps(exit_start) < 3000) return;
+    bool busy            = m->data.preferences.busy || m->data.playback_busy;
+    if(!exit_anyway && (busy || m->data.preferences.failed)) {
+        if(busy && lv_tick_elaps(exit_start) < 3000) return;
         exiting     = false;
         exit_anyway = true;
         lv_label_set_text(setting_ui.status, "结果待确认 · 返回核对或再选 MENU 退出");
         return;
     }
+    feedback_close();
     pgs_transition_fade_out(PGS_TRANSITION_MS);
     if(m->wifi.backend && m->wifi.backend->close) m->wifi.backend->close(&m->wifi.state);
     if(m->backend->close) m->backend->close(&m->data);
@@ -81,6 +90,10 @@ int main(void)
     int foreground = pgs_get_lvgl_foreground();
     while(1) {
         int active = pgs_get_lvgl_foreground();
+        if((active == 0) != setting_ui.model.data.audio_suspended) {
+            audio_foreground(&setting_ui.model, active != 0);
+            if(setting_ui.model.page == PAGE_SOUND || setting_ui.model.page == PAGE_MICROPHONE) setting_ui.dirty = true;
+        }
         if(active && !foreground) settings_refresh(&setting_ui.model);
         foreground = active;
         if(setting_ui.model.page != PAGE_HOME) {
