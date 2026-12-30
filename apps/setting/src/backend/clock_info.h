@@ -19,6 +19,7 @@ typedef struct
     int32_t offset[ZONE_COUNT];
 } clock_info_t;
 
+unsigned clock_zone_index(const char * id);
 const char * clock_zone_id(unsigned zone);
 void device_clock_read(clock_info_t * out);
 void clock_observe(clock_info_t * out, const char * root, const char * config, int64_t instant);

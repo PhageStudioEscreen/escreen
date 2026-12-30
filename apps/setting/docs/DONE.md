@@ -1,5 +1,17 @@
 # 设置开发证据
 
+## Clock1 时区时制与代理统一延迟 · 1.91 已部署
+
+- 在 9037e0d 的当前工作区继续，仅修改 setting；保留 Egahp、0.1.3-dev、核心依赖 0.1.1，未修改客户端、系统服务、SDK、路由、代理配置或系统时间。上轮 USB 包 7dc96404… 已按原号确认 installed/running，核对四项实况、按键和鼠标点按刷新、焦点返回；本轮再次启动核对同一只读入口。USB 写入与断电持久化仍未接入实机。
+- [后台任务](../src/backend/common/clock_job.c)复制输入、异步读写、释放后不回调界面。[偏好控制](../src/menus/more/language/prefs/controller.c)仅消费 OK 快照，使用真实时区字符串和反向时制字段。单字段草稿与版本分开，取消不写入；冲突或结果不确定只重读，再由用户确认。未生效只复核一次并警示，离线仍可观察时间。模拟器默认上海 24 小时，在独立应用数据目录保存 clock-sim.json。PGS_SIM_CLOCK 支持 offline、readonly、missing、unapplied，PGS_SIM_CLOCK_SAVE 支持 Conflict、WriteFailed、CommitUncertain、Unconfirmed。
+- [代理](../src/menus/more/proxy/controller.c)保留设备 pgs_proxy_test()，只对 OK 显示服务给出的 elapsed_ms；旧模拟 403 样例改成 204。1400 ms 的模拟等待和 236 ms 的回执刻意分开，超时不显示数字。Google 预热和第二次 HEAD 由系统服务完成，应用不计时、不重复联网。
+- 测试：[时钟](../tests/test_clock.c)及[代理](../tests/test_proxy.c)等 ASan/UBSan 24/24、隔离服务/会话契约 5/5、GCC 静态分析、格式与内容检查通过。覆盖后台线程、退出丢弃迟到结果、午夜、正午、跨年、切换、取消、重入、持久化及读写故障。536×240 模拟器键控、指针和音频采样通过；重启后的正常流程 10 段按键音、3 段保存音，冲突和写入失败无保存音。截图：[跨年预览](clock/sim-tokyo-preview.png)、[12 小时恢复](clock/sim-restart.png)、[只读](clock/sim-readonly.png)、[离线](clock/sim-offline.png)、[未生效](clock/sim-unapplied.png)、[冲突](clock/sim-Conflict.png)、[结果不一致](clock/sim-Unconfirmed.png)、[失败](clock/sim-WriteFailed.png)。
+- ARM 交叉构建与独立安装树通过，核对 Clock1 读写和代理测试符号。默认 SDK latest 指向缺少编译器的临时配置，未改其指向；在只读工具链视图中从原工程用同一 BoardDuet 入口及默认开发签名独立打包。两次 ARM 构建的 ELF 并非逐字节相同，清单字段、资源及可打印字符串一致；以下实测以签名包 ELF 为准。仅暂存 setting 522514 字节，SHA-256 c191cd58a30a9ea4005fc39a1d67a9d6ff22bc781faf98a484f4cbfa2bde153b。暂存 6c64fb39963b499eb8b08dc47ef7ee89、安装 047a09eb156a4f40943cf59143e610af、启动 10422ba29fb9459ea0cb3612bd377457、重启应用 acdcb9fd593544bf915c8b458440f6db，分别查原号确认 succeeded、installed、running、running。包内、安装和两次运行的 ELF 均为 36326036bf147f9bdcc689bc0f9af1a9bdb0fab1bdd0ca5243b3769bfcb244fb。原版 0.1.3 保留，不装运行库、不更改信任。
+- 实机：工作台模拟和实时请求均观察为 queued，改用独立模拟帧和授权设备直取帧验证，不把排队视为展示成功。Clock1 初始上海、24 小时、已应用；[预览东京](clock/board-preview.png)后 Esc 仍为修订 0。按键保存东京→修订 1；点按关闭 24 小时→修订 2；退出设置再启动（1351 → 1946）[恢复东京及 PM](clock/board-restart.png)。点按选择与确认 [UTC 及 AM](clock/board-utc.png)→修订 3；恢复上海、24 小时→修订 4、5，[最终回读](clock/board-restored.png) writable、applied 均为 true。原始显示偏好已恢复，修订号和已创建的持久记录未回退。未重启整机，不将应用重启当作断电验收。
+- 现有 Mixed 配置仅触发测试，修订号前后均为 1。三次结果：[64 ms](clock/board-proxy-one-result.png)、[连接超时](clock/board-proxy-two-final.png)、[102 ms](clock/board-proxy-three-final.png)，仅留结果区域，未保存服务器地址截图。网络超时不代表正常延迟；未验收其他真实代理端点或第三方应用格式刷新。
+
+- 已发送实机帧与验收步骤；ready 仅提交一次，doctor 按原请求核对为 queued，未将其视为已响铃或已由用户验收。
+
 ## USB · 模拟器持久化与异常恢复
 
 - [模拟存储](../src/backend/mock/usb_store.c)由[模拟控制器](../src/backend/mock/usb.c)仅在「保留更改」时调用。使用当前 PGS_DATA_DIR 下的 apps/setting/usb-sim.json，版本 1。保存总开关、ADB、MTP、共享开关、RNDIS/ECM、IPv4、网关、掩码和 DNS；不保存试用、连接状态或测试结果。独立于普通偏好，重置显示等偏好不清除 USB。旧布局预览 PGS_SIM_USB=editor 不参与。

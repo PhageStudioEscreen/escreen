@@ -160,16 +160,16 @@ static bool init_data(settings_data_t * data, const cJSON * profile)
     load_battery(data);
 #if defined(PC_SIM) && PC_SIM
     const char * clock_mode = getenv("PGS_SIM_CLOCK");
-    if(clock_mode && !strcmp(clock_mode, "ready"))
+    if(!clock_mode || strcmp(clock_mode, "editor"))
         data->clock = (clock_info_t){.mode        = CLOCK_OBSERVED,
                                      .desktop     = LANGUAGE_ZH,
-                                     .local_zone  = ZONE_UTC,
+                                     .local_zone  = ZONE_SHANGHAI,
                                      .ntpd        = OBS_YES,
                                      .kernel_sync = OBS_NO,
                                      .rtc         = OBS_NO,
                                      .available   = {true, true, true},
                                      .offset      = {0, 28800, 32400}};
-    else if(clock_mode && !strcmp(clock_mode, "missing"))
+    if(clock_mode && !strcmp(clock_mode, "missing"))
         data->clock =
             (clock_info_t){.mode = CLOCK_OBSERVED, .local_zone = ZONE_UNKNOWN, .available = {true, false, false}};
     const char * mode = getenv("PGS_SIM_AUDIO");
@@ -359,6 +359,7 @@ static bool poll_mock(settings_data_t * data, uint32_t elapsed)
 
 const settings_backend_t settings_default_backend = {
     .apps  = &platform_apps_backend,
+    .clock = &mock_clock_backend,
     .proxy = &mock_proxy_backend,
     .load  = load,
     .write = write_value,

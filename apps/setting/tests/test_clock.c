@@ -1,4 +1,6 @@
 #include "settings_model.h"
+#include "pgs_paths.h"
+#include <pthread.h>
 #include <assert.h>
 #include <glib/gstdio.h>
 #include <string.h>
@@ -82,48 +84,256 @@ static void key(settings_key_t k)
     assert(settings_input(&model, k));
 }
 
-int main(void)
+static clock_page_t * const c = &model.clock;
+static pthread_t ui;
+static gint reads, saves, hold;
+static pgs_clock_snapshot_t actual;
+static const char * response;
+static const char * read_error;
+
+static void settle(void)
 {
-    settings_init(&model);
-    check_observer(&model.data.clock);
+    gint64 deadline = g_get_monotonic_time() + 3 * G_USEC_PER_SEC;
+    while(c->job) {
+        assert(g_get_monotonic_time() < deadline);
+        settings_tick(&model, 0);
+        g_usleep(500);
+    }
+    assert(c->operation == CLOCK_IDLE);
+}
+
+static void open_clock(void)
+{
     while(model.home < HOME_COUNT && settings_home[model.home] != PAGE_MORE) model.home++;
     assert(model.home < HOME_COUNT);
     key(NAV_ENTER);
     assert(settings_select(&model, 1));
-    char scratch[40];
-    assert(!strcmp(settings_value(&model, 1, scratch), "English"));
     key(NAV_ENTER);
-    assert(model.page == PAGE_LANGUAGE && !model.clock.detail && !model.clock.twelve);
+    assert(model.page == PAGE_LANGUAGE && !c->detail && c->job);
+    settle();
+}
+
+static void close_clock(void)
+{
+    if(c->detail || c->edit) key(NAV_BACK);
+    key(NAV_BACK);
+    assert(model.page == PAGE_MORE && model.tile == 1 && !c->job);
+    key(NAV_BACK);
+    assert(model.page == PAGE_HOME);
+}
+
+static const char * read_fake(pgs_clock_snapshot_t * out)
+{
+    assert(!pthread_equal(ui, pthread_self()));
+    g_atomic_int_inc(&reads);
+    while(g_atomic_int_get(&hold)) g_usleep(1000);
+    if(read_error) {
+        memset(out, 0xff, sizeof(*out)); /* An error reply is not a snapshot. */
+        return read_error;
+    }
+    *out = actual;
+    return "OK";
+}
+
+static const char * save_fake(const pgs_clock_snapshot_t * base, const char * id, bool hour_24,
+                              pgs_clock_snapshot_t * out)
+{
+    assert(!pthread_equal(ui, pthread_self()));
+    g_atomic_int_inc(&saves);
+    if(response) {
+        if(!strcmp(response, "Conflict")) {
+            assert(base->revision == 5 && !strcmp(base->epoch, "old"));
+            actual.revision = 6;
+            actual.hour_24  = false;
+            strcpy(actual.epoch, "new");
+        }
+        memset(out, 0xff, sizeof(*out));
+        return response;
+    }
+    assert(base->revision == actual.revision && !strcmp(base->epoch, actual.epoch));
+    actual.revision++;
+    strcpy(actual.timezone, id);
+    actual.hour_24 = hour_24;
+    *out           = actual;
+    return "OK";
+}
+
+static void faults(void)
+{
+    static const clock_backend_t fake = {read_fake, save_fake};
+    settings_backend_t backend        = settings_default_backend;
+    backend.clock                     = &fake;
+    settings_init_with_backend(&model, &backend);
+    actual = (pgs_clock_snapshot_t){
+        .timezone = "Etc/UTC", .hour_24 = true, .writable = true, .applied = true, .revision = 5, .epoch = "old"};
+    open_clock();
+    assert(clock_effective(&model) == ZONE_UTC && !c->twelve);
+    key(NAV_DOWN);
+    key(NAV_DOWN);
     key(NAV_ENTER);
-    assert(model.clock.detail && !settings_select(&model, 1));
+    assert(settings_select(&model, CLOCK_CHOICE + 1));
+    response = "Conflict";
+    key(NAV_ENTER);
+    assert(!settings_select(&model, CLOCK_CHOICE));
+    key(NAV_ENTER);
+    settle();
+    assert(reads == 2 && saves == 1 && c->base.revision == 6 && c->detail && c->zone == ZONE_TOKYO && c->twelve);
+    assert(strstr(clock_notice(&model), "变化"));
+    response = NULL;
+    key(NAV_ENTER);
+    settle();
+    assert(saves == 2 && !c->detail && actual.revision == 7 && !actual.hour_24 &&
+           !strcmp(actual.timezone, "Asia/Tokyo"));
+    response = "CommitUncertain";
+    key(NAV_DOWN);
+    key(NAV_ENTER);
+    settle();
+    assert(reads == 3 && saves == 3 && c->edit == CLOCK_FORMAT && c->draft_hour_24 && c->twelve);
+    assert(strstr(clock_notice(&model), "不一致"));
+    actual.hour_24 = true;
+    actual.revision++;
+    key(NAV_ENTER);
+    settle();
+    assert(reads == 4 && saves == 4 && !c->edit && !c->twelve && c->base.revision == 8);
+    response = "WriteFailed";
+    key(NAV_ENTER);
+    settle();
+    assert(saves == 5 && c->known && c->edit == CLOCK_FORMAT && !c->draft_hour_24 && !c->twelve);
+    assert(strstr(clock_notice(&model), "失败"));
+    key(NAV_BACK);
+    response       = NULL;
+    actual.applied = false;
+    key(NAV_UP);
+    key(NAV_ENTER);
+    key(NAV_UP);
+    key(NAV_ENTER);
+    settle();
+    assert(saves == 6 && reads == 5 && c->detail && !c->base.applied && !c->notice_ms);
+    assert(strstr(clock_notice(&model), "未生效") && clock_effective(&model) == ZONE_TOKYO);
+    close_clock();
+    actual.applied  = true;
+    actual.writable = false;
+    open_clock();
+    assert(!clock_writable(&model) && strstr(clock_notice(&model), "只读"));
+    key(NAV_UP);
+    key(NAV_ENTER);
+    settle();
+    assert(saves == 6 && !c->twelve);
+    close_clock();
+    for(const char ** e = (const char *[]){"Offline", "Unsupported", "NotReady", "StorageError", "UnsupportedSchema",
+                                           "AccessDenied", NULL};
+        *e; e++) {
+        read_error = *e;
+        open_clock();
+        assert(!c->known && !clock_writable(&model) && clock_notice(&model));
+        assert(clock_effective(&model) == model.data.clock.local_zone);
+        key(NAV_UP);
+        key(NAV_ENTER);
+        settle();
+        assert(!c->known && saves == 6);
+        close_clock();
+    }
+    read_error      = NULL;
+    actual.writable = true;
+    open_clock();
+    response = "ZoneUnavailable";
+    key(NAV_DOWN);
+    key(NAV_DOWN);
+    key(NAV_ENTER);
+    key(NAV_DOWN);
+    key(NAV_ENTER);
+    settle();
+    assert(c->detail && !c->known && strstr(clock_notice(&model), "时区数据"));
+    key(NAV_SCAN);
+    settle();
+    assert(c->known && c->zone == ZONE_TOKYO && saves == 7);
+    close_clock();
+
+    /* Do not join a blocked read on navigation. */
+    g_atomic_int_set(&hold, 1);
+    key(NAV_ENTER);
+    assert(settings_select(&model, 1));
+    key(NAV_ENTER);
+    assert(c->job);
+    key(NAV_BACK);
+    assert(!c->job && model.page == PAGE_MORE);
+    g_atomic_int_set(&hold, 0);
+    key(NAV_BACK);
+    open_clock();
+    assert(c->known && !c->edit && !c->detail);
+    close_clock();
+}
+
+int main(void)
+{
+    ui         = pthread_self();
+    char dir[] = "/tmp/setting-clock-data.XXXXXX";
+    assert(mkdtemp(dir) && !setenv("PGS_DATA_DIR", dir, 1) && !setenv("PGS_SHARE_DIR", ".", 1));
+    unsetenv("PGS_SIM_CLOCK");
+    unsetenv("PGS_SIM_CLOCK_SAVE");
+    assert(pgs_paths_init("setting"));
+    settings_init(&model);
+    clock_info_t observer;
+    check_observer(&observer);
+    assert(!strcmp(clock_language(&observer), "English"));
+    assert(clock_zone_index("Asia/Shanghai") == ZONE_SHANGHAI && clock_zone_index("UTC") == ZONE_UNKNOWN);
+    open_clock();
+    assert(c->known && c->base.hour_24 && !c->twelve && clock_effective(&model) == ZONE_SHANGHAI);
+    key(NAV_ENTER);
+    assert(c->detail && !settings_select(&model, 1));
     key(NAV_BACK);
     key(NAV_DOWN);
     key(NAV_ENTER);
-    assert(model.clock.detail && model.tile == CLOCK_NETWORK);
+    assert(c->detail && model.tile == CLOCK_NETWORK);
     model.data.request_info = false;
     key(NAV_SCAN);
     assert(model.data.request_info);
+    settle();
     key(NAV_BACK);
     key(NAV_DOWN);
     key(NAV_ENTER);
+    assert(c->detail && c->zone == ZONE_SHANGHAI);
+    key(NAV_DOWN);
+    assert(c->zone == ZONE_TOKYO && clock_effective(&model) == ZONE_SHANGHAI);
+    check_text(&model.data.clock, c->zone, c->instant, false, "2027-01-01  00:30:00");
+    key(NAV_BACK);
+    assert(!c->detail && !c->base.revision && clock_effective(&model) == ZONE_SHANGHAI);
     key(NAV_ENTER);
-    assert(model.clock.twelve && model.clock.detail && model.tile == CLOCK_ZONE);
-    int64_t start = model.clock.instant;
+    assert(settings_select(&model, CLOCK_CHOICE + 1));
+    key(NAV_ENTER);
+    settle();
+    assert(!c->detail && c->base.revision == 1 && clock_effective(&model) == ZONE_TOKYO);
+    int64_t start = c->instant;
     settings_tick(&model, 990);
-    assert(model.clock.instant == start);
-    assert(settings_tick(&model, 10) && model.clock.instant == start + 1);
+    assert(c->instant == start);
+    assert(settings_tick(&model, 10) && c->instant == start + 1);
+    char scratch[40];
     assert(!clock_text(&model.data.clock, ZONE_UNKNOWN, start, false, scratch));
     assert(!clock_text(&model.data.clock, ZONE_TOKYO, -1, false, scratch));
-    model.data.clock.available[ZONE_TOKYO] = false;
-    assert(!clock_text(&model.data.clock, ZONE_TOKYO, start, false, scratch));
+    model.data.clock.available[ZONE_SHANGHAI] = false;
+    assert(!clock_text(&model.data.clock, ZONE_SHANGHAI, start, false, scratch));
+    key(NAV_ENTER);
+    key(NAV_UP);
+    key(NAV_ENTER);
+    assert(c->detail && !c->job && c->base.revision == 1 && c->notice);
     key(NAV_BACK);
     key(NAV_DOWN);
     key(NAV_ENTER);
-    assert(!model.clock.twelve && model.tile == CLOCK_FORMAT);
-    key(NAV_ENTER);
-    key(NAV_BACK);
-    assert(model.page == PAGE_MORE && model.tile == 1);
-    key(NAV_ENTER);
-    assert(!model.clock.twelve && !model.clock.detail && !model.tile);
+    settle();
+    assert(c->twelve && !c->base.hour_24 && c->base.revision == 2);
+    close_clock();
+    settings_init(&model);
+    open_clock();
+    assert(c->twelve && clock_effective(&model) == ZONE_TOKYO && c->base.revision == 2);
+    key(NAV_UP);
+    key(NAV_RIGHT);
+    settle();
+    assert(!c->twelve && c->base.revision == 3);
+    close_clock();
+    faults();
+    char path[PGS_PATH_MAX];
+    assert(pgs_data_file(path, "clock-sim.json") && !unlink(path));
+    assert(!unlink(pgs_paths()->config) && !rmdir(pgs_paths()->data));
+    assert(pgs_path_join(path, dir, "apps") && !rmdir(path) && !rmdir(dir));
     return 0;
 }

@@ -4,6 +4,7 @@
 #include "backend/common/system.h"
 #include "backend/common/uart_hid.h"
 #include "pgs_settings.h"
+#include "pgs_clock.h"
 #include "backend/device/about.h"
 #include "backend/device/playback.h"
 #include "backend/device/capture.h"
@@ -673,6 +674,7 @@ const settings_backend_t settings_default_backend = {
     .poll    = poll_device,
     .apps    = &platform_apps_backend,
 #if !defined(PC_SIM) || !PC_SIM
+    .clock = &(const clock_backend_t){.read = pgs_clock_read, .save = pgs_clock_save},
     .proxy = &device_proxy_backend,
 #endif
     .prepare_action = prepare_action,
