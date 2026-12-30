@@ -43,23 +43,38 @@ static bool input(settings_key_t key)
     if(u->flow.count) return key != NAV_BACK;
     if(!u->editing || key == NAV_BACK) return false;
     if(key == NAV_ENTER && setting_ui.text_input) {
-        if(usb_submit_ip(u, lv_textarea_get_text(setting_ui.text_input)))
-            setting_ui.dirty = true;
+        if(usb_submit_ip(u, lv_textarea_get_text(setting_ui.text_input))) {
+            setting_ui.model.data.feedback = FEEDBACK_KEY;
+            setting_ui.dirty               = true;
+        } else if(usb_managed(&setting_ui.model))
+            usb_address_feedback(u->error);
         else
             usb_edit_feedback(u->error);
     }
     return true;
 }
 
-static bool text_key(uint32_t key)
+bool usb_text_key(uint32_t key)
 {
-    return setting_ui.model.usb.editing && ui_radio_text_key(key, true);
+    settings_usb_t * u = &setting_ui.model.usb;
+    if(!u->editing || key == LV_KEY_ESC) return false;
+    if(usb_managed(&setting_ui.model)) {
+        if(key == LV_KEY_BACKSPACE || key == LV_KEY_DEL)
+            u->invalid_input = false;
+        else if(key > 127 || (key >= ' ' && key != '.' && (key < '0' || key > '9')))
+            u->invalid_input = true;
+        if(u->invalid_input) {
+            usb_address_feedback("仅可输入数字和点，请删除或清空");
+            return true;
+        }
+    }
+    return ui_radio_text_key(key, true);
 }
 
 static bool refresh(void)
 {
     /* A backend publication must not recreate a live text field. */
-    return setting_ui.model.usb.editing || usb_progress_update();
+    return setting_ui.model.usb.editing || usb_trial_refresh() || usb_progress_update();
 }
 
 static void row(lv_obj_t * group, int id, int y)
@@ -95,6 +110,18 @@ static void row(lv_obj_t * group, int id, int y)
 static void show(void)
 {
     const settings_model_t * m = &setting_ui.model;
+    if(usb_managed(m) && (m->data.usb_control.phase != USB_IDLE || m->usb.prompt)) {
+        usb_management_show();
+        return;
+    }
+    if(usb_managed(m) && usb_configuring(&m->usb)) {
+        usb_config_show();
+        return;
+    }
+    if(m->data.usb_info.mode != USB_DEMO) {
+        usb_info_show();
+        return;
+    }
     if(m->usb.flow.count) {
         usb_progress_show();
         return;
@@ -129,4 +156,4 @@ static void show(void)
 }
 
 const settings_view_t usb_view = {
-    .create = create, .reset = reset, .input = input, .text_key = text_key, .refresh = refresh, .show = show};
+    .create = create, .reset = reset, .input = input, .text_key = usb_text_key, .refresh = refresh, .show = show};

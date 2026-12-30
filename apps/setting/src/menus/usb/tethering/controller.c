@@ -14,6 +14,10 @@ const char * usb_platform(usb_mode_t mode)
 bool usb_submit_ip(settings_usb_t * u, const char * text)
 {
     if(!u->editing || u->focus < USB_ADDRESS || u->focus >= USB_SAVE) return false;
+    if(u->invalid_input) {
+        u->error = "输入无效，请删除或清空后重试";
+        return false;
+    }
     u->error = ipv4_set_field(u->draft.value, u->focus - USB_ADDRESS, text);
     if(u->error) return false;
     u->editing = false;
@@ -40,8 +44,9 @@ void usb_config_input(settings_model_t * m, settings_key_t key)
     }
     if(key == NAV_BACK) {
         if(u->editing) {
-            u->editing = false;
-            u->error   = NULL;
+            u->editing       = false;
+            u->invalid_input = false;
+            u->error         = NULL;
         } else if(usb_config_dirty(m))
             u->confirm = IP_KEEP_EDITING;
         else {
@@ -52,7 +57,10 @@ void usb_config_input(settings_model_t * m, settings_key_t key)
     }
     if(u->editing) return;
     if(key == NAV_SCAN || (key == NAV_ENTER && u->focus == USB_TEST)) {
-        if(usb_test_enabled(m)) usb_progress_start(m, true);
+        if(usb_managed(m))
+            usb_manage_test(m);
+        else if(usb_test_enabled(m))
+            usb_progress_start(m, true);
         return;
     }
 
@@ -63,6 +71,8 @@ void usb_config_input(settings_model_t * m, settings_key_t key)
             u->error = ipv4_validate_static(u->draft.value, &field);
             if(u->error)
                 u->focus = USB_ADDRESS + field;
+            else if(usb_managed(m))
+                usb_manage_apply(m);
             else
                 usb_progress_start(m, false);
         } else if(u->focus < USB_ADDRESS)
@@ -79,5 +89,13 @@ void usb_config_input(settings_model_t * m, settings_key_t key)
     else
         position = settings_cycle(position, USB_TEST - USB_WINDOWS + 1, key == NAV_UP ? -2 : 2);
     u->focus = USB_WINDOWS + position;
-    if(u->focus == USB_TEST && !usb_test_enabled(m)) u->focus = USB_SAVE;
+    if(usb_managed(m) && u->focus >= USB_SAVE) {
+        if(usb_config_action(m, u->focus)) return;
+        int other = u->focus == USB_SAVE ? USB_TEST : USB_SAVE;
+        if(usb_config_action(m, other))
+            u->focus = other;
+        else
+            u->focus = key == NAV_UP ? USB_MASK : USB_WINDOWS;
+    } else if(u->focus == USB_TEST && !usb_test_enabled(m))
+        u->focus = USB_SAVE;
 }

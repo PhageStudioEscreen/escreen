@@ -1,4 +1,5 @@
 #include "backend/mock/network_ping.h"
+#include "backend/mock/usb.h"
 #include "menus/audio/feedback/feedback.h"
 #include "menus/microphone/microphone.h"
 #include "backend/common/storage.h"
@@ -226,6 +227,9 @@ static bool init_data(settings_data_t * data, const cJSON * profile)
                   [IP_MASK]    = "255.255.255.0",
                   [IP_DNS]     = "192.168.137.1"},
     };
+#if defined(PC_SIM) && PC_SIM
+    mock_usb_init(data, getenv("PGS_SIM_USB"));
+#endif
     return complete;
 }
 
@@ -320,7 +324,12 @@ static bool save_usb_network(settings_data_t * data, const usb_network_t * confi
 
 static bool poll_mock(settings_data_t * data, uint32_t elapsed)
 {
-    bool changed          = mock_poll_usb_ping(data, elapsed);
+    bool changed = mock_poll_usb_ping(data, elapsed);
+    if(mock_usb_tick(data, elapsed)) data->info_changed = changed = true;
+    if(data->usb_watched && data->request_info) {
+        data->request_info = data->usb_refresh = false;
+        data->info_changed = changed = true;
+    }
     input_command_t * cmd = &data->input_command;
     if(cmd->op) {
         const char * mode  = getenv("PGS_SIM_AUDIO");
@@ -356,6 +365,7 @@ const settings_backend_t settings_default_backend = {
 #ifdef PGS_SETTING_TESTS_ONLY
     .bluetooth = &mock_bluetooth_backend,
 #endif
+    .usb_command      = mock_usb_command,
     .save_usb_network = save_usb_network,
     .ping_usb         = mock_ping_usb,
     .write_mic        = write_mic,

@@ -20,12 +20,16 @@ static void changed(lv_event_t * event)
 void usb_config_show(void)
 {
     const settings_usb_t * u = &setting_ui.model.usb;
-    ui_radio_heading("USB  /  网络配置", "", "静态 IPv4", MUTED);
+    if(usb_managed(&setting_ui.model) && u->editing) {
+        usb_address_show(labels[u->focus - USB_ADDRESS]);
+        return;
+    }
+    ui_radio_heading("USB  /  网络配置", "", usb_managed(&setting_ui.model) ? "模拟数据" : "静态 IPv4", MUTED);
     if(!u->confirm) usb_network_status_show();
     ui_footer(u->editing, false);
     lv_label_set_text(setting_ui.hint_back, u->editing ? "取消" : "返回");
-    lv_label_set_text(setting_ui.hint_enter, u->editing               ? "确认"
-                                             : u->focus == USB_SAVE   ? "保存"
+    lv_label_set_text(setting_ui.hint_enter, u->editing             ? "确认"
+                                             : u->focus == USB_SAVE ? (usb_managed(&setting_ui.model) ? "试用" : "保存")
                                              : u->focus == USB_TEST   ? "测试"
                                              : u->focus < USB_ADDRESS ? "选用"
                                                                       : "编辑");

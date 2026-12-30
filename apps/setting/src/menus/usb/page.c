@@ -24,6 +24,8 @@ bool usb_can_configure(const settings_model_t * m)
 
 static const char * summary(const settings_model_t * m, char scratch[SETTINGS_SUMMARY_SIZE])
 {
+    if(usb_managed(m) && !usb_enabled(m)) return "已关闭";
+    if(m->data.usb_info.mode != USB_DEMO) return usb_link_label(&m->data.usb_info);
     if(!usb_enabled(m)) return "已关闭";
     if(!usb_can_configure(m)) return usb_status(m);
     snprintf(scratch, SETTINGS_SUMMARY_SIZE, "%s · %s", usb_status(m), usb_platform(m->data.usb_network.mode));

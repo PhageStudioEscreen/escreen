@@ -8,42 +8,14 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#ifndef PC_SIM
-#include <arpa/inet.h>
-#include <ifaddrs.h>
-#include <net/if.h>
-#include <string.h>
-#endif
-
 extern char ** environ;
 
-/* PC Sim uses the host route; neither adapter changes host networking. */
+/* Legacy simulated WLAN only. USB never consults the host route. */
 struct network_ping_job
 {
     pid_t pid;
     bool fallback, stopping;
 };
-
-#ifndef PC_SIM
-/* A USB gadget may still be re-enumerating, or have a different IP. Do not
- * pass when only WLAN is up or the host has not applied the requested IP. */
-static bool usb_ready(const usb_network_t * config)
-{
-    struct in_addr ip;
-    struct ifaddrs * list;
-    if(inet_pton(AF_INET, config->value[IP_ADDRESS], &ip) != 1 || getifaddrs(&list) != 0) return false;
-    bool found = false;
-    for(struct ifaddrs * it = list; it; it = it->ifa_next) {
-        if(it->ifa_addr && it->ifa_addr->sa_family == AF_INET && !strcmp(it->ifa_name, "usb0") &&
-           (it->ifa_flags & IFF_RUNNING) && ((struct sockaddr_in *)it->ifa_addr)->sin_addr.s_addr == ip.s_addr) {
-            found = true;
-            break;
-        }
-    }
-    freeifaddrs(list);
-    return found;
-}
-#endif
 
 static void finish(network_ping_t * probe, network_ping_state_t result)
 {
@@ -56,21 +28,9 @@ static void launch(network_ping_t * probe, bool fallback)
 {
     /* Fixed numeric public addresses, never the gateway, DNS field or user
      * input. Both iputils and the SDK's BusyBox support these time limits. */
-    char * const argv[] = {"/bin/ping",
-                           "-n",
-                           "-q",
-                           "-c",
-                           fallback ? "1" : "2",
-                           "-W",
-                           "1",
-                           "-w",
-                           "3",
-#ifndef PC_SIM
-                           "-I",
-                           "usb0",
-#endif
-                           fallback ? "1.1.1.1" : "223.5.5.5",
-                           NULL};
+    char * const argv[]           = {"/bin/ping", "-n", "-q", "-c", fallback ? "1" : "2",
+                                     "-W",        "1",  "-w", "3",  fallback ? "1.1.1.1" : "223.5.5.5",
+                                     NULL};
     struct network_ping_job * job = probe->job;
     job->fallback                 = fallback;
     job->stopping                 = false;
@@ -103,21 +63,6 @@ static void request(network_ping_t * probe, network_ping_state_t state)
 void mock_ping_cancel(network_ping_t * probe)
 {
     request(probe, NET_PING_IDLE);
-}
-
-void mock_ping_usb(settings_data_t * data, const usb_network_t * config)
-{
-    network_ping_state_t state = config ? NET_PING_RUNNING : NET_PING_IDLE;
-#ifndef PC_SIM
-    if(config && !usb_ready(config)) state = NET_PING_UNAVAILABLE;
-#endif
-    request(&data->usb_ping, state);
-}
-
-bool mock_poll_usb_ping(settings_data_t * data, uint32_t elapsed_ms)
-{
-    (void)elapsed_ms;
-    return mock_ping_poll(&data->usb_ping);
 }
 
 void mock_ping_wifi(network_ping_t * probe)

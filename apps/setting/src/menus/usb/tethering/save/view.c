@@ -29,6 +29,7 @@ void usb_actions_show(void)
         ui_clickable(button, ui_click_key, NAV_ENTER);
         return;
     }
-    action(USB_SAVE, USB_COL_LEFT, "保存", true);
-    action(USB_TEST, USB_COL_RIGHT, "测试", usb_test_enabled(&setting_ui.model));
+    const settings_model_t * m = &setting_ui.model;
+    action(USB_SAVE, USB_COL_LEFT, usb_managed(m) ? "应用并试用" : "保存", usb_config_action(m, USB_SAVE));
+    action(USB_TEST, USB_COL_RIGHT, usb_managed(m) ? "测试连接" : "测试", usb_config_action(m, USB_TEST));
 }

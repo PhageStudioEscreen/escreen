@@ -4,6 +4,22 @@ void usb_network_status_show(void)
 {
     const settings_model_t * m = &setting_ui.model;
     const settings_usb_t * u   = &m->usb;
+    if(usb_managed(m)) {
+        const usb_control_t * c = &m->data.usb_control;
+        if(u->error)
+            ui_network_status(u->error, 0xff928f);
+        else if(c->notice)
+            ui_network_status(c->notice, c->failed ? CONNECTED : 0x7addb6);
+        else if(m->data.usb_info.link != USB_CONFIGURED)
+            ui_network_status("未连接电脑，仅可编辑", CONNECTED);
+        else if(u->draft.mode != m->data.usb_network.mode)
+            ui_network_status("切换模式将短暂断开 USB", CONNECTED);
+        else if(usb_config_dirty(m))
+            ui_network_status("未保存 · 可试用 30 秒", CONNECTED);
+        else
+            ui_network_status("电脑共享网络给屏幕", MUTED);
+        return;
+    }
     if(u->flow.step < u->flow.count) {
         if(u->flow.steps[u->flow.step] == USB_CHECK)
             ui_network_result(NET_PING_RUNNING);

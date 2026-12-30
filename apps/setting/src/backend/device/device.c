@@ -9,6 +9,7 @@
 #include "backend/device/capture.h"
 #include "menus/audio/feedback/feedback.h"
 #include "backend/device/wlan.h"
+
 #include <glib.h>
 
 #include <stdlib.h>
@@ -35,7 +36,9 @@ typedef struct
     unsigned reset_job;
     platform_info_t info, pending_info;
     clock_info_t pending_clock;
-    bool inspect_clock;
+    bool inspect_clock, inspect_usb;
+    unsigned usb_session;
+    usb_info_t pending_usb;
     GThread * audio_reader;
     audio_inventory_t pending_audio;
     gint audio_ready;
@@ -86,9 +89,10 @@ static const char * display_notice(const pgs_display_t * s)
 static gpointer read_info(gpointer data)
 {
     device_t * d = data;
-    device_read_info(&d->pending_info);
+    if(!d->inspect_usb) device_read_info(&d->pending_info);
 #if !defined(PC_SIM) || !PC_SIM
     if(d->inspect_clock) device_clock_read(&d->pending_clock);
+    if(d->inspect_usb) device_usb_read(&d->pending_usb);
 #endif
     g_atomic_int_set(&d->info_ready, 1);
     return NULL;
@@ -100,11 +104,17 @@ static void poll_info(settings_data_t * data, device_t * d, uint32_t elapsed)
         g_thread_join(d->info_reader);
         d->info_reader = NULL;
         g_atomic_int_set(&d->info_ready, 0);
+        if(d->inspect_usb && data->usb_watched && d->usb_session == data->usb_session &&
+           (data->usb_refresh || memcmp(&data->usb_info, &d->pending_usb, sizeof(data->usb_info)))) {
+            data->usb_refresh  = false;
+            data->usb_info     = d->pending_usb;
+            data->info_changed = true;
+        }
         if(d->inspect_clock && d->pending_clock.mode && memcmp(&data->clock, &d->pending_clock, sizeof(data->clock))) {
             data->clock        = d->pending_clock;
             data->info_changed = true;
         }
-        if(memcmp(&d->info, &d->pending_info, sizeof(d->info))) {
+        if(!d->inspect_usb && memcmp(&d->info, &d->pending_info, sizeof(d->info))) {
             d->info                                = d->pending_info;
             data->values[KEY_ABOUT_MODEL].text     = d->info.model;
             data->values[KEY_MORE_ABOUT].text      = d->info.label;
@@ -121,7 +131,14 @@ static void poll_info(settings_data_t * data, device_t * d, uint32_t elapsed)
         data->request_info = false;
         d->elapsed         = 0;
         d->inspect_clock   = data->clock_watched;
+        d->inspect_usb     = data->usb_watched;
+        d->usb_session     = data->usb_session;
         d->info_reader     = g_thread_try_new("settings-info", read_info, d, NULL);
+        if(!d->info_reader && d->inspect_usb) {
+            data->usb_refresh  = false;
+            data->usb_info     = (usb_info_t){.mode = USB_UNREADABLE};
+            data->info_changed = true;
+        }
         if(!d->info_reader && d->inspect_clock) {
             data->clock        = (clock_info_t){.mode = CLOCK_OBSERVED, .local_zone = ZONE_UNKNOWN};
             data->info_changed = true;
@@ -172,11 +189,13 @@ static void load(settings_data_t * data)
     data->values[KEY_MIC_INPUT].number = MIC_NONE;
     data->audio.status                 = AUDIO_PROBING;
 #if !defined(PC_SIM) || !PC_SIM
-    data->clock = (clock_info_t){.mode = CLOCK_PROBING, .local_zone = ZONE_UNKNOWN};
+    data->usb_info.mode = USB_READING;
+    data->clock         = (clock_info_t){.mode = CLOCK_PROBING, .local_zone = ZONE_UNKNOWN};
 #endif
     data->preferences.notice = "正在连接设置服务";
     device_t * d             = calloc(1, sizeof(*d));
     if(!d) {
+        data->usb_info.mode      = USB_UNREADABLE;
         data->clock.mode         = CLOCK_OBSERVED;
         data->audio.status       = AUDIO_UNREADABLE;
         data->preferences.notice = "设置服务不可用";
@@ -594,6 +613,11 @@ static void poll_audio(settings_data_t * data, device_t * d)
 static bool poll_device(settings_data_t * data, uint32_t elapsed)
 {
     device_t * d = data->preferences.context;
+    if(!d && data->usb_refresh) {
+        data->usb_refresh  = false;
+        data->info_changed = true;
+        return true;
+    }
     if(!d || data->preferences.dragging) return false;
     poll_info(data, d, elapsed);
     pgs_settings_event_t e;
@@ -653,4 +677,5 @@ const settings_backend_t settings_default_backend = {
 #ifdef PGS_SETTING_DEVICE_WLAN
     .wifi = &device_wifi_backend,
 #endif
+    /* No Bluetooth provider while paused: never start discovery or reconnect jobs. */
 };

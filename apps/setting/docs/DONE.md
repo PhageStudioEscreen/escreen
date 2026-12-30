@@ -1,5 +1,30 @@
 # 设置开发证据
 
+## USB · 模拟器持久化与异常恢复
+
+- [模拟存储](../src/backend/mock/usb_store.c)由[模拟控制器](../src/backend/mock/usb.c)仅在「保留更改」时调用。使用当前 PGS_DATA_DIR 下的 apps/setting/usb-sim.json，版本 1。保存总开关、ADB、MTP、共享开关、RNDIS/ECM、IPv4、网关、掩码和 DNS；不保存试用、连接状态或测试结果。独立于普通偏好，重置显示等偏好不清除 USB。旧布局预览 PGS_SIM_USB=editor 不参与。
+- 读取时整份校验，缺失沿用默认值，损坏暂用默认值并提示；拒绝覆盖未知版本、链接路径和过期修订。保存时非阻塞锁定私有目录、核对修订，复用 pgs_write_data 同目录临时写入、同步和原子替换。写入失败恢复上次确认值，保留可重试的编辑草稿，不播放成功提示。未确认候选只驻留内存，异常退出不需要依赖清理回调。
+- [回归](../tests/test_usb_control.c)先复现重启丢失，随后覆盖全部字段、未确认中断、锁竞争、过期写入、保存失败、超时、掉线、异常文件与重置隔离。修复已保存总开关关闭时，无数据线重启再开启误报连接。ASan/UBSan 24/24，隔离服务和会话契约 5/5，GCC 静态分析、应用结构和格式检查通过。
+- 536×240 Xvfb/SDL 独立进程：按键和点按确认 ECM、192.168.137.101 后正常退出并重启；随后[试用 .102，尚未确认](usb/trial-before-exit.png)时强制结束该测试进程，[再次启动恢复 .101](usb/restart-network.png)。两次重启配置页逐像素一致，确认文件和普通配置摘要不变；另一个空数据目录仍为默认 RNDIS、.100。另一组验证[关闭总开关后重启](usb/restart-disabled.png)，再开启并重启后[保留调试关、MTP 开、共享开](usb/restart-switches.png)。
+- 已使用原数据目录重启本地模拟预览，开发主机回环 6139 HTTP 200、VNC 536×240 取帧通过。只对相同模拟器数据目录有效，临时目录被清理或启动器另建目录不会复用。此轮未连接设备、未改系统服务、公共库、SDK 或运行库。
+
+## USB · U2 地址试用与 U3 功能切换（仅模拟器）
+
+- 从 9037e0d 的在途工作继续，保留作者 Egahp、0.1.3-dev、核心 0.1.1、现有网络代理和蓝牙暂停。应用内增加[可选控制接口](../src/backend/usb_control.h)、[隔离模拟后端](../src/backend/mock/usb.c)和[试用交互](../src/menus/usb/manage/)。本轮没有接触实机、系统服务、SDK、宿主 USB、地址、路由或 DNS。真实后端未注册写入能力，仍只读。
+- 操作：设置 → USB → USB 网络 → 网络配置。上/下切换详情，网络详情左/右选择共享开关或配置，R 刷新。编辑本机 IPv4、电脑网关、掩码、DNS；改地址不重建功能，切换 RNDIS / ECM、总开关、ADB、MTP 或共享时先确认影响。应用后默认恢复，30 秒内选择「保留更改」才提交；计时标签独立刷新。Esc 可取消或恢复；已提交后跳过检测不会撤销配置。此阶段仅同一进程保留确认值，后续已补上模拟器持久化（见上节）；不实际传输文件或持久化系统配置。
+- 以[新增回归](../tests/test_usb_control.c)先复现默认入口只能刷新，再验证待确认和已确认的分离、当前 WLAN 子网重叠、编辑放弃、错误输入、应用和保存失败、取消、掉线、超时、失去前台、保留子项、传输忙、重复操作和断网负对照。旧编辑器仍可用，USB 测试不再使用开发机的 ping 或 WLAN 出口。
+- 复测参数：PGS_SIM_USB=missing/offline/editor 分别模拟无控制器、无数据线和旧编辑器；PGS_SIM_USB_FAULT=apply/save/drop/busy 分别模拟应用失败、保存失败、试用断线和文件传输忙；PGS_SIM_USB_TEST=gateway/dns/offline/timeout 分别模拟网关、解析、外网和超时失败。默认测试成功是模拟样例，并非真实连通性证据。
+- 536×240 Xvfb/SDL 核对键控、触控、清空与删除、确认焦点、退回、重进、完整 30 秒计时、异常和音效。正常路径采样 32 段短音、1 段保存音；断线、保存失败无保存音，保留后 DNS 失败仍有 1 段保存音。ASan/UBSan 24/24、隔离服务与会话契约 5/5、GCC 静态分析、应用结构与排版通过。独立预览在开发主机回环端口 6139，HTTP 200、WebSocket 101、RFB 握手及 VNC 按键返回已验证；共享浏览器直连被拒，远程工作区需私有转发端口。
+- 模拟实测截图：[USB 总览](usb/usb-normal.png) · [网络详情](usb/details-normal.png) · [地址配置](usb/config-normal.png) · [输入](usb/keyboard.png) · [试用](usb/trial-ip.png) · [测试](usb/checking.png) · [模拟成功](usb/success.png) · [协议确认](usb/mode-warning.png) · [撤销](usb/mode-reverted.png) · [倒计时](usb/powerhalf.png) · [超时恢复](usb/powerrestored.png) · [网段冲突](usb/conflict.png) · [断线](usb/dropped.png) · [保存失败](usb/save-error.png) · [DNS 失败](usb/dns-error.png) · [无数据线草稿](usb/offline-draft.png)。
+
+## 蓝牙暂停与第五阶段 U1 · USB 实况
+
+- 基线 9037e0d，保留在途 WLAN、Egahp、0.1.3-dev、核心 0.1.1。先用无蓝牙后端的实板模型复现无法进入；产品和默认模拟不注册蓝牙后端，保留原有蓝牙隔离测试。首页和页面提示开发中，未停止系统无线服务。
+- [USB 观察器](../src/backend/device/usb_info.c)复用信息线程，USB 首页聚焦和页面可见时采样，约 3 秒自动刷新。按绑定、配置符号链接和真实网口检查，不读调试凭据。上下切换四项、确认进入，详情确认或 R 刷新，返回退一级；手动刷新显示回执，换页过期结果丢弃。无保存、重枚举、连通性探测或路由写入。
+- [新增测试](../tests/test_usb_info.c)：无控制器、空绑定、多配置与多 Gadget、失效链接、端点晚到、MTP、断线/挂起、RNDIS/ECM、多网口、默认路由隔离和刷新合并。ASan/UBSan 22/22，当前工作区的设置服务与会话契约 5/5，修改的模型与后端 GCC 静态分析、应用内容、排版和差异检查通过。
+- 工作台模拟请求观察为 queued，未当作画面证据。独立 536×240 Xvfb/SDL 验证键盘、指针、侧栏、焦点、退出重进、四项详情、刷新提示及消退；模拟图已发送。PGS_SIM_USB=missing / offline / editor 分别验证无控制器、断线、旧编辑器。最终正常路径录到 10 段导航音、峰值 395，刷新和蓝牙页无效操作无额外声音；关闭按键音回归无音频输出。
+- 开发前 1.91 只读基线：单一设备控制器 configured / high-speed，当前配置关联 ffs.adb、rndis.0，adbd 和端点存在，usb0 有链路和 IPv4，无本接口默认路由。这不是新版应用实机验收。实时预览由 queued 核为 live，部署前状态 ADB_OFFLINE，按要求停止设备操作。仅本地构建：setting 0.1.3-dev，501324 字节，SHA-256 7a781a8e118c5dc62d27a2636f2e4cdf96049f095a9199a40431b8bbdb803e8b；包内 ARM ELF、清单、依赖及归档完整性已复核。未暂存、安装、启动、变更信任、覆盖运行库或发送验收提示，不需要设备回退。
+
 ## 声音 · 感知音量曲线与满档重听
 
 - 起点 97f00e4，保留 Egahp、0.1.3-dev、核心 0.1.1 和在途修改。核实 1.91 full、ADB 在线和 preview.set。Master 50/50，范围 −50 到 0 dB、步长 0.5 dB；DAC VOLUME 167（−12 dB），SDP 关。原 50% 对应 −25 dB，100% 再按右键被同值判定拦截。

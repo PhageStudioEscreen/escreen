@@ -3,6 +3,7 @@
 #include "backend/display_config.h"
 #include "backend/playback.h"
 #include "backend/clock_info.h"
+#include "backend/usb_control.h"
 #include "core/mic_config.h"
 #include "backend/ipv4_config.h"
 #include "backend/network_ping.h"
@@ -70,13 +71,6 @@ typedef struct
 
 typedef enum { FEEDBACK_NONE, FEEDBACK_KEY, FEEDBACK_SAVED, FEEDBACK_TEST, FEEDBACK_VOLUME } feedback_event_t;
 
-typedef enum { USB_RNDIS, USB_ECM } usb_mode_t;
-typedef struct
-{
-    usb_mode_t mode;
-    ipv4_values_t value; /* Screen address; the computer is the gateway. */
-} usb_network_t;
-
 /* Capture slots are stable, independent of playback and ALSA card order.
  * Bluetooth uses its existing slots; a NULL card means a local slot is absent. */
 enum {
@@ -118,6 +112,10 @@ typedef struct
 {
     /* The asynchronous provider publishes independently refreshed groups. */
     bool info_watched, request_info, info_changed, display_changed, preferences_changed;
+    usb_info_t usb_info;
+    usb_control_t usb_control;
+    bool usb_watched, usb_refresh;
+    unsigned usb_session;
     clock_info_t clock;
     bool clock_watched;
     const char * display_notice;
@@ -173,6 +171,9 @@ typedef struct
     bool (*poll)(settings_data_t * data, uint32_t elapsed_ms);
     const wifi_backend_t * wifi;
     const bt_backend_t * bluetooth;
+    /* A provider owns both the provisional state and the rollback clock.
+     * Without this capability the observation page stays read-only. */
+    void (*usb_command)(settings_data_t *, usb_command_t, const usb_profile_t *);
     /* Optional. Publish mode and static IPv4 together, or leave both unchanged. */
     bool (*save_usb_network)(settings_data_t * data, const usb_network_t * config);
     /* Optional, nonblocking. NULL cancels/invalidates. A new request supersedes
@@ -190,5 +191,14 @@ typedef struct
      * operation is polled with its token, never started a second time. */
     system_result_t (*system_action)(settings_data_t * data, setting_id_t action, int * job);
 } settings_backend_t;
+
+static inline usb_profile_t usb_confirmed(const settings_data_t * d)
+{
+    return (usb_profile_t){.enabled = d->values[KEY_USB_ENABLED].number,
+                           .adb     = d->values[KEY_USB_ADB].number,
+                           .mtp     = d->values[KEY_USB_MTP].number,
+                           .share   = d->values[KEY_USB_TETHERING].number,
+                           .network = d->usb_network};
+}
 
 extern const settings_backend_t settings_default_backend;
