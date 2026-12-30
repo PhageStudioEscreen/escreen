@@ -87,7 +87,7 @@ jobs:
       - name: Analyze settings models and device backends without running them
         working-directory: apps/setting
         run: |
-          find src ../keyboard/src/keyboard_batch.c ../keyboard/src/keyboard_hidraw.c ../../utils/pgs_mount.c ../../utils/pgs_wake.c ../../modules/settings_client ../../services/settingsd/config ../../services/settingsd/display ../../services/settingsd/keyboard -name '*.c' ! -path 'src/ui/*' ! -name view.c ! -name pgs_app_setting.c -print0 |
+          find src ../keyboard/src/keyboard_batch.c ../keyboard/src/keyboard_hidraw.c ../../utils/pgs_mount.c ../../utils/pgs_wake.c ../../modules/settings_client ../../services/settingsd/config ../../services/settingsd/display ../../services/settingsd/keyboard ../../services/settingsd/proxy ../../services/session/proxy.c -name '*.c' ! -path 'src/ui/*' ! -name view.c ! -name pgs_app_setting.c -print0 |
             xargs -0 -n 1 -P 4 gcc -std=gnu99 -Isrc -I../../utils -I../../modules/cjson \
               -I../../modules/settings_client -I../../services/settingsd/config -I../../services/settingsd/display -I../../services/settingsd/keyboard $(pkg-config --cflags gio-2.0) \
               -DPGS_SETTING_DEVICE_POWER=1 -Wall -Wextra -Werror -fanalyzer -c -o /dev/null
@@ -101,6 +101,7 @@ jobs:
 
       - name: Check settings service, client and device backend on a private bus
         run: |
+          sudo apt-get install -y python3-dbus python3-gi openssl
           cmake -S services/settingsd -B "$RUNNER_TEMP/settingsd" \
             -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer" \
             -DCMAKE_EXE_LINKER_FLAGS="-no-pie"
