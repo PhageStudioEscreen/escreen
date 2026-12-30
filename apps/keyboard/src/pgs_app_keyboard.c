@@ -130,7 +130,7 @@ void pgs_app_keyboard_init(lv_obj_t * obj, lv_group_t * group)
     lv_group_add_obj(group, surface);
     lv_obj_add_event_cb(surface, input_cb, LV_EVENT_KEY, NULL);
     lv_obj_add_event_cb(surface, input_cb, LV_EVENT_CLICKED, NULL);
-    theme_picker_init(current, warning);
+    theme_picker_init(theme_root, current, warning);
 }
 
 void keyboard_theme_create(lv_obj_t * parent, struct keyboard_params * params, bool preview)
@@ -247,15 +247,17 @@ static void reset_widgets(void)
     reset_live_widgets();
 }
 
-/* The opaque picker does not need a second live video pipeline underneath
- * it. Pause in place; we still never unload/rebuild a running theme. */
+/* Keep the paused theme available while transitioning, including when
+ * low memory prevents capturing a frame and the menu fades in place. */
 static void pause_theme(bool paused)
 {
-    if(!theme_root || lv_obj_has_flag(theme_root, LV_OBJ_FLAG_HIDDEN) == paused) return;
-    if(paused)
-        lv_obj_add_flag(theme_root, LV_OBJ_FLAG_HIDDEN);
-    else
-        lv_obj_remove_flag(theme_root, LV_OBJ_FLAG_HIDDEN);
+    static bool media_paused;
+    if(!theme_root) return;
+    bool hidden = paused && !theme_picker_transitioning();
+    if(lv_obj_has_flag(theme_root, LV_OBJ_FLAG_HIDDEN) != hidden)
+        lv_obj_update_flag(theme_root, LV_OBJ_FLAG_HIDDEN, hidden);
+    if(media_paused == paused) return;
+    media_paused                       = paused;
     lv_ffmpeg_player_cmd_t cmd         = paused ? LV_FFMPEG_PLAYER_CMD_PAUSE : LV_FFMPEG_PLAYER_CMD_RESUME;
     struct pgs_widgets_videos * videos = keyboard_inst.videos;
     if(videos) {
