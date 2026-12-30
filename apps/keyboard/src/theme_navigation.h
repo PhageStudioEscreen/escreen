@@ -3,12 +3,12 @@
 
 typedef enum { THEME_CAROUSEL, THEME_SCAN, THEME_DESKTOP } theme_focus_t;
 
-/* The carousel wraps. The toolbar has hard edges and keeps the preview. */
+/* No wrap: a missing neighbour is neither a touch target nor a key step. */
 static inline unsigned theme_neighbor(unsigned selected, unsigned count, bool next)
 {
     if(count < 2) return 0;
-    if(next) return selected + 1 == count ? 0 : selected + 1;
-    return selected ? selected - 1 : count - 1;
+    if(next) return selected < count - 1 ? selected + 1 : selected;
+    return selected ? selected - 1 : 0;
 }
 
 static inline theme_focus_t theme_move(theme_focus_t focus, unsigned * selected, unsigned count, uint32_t key)
