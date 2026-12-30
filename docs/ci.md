@@ -42,7 +42,7 @@ cmake --build "$out" --target test_keyboard_params --parallel 4
 
 **VS Code**：在受信任的 EScreen 工程安装[推荐扩展](../.vscode/extensions.json) Prettier（`esbenp.prettier-vscode`），远程开发时安装到对应的 SSH 主机。执行上述 `npm ci` 后，扩展和 CI 使用[锁定版本](../package-lock.json)与[共享配置](../.prettierrc.json)。[工作区设置](../.vscode/settings.json)只为 JSON 启用保存格式化，不接管 C/H、JSONC 或其他文件。批量修改用 `npm run format:json`，提交前核对差异。Node.js 和 Prettier 不进入设备镜像。
 
-ARM 任务继续只构建默认应用。CI 和发布共用 [build.py](../tools/ci/build.py)，在临时 DESTDIR 核对实际安装内容，不把 `assets/` 当运行时资源。新托管作业不需要自建 Runner、设备、发布权限或生产签名。
+普通 CI 继续构建默认应用；发布任务使用独立的[正式应用清单](../release.json)。两者共用 [build.py](../tools/ci/build.py)，在临时 DESTDIR 核对实际安装内容，不把 `assets/` 当运行时资源。新托管作业不需要自建 Runner、设备、发布权限或生产签名。
 
 ## ARM 构建范围
 
@@ -64,6 +64,27 @@ ARM 任务继续只构建默认应用。CI 和发布共用 [build.py](../tools/c
 - 新增依赖：在对应 Buildroot 配置中启用包并更新 SDK 的 staging，必要时同步项目链接选项和 Buildroot 包依赖。不要在构建期间替换 sysroot。原路径下更新的头文件和库会对下一次构建生效；切换路径时在两个实例空闲时更新主机配置并重启它们。摘要中的配置摘要值不代表所有库的二进制指纹。
 - 需要可复现的旧工具链时，保留独立版本的 Buildroot 输出，切换主机配置即可，无需把 SDK 上传至 GitHub。
 
+## 发布清单与首发演练
+
+日常构建的 [CMake 默认集合](../CMakeLists.txt)、[出厂预装](../preinstall.json)和[官方发布](../release.json)彼此独立。清单只允许应用 ID 到布尔值的映射；未列出或为 false 不发布。新增应用不能自动上架。桌面 menu 是系统组件，不从应用目录升级。应用和依赖核心均须是正式版本。不得为通过检查自动去掉 -dev。
+
+普通分支检查清单结构和测试，允许开发中的版本。Release 在构建前执行严格检查，在暂存安装和托管签名前分别复核实际应用集合、版本和核心版本。发布分支还用临时身份和回环 HTTPS 验证个人源的首次安装、升级与离线回滚。系统服务不作为应用上传。
+
+在仓库根目录进行本地演练，使用独立临时目录，不使用正式密钥、推送标签或访问外部应用源：
+
+```bash
+set -e
+source ./env.sh >/dev/null
+export RUNNER_TEMP="$(mktemp -d)"
+export GITHUB_STEP_SUMMARY="$RUNNER_TEMP/summary.md"
+python3 tools/ci/release_manifest.py
+python3 tools/ci/build.py --release
+python3 tools/ci/release.py "$RUNNER_TEMP/escreen/stage" "$RUNNER_TEMP/preview" --tag preview-local
+(cd "$RUNNER_TEMP/preview" && sha256sum --check --strict SHA256SUMS)
+```
+
+预览包由临时发布者签名，清单指向示例标签，不能作为线上可用或 GitHub 写入成功的证据。正式发版前核对授权分发的应用和资源、历史清单、签名环境以及目标设备版本。
+
 ## 发布检查
 
 1. 先推送子模块和主仓库提交，确认 CI 通过，核对可分发资源。对照[包规范](packages.md)分别更新发生变化的应用和 core 版本；标签不会替它们改版本。
@@ -71,5 +92,5 @@ ARM 任务继续只构建默认应用。CI 和发布共用 [build.py](../tools/c
 3. 需要演练时在 [Release](https://github.com/PhageStudioEscreen/escreen/actions/workflows/release.yml) 上选择 Run workflow。正式发布才推送新标签，例如 `v1.0.0` 或 `apps-20261220`，必须以字母或数字开头且仅含字母、数字、点、下划线和连字符。**所有符合要求的标签都发布为正式版**，不要推送测试标签。
 4. 检查 [Latest 清单](https://github.com/PhageStudioEscreen/escreen/releases/latest/download/index.json)。发布说明列出安装包、依赖库和上次正式版以来最近 50 条提交（首次 20 条），附完整差异链接。
 
-`--full --previous` 在验证旧清单后重新附上所有当前默认包，保留仍在发布的应用的历史版本和依赖，不把已移出默认列表的应用带回。相同版本的内容发生变化会失败。请保留历史 Release。
+`--full --previous` 在验证旧清单后重新附上发布清单选中的全部当前包，保留仍在发布的应用的历史版本和依赖，不把已移出默认列表的应用带回。相同版本的内容发生变化会失败。请保留历史 Release。
 如果草稿上传或回读失败，先检查同标签的未发布草稿，处理残留草稿后再重跑；不要直接改动已公开的同名资产。无效签名、缺失旧清单和降版都不应以“首次发布”绕过。

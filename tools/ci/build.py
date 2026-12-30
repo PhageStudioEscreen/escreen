@@ -1,4 +1,5 @@
-"""Build only the default ARM targets and test the resulting clean install tree."""
+"""Build the default or explicitly selected release ARM targets and test the resulting clean install tree."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -31,9 +32,9 @@ def run(*args, **kwargs):
     subprocess.run(args, check=True, **kwargs)
 
 
-def configure():
+def configure(selected):
     # Ask CMake for the resolved targets, including all distinct core profiles.
-    # No app list, directory glob or previous CMake cache is used as CI input.
+    # Normal CI still takes its defaults from CMake, never the release catalog.
     work.mkdir()
     api = build / ".cmake/api/v1"
     (api / "query").mkdir(parents=True)
@@ -41,7 +42,8 @@ def configure():
     run(cc, "--version")
     run(cmake, "--version")
     run("make", "configure", f"BUILD_DIR={build}", f"CMAKE={cmake}", f"CC={cc}",
-        f"STAGING_DIR={sdk / 'staging'}", "PREFIX=/usr", "PGS_APPS=", "PGS_BUILD_SETTINGSD=ON",
+        f"STAGING_DIR={sdk / 'staging'}", "PREFIX=/usr", "PGS_APPS=" + " ".join(selected),
+        "PGS_BUILD_SETTINGSD=ON", "PGS_PREINSTALL=OFF",
         "CFLAGS=-ffile-prefix-map=" + str(root) + "=.")
     reply = api / "reply"
 
@@ -109,11 +111,21 @@ def check_display_readers(names):
 
 
 def main():
-    libs, apps, services = configure()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--release", action="store_true", help="build the independent release.json selection")
+    args = parser.parse_args()
+    selected = {}
+    if args.release:
+        from release_manifest import selection, check_stage
+        selected = selection()
+        report("Release selection: " + ", ".join(selected))
+    libs, apps, services = configure(selected)
     report("### RK3506 Linux ARMHF")
     report("Buildroot config SHA-256: " + os.getenv("ESCREEN_BR_CONFIG_SHA256", "unavailable"))
     compile_all(libs + apps + services)
     run(cmake, "--install", build, "--strip", env=dict(os.environ, DESTDIR=str(stage)))
+    if args.release:
+        check_stage(stage, selected)
     daemons = [stage / "usr/sbin" / t["name"] for t in services]
     for path in ("etc/pgs/defaults.json", "etc/pgs/hardware.json", "etc/dbus-1/system.d/com.pgs.Settings1.conf",
                  "etc/init.d/S31pgs-settingsd"):
@@ -151,6 +163,8 @@ def main():
         except (OSError, ValueError, KeyError, TypeError) as exc:
             sys.exit(f"APP-11: {name}: {exc}")
     check_display_readers(names)
+    if args.release:
+        run(sys.executable, "sim/tools/test_pgs_publish.py", stage, next(iter(selected)))
     if "setting" in names:  # the package-manager fixtures use the installed settings bundle
         for test in ("packages", "local", "versions"):
             run(sys.executable, f"sim/tools/test_pgs_{test}.py", stage)

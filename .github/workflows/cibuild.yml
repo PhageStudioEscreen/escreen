@@ -28,6 +28,10 @@ jobs:
           sudo apt-get install -y python3-pil
       - name: Check every app, including optional apps and the template
         run: tools/escreen check --all
+      - name: Check release policy without signing or publishing
+        run: |
+          python3 tools/ci/release_manifest.py --lint
+          python3 -B -m unittest tools.tests.test_release_manifest tools.tests.test_personal_release
       - name: Check CLI diagnostics and invalid fixtures
         run: /usr/bin/python3 -B -m unittest -v tools.tests.test_appcheck tools.tests.test_escreen_cli tools.tests.test_development tools.tests.test_deployment tools.tests.test_install_plan
 

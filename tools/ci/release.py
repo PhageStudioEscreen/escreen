@@ -10,6 +10,7 @@ TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 from pgs_pkg.formats import check_index, load, openssl, require, sha256, verify
 from pgs_pkg.local import read_package
+from release_manifest import selection, check_stage
 from pgs_pkg.sources import OFFICIAL_REPO, github_assets, official
 
 
@@ -72,6 +73,8 @@ def main():
     parser.add_argument("--previous", type=Path)
     parser.add_argument("--official", action="store_true")
     args = parser.parse_args()
+    # The signing runner independently rechecks the uploaded build artifact.
+    check_stage(args.root, selection())
     source = "official" if args.official else "preview"
     with tempfile.TemporaryDirectory() as tmp:
         key = Path(tmp) / "sign.key"
