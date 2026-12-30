@@ -20,6 +20,8 @@ static gboolean activating;
 static char * boot_name;
 static guint registration, boot_timeout;
 extern char * boot_target(void);
+extern void session_proxy_start(GDBusConnection * bus, void (*start)(void));
+extern void session_proxy_stop(void);
 static gboolean end_boot(gpointer failed);
 
 static gboolean reconcile(gpointer unused);
@@ -202,8 +204,9 @@ int main(void)
     if(ftruncate(fd, 0) || dprintf(fd, "%ld\n", (long)getpid()) < 0) return 1;
     g_autofree char * ready = g_build_filename(dir, "foreground-ready", NULL);
     unlink(ready);
-    boot();
+    session_proxy_start(bus, boot);
     g_main_loop_run(loop);
+    session_proxy_stop();
     g_object_unref(bus);
     g_main_loop_unref(loop);
     unlink(ready);

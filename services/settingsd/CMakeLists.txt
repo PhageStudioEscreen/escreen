@@ -52,6 +52,7 @@ else()
 endif()
 
 if(NOT STAGING_DIR AND CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    add_subdirectory("../session" "${CMAKE_CURRENT_BINARY_DIR}/session")
     add_test(NAME proxy_transport COMMAND /usr/bin/python3 -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_proxy_transport.py")
     add_executable(test_proxy tests/test_proxy.c)
     target_link_libraries(test_proxy PRIVATE pgs_settings)
