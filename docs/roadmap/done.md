@@ -27,6 +27,7 @@
 | D12 | 设置静态分析、无屏测试、私有总线及 sanitizer 回归 | [工作流](../../.github/workflows/cibuild.yml) · [服务测试](../../services/settingsd/tests/)。不替代真实外设验证。 |
 | D13 | 实板分阶段设计、验证方法与回退顺序 | [阶段索引](../setting-device/README.md) · [模块契约](../setting-device/contracts.md)。第 4–8 阶段为设计，未接通实板控制。 |
 | D14 | [应用网络代理后端](../setting-device/proxy.md) | HTTP、SOCKS5、Mixed 配置与桌面环境同步。私有总线、ARM 交叉构建和 1.91 实板临时端口验证通过；实际代理、USB ICS 切换和完整固件待验收。 |
+| D15 | [时区与时制后端](../setting-device/phase8/clock.md) | 独立偏好、恢复及失败处理；1.91 实板回读北京 / 上海、24 小时。设置页保存、实板切换及断电恢复待验收。 |
 
 ## 开发工具与应用验证
 

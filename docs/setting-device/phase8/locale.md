@@ -2,7 +2,7 @@
 
 [八阶段计划](../README.md) · [第八阶段：语言、时间与电源](README.md) · [下一节：网络校时与 RTC](time.md)
 
-> 开发设计，尚未接入实板。
+> [时区与时制接口](clock.md)已独立实现并上板。下文的统一语言及校时方案仍是设计，不是当前调用接口或存储格式。
 
 建议服务在 `services/settingsd/locale/` 管理 `Locale1`，客户端通过[共用契约](../contracts.md#任务与快照)收取已提交的完整偏好。以下是 `/userdata/pgs/system/locale.json` **示例**，不是当前出厂时区声明。
 
