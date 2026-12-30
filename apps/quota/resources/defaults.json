@@ -1,0 +1,14 @@
+{
+  "sound": true,
+  "recovery": true,
+  "days": 31,
+  "saturday": 0,
+  "workStart": 540,
+  "workEnd": 1080,
+  "quiet1": false,
+  "from1": 720,
+  "to1": 840,
+  "quiet2": false,
+  "from2": 1320,
+  "to2": 480
+}
