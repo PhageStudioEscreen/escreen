@@ -1,0 +1,28 @@
+<node name="/com/pgs/Settings1/Clock">
+  <interface name="com.pgs.Settings1.Clock1">
+    <method name="GetClock">
+      <arg direction="out" name="epoch" type="s"/>
+      <arg direction="out" name="revision" type="u"/>
+      <arg direction="out" name="timezone" type="s"/>
+      <arg direction="out" name="hour_24" type="b"/>
+      <arg direction="out" name="writable" type="b"/>
+      <arg direction="out" name="applied" type="b"/>
+    </method>
+    <method name="SetClock">
+      <arg direction="in" name="expected_epoch" type="s"/>
+      <arg direction="in" name="expected_revision" type="u"/>
+      <arg direction="in" name="new_timezone" type="s"/>
+      <arg direction="in" name="new_hour_24" type="b"/>
+      <arg direction="out" name="epoch" type="s"/>
+      <arg direction="out" name="revision" type="u"/>
+      <arg direction="out" name="timezone" type="s"/>
+      <arg direction="out" name="hour_24" type="b"/>
+      <arg direction="out" name="writable" type="b"/>
+      <arg direction="out" name="applied" type="b"/>
+    </method>
+    <signal name="Changed">
+      <arg name="epoch" type="s"/>
+      <arg name="revision" type="u"/>
+    </signal>
+  </interface>
+</node>

@@ -21,6 +21,7 @@ function(append_interface name xml)
 endfunction()
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/interface.h" "")
 append_interface(SETTINGS "${client}/com.pgs.Settings1.xml")
+append_interface(CLOCK "${client}/com.pgs.Settings1.Clock1.xml")
 append_interface(PROXY "${client}/com.pgs.Settings1.Proxy1.xml")
 file(READ "${template}" defaults)
 string(JSON defaults SET "${defaults}" schema_version 1)
@@ -28,7 +29,7 @@ string(JSON defaults SET "${defaults}" display dim_timeout 30)
 string(JSON defaults SET "${defaults}" display off_timeout 300)
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/defaults.json" "${defaults}\n")
 
-add_executable(pgs-settingsd dbus/server.c proxy/proxy.c proxy/probe.c config/config.c config/store.c
+add_executable(pgs-settingsd dbus/server.c clock/clock.c proxy/proxy.c proxy/probe.c config/config.c config/store.c
     "${root}/utils/pgs_mount.c" "${root}/utils/pgs_wake.c" display/panel.c display/activity.c display/monitor.c display/display.c display/guard.c
     keyboard/keyboard.c keyboard/stream.c "${app}/src/backend/common/hid_reports.c"
     "${app}/src/backend/common/uart_hid.c" "${app}/src/backend/common/hid_transport.c"
@@ -54,6 +55,9 @@ endif()
 if(NOT STAGING_DIR AND CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     add_subdirectory("../session" "${CMAKE_CURRENT_BINARY_DIR}/session")
     add_test(NAME proxy_transport COMMAND /usr/bin/python3 -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_proxy_transport.py")
+    add_executable(test_clock tests/test_clock.c)
+    target_link_libraries(test_clock PRIVATE pgs_settings)
+    target_compile_options(test_clock PRIVATE -Wall -Wextra -Werror -UNDEBUG)
     add_executable(test_proxy tests/test_proxy.c)
     target_link_libraries(test_proxy PRIVATE pgs_settings)
     target_compile_options(test_proxy PRIVATE -Wall -Wextra -Werror -UNDEBUG)
