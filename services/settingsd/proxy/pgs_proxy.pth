@@ -1,0 +1,1 @@
+import os; os.environ.get("PGS_SOCKS5") == "1" and __import__("pgs_proxy").install()

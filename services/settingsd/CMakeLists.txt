@@ -46,6 +46,7 @@ else()
 endif()
 
 if(NOT STAGING_DIR AND CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    add_test(NAME proxy_transport COMMAND /usr/bin/python3 -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_proxy_transport.py")
     file(GLOB_RECURSE controllers CONFIGURE_DEPENDS "${app}/src/menus/page.c" "${app}/src/menus/controller.c")
     file(GLOB common CONFIGURE_DEPENDS "${app}/src/backend/common/*.c")
     add_executable(test_device tests/test_device.c "${app}/src/settings_model.c"
