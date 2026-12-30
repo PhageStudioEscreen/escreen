@@ -349,11 +349,13 @@ static bool poll_mock(settings_data_t * data, uint32_t elapsed)
 }
 
 const settings_backend_t settings_default_backend = {
-    .apps             = &platform_apps_backend,
-    .load             = load,
-    .write            = write_value,
-    .wifi             = &mock_wifi_backend,
-    .bluetooth        = &mock_bluetooth_backend,
+    .apps  = &platform_apps_backend,
+    .load  = load,
+    .write = write_value,
+    .wifi  = &mock_wifi_backend,
+#ifdef PGS_SETTING_TESTS_ONLY
+    .bluetooth = &mock_bluetooth_backend,
+#endif
     .save_usb_network = save_usb_network,
     .ping_usb         = mock_ping_usb,
     .write_mic        = write_mic,

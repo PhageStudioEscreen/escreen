@@ -48,7 +48,7 @@ static bool supported(const settings_model_t * m, settings_page_t page)
     if(page == PAGE_WLAN) return m->wifi.backend != NULL;
     if(!m->backend->stage) return true;
     if(page == PAGE_LANGUAGE) return m->data.clock.mode != CLOCK_LEGACY;
-    return page != PAGE_BT && page != PAGE_USB;
+    return page != PAGE_USB;
 }
 
 uint8_t settings_number(const settings_model_t * m, setting_id_t key)
