@@ -128,6 +128,8 @@ python3 -I -B "$ENTRY" device stage "$APP_FILE" --public-key "$TRUSTED_PUB" \
 
 ## 单应用部署
 
+以下是工作台的 deploy 接口。Setting 在设备端从软件源或收件箱安装时，使用[单个安装候选的锁内确认](install-confirmation.md)。两者共享设备包锁与安装器，但令牌、入口和回执不能互换。
+
 需要支持 `deploy=1` 的 BoardDuet 客户端和提供 `pgs-pkg deploy` 的设备固件。启动还需配套菜单。仅更新工作台并不会升级固件。安装时请先用 `full`、`ask` 或 `files` 暂存应用；设备需要但尚未安装或缓存的配套运行库也应单独获准传输，文件名要与签名清单一致。不要让接板人自动信任随包附带的公钥。
 
 先列出候选，再把 `result.deployment.items` 中目标操作的完整 `pick` 原样赋给 `PICK`。以下两条命令只读，不安装：
