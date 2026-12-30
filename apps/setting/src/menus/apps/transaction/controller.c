@@ -17,6 +17,7 @@ const char * apps_error(package_error_t error)
         case PKG_ERR_SPACE: return "设备可用空间不足";
         case PKG_ERR_NETWORK: return "网络不可用，请检查连接";
         case PKG_ERR_TIMEOUT: return "连接超时";
+        case PKG_ERR_UNTRUSTED: return "来源未受信任或签名无效";
         case PKG_ERR_SIGNATURE: return "签名或文件摘要验证失败";
         case PKG_ERR_CATALOG: return "软件目录不可用，请检查软件源";
         default: return "软件包服务读取失败";
@@ -26,7 +27,8 @@ const char * apps_error(package_error_t error)
 bool apps_job_cancellable(const settings_apps_t * s)
 {
     return s->job == PKG_DOWNLOAD || s->job == PKG_REFRESH || s->job == PKG_LOCAL_SCAN || s->job == PKG_GITHUB_CHECK ||
-           s->job == PKG_PLAN || ((s->job == PKG_INVENTORY || s->job == PKG_LIST) && s->check != CHECK_RESULT);
+           s->job == PKG_PLAN || s->job == PKG_INSTALL_PLAN || s->job == PKG_LOCAL_PLAN ||
+           ((s->job == PKG_INVENTORY || s->job == PKG_LIST) && s->check != CHECK_RESULT);
 }
 
 static void list_notice(settings_apps_t * s, const char * text)
@@ -41,6 +43,10 @@ static void inventory(settings_model_t * m, app_check_t check)
     s->check            = check;
     strcpy(s->catalog.probe_id, s->target.id);
     apps_start_job(m, PKG_INVENTORY, s->selected);
+    if(s->job == PKG_IDLE && check == CHECK_INSTALL) {
+        s->catalog.plan = (package_plan_t){0};
+        s->screen       = s->target.local ? APPS_LOCAL : APPS_VERSIONS;
+    }
     if(s->job == PKG_IDLE && check == CHECK_RESULT) list_notice(s, apps_error(PKG_ERR_UNKNOWN));
 }
 
@@ -97,41 +103,6 @@ void apps_execute(settings_model_t * m)
     s->screen                = APPS_RUNNING;
 }
 
-void apps_install(settings_model_t * m, bool local)
-{
-    settings_apps_t * s = &m->apps;
-    app_target_t * t    = &s->target;
-    *t                  = (app_target_t){.local = local};
-    s->action           = APP_UPDATE;
-    s->stage = s->elapsed_ms = 0;
-    s->backup_saved          = false;
-    if(local) {
-        const local_app_t * file = &s->catalog.local[s->local_index];
-        strcpy(t->id, file->id);
-        strcpy(t->current, file->installed);
-        strcpy(t->source, file->source);
-        strcpy(t->version, file->version);
-        strcpy(t->digest, file->digest);
-        strcpy(t->backup_current, file->backup_current);
-        t->backup_only = file->backup_only;
-        s->installing  = !file->upgrade;
-        inventory(m, CHECK_INSTALL);
-    } else {
-        const app_record_t * app  = apps_selected(s);
-        const app_offer_t * offer = app->offer;
-        strcpy(t->id, app->id);
-        if(!app->available) strcpy(t->current, app->version);
-        strcpy(t->source, offer->source);
-        strcpy(t->version, offer->version);
-        strcpy(t->digest, offer->digest);
-        strcpy(t->backup_current, offer->backup_current);
-        t->backup_only = offer->backup_only;
-        apps_start_job(m, PKG_DOWNLOAD, s->selected);
-        s->screen = s->job == PKG_IDLE ? APPS_VERSIONS : APPS_RUNNING;
-        if(s->job == PKG_IDLE) s->download_only = false;
-    }
-}
-
 static bool same_offer(const settings_apps_t * s)
 {
     const app_target_t * t = &s->target;
@@ -149,11 +120,47 @@ static bool same_offer(const settings_apps_t * s)
            !strcmp(a->offer->backup_current, t->backup_current);
 }
 
+void apps_install(settings_model_t * m, bool local)
+{
+    settings_apps_t * s         = &m->apps;
+    const package_plan_t * plan = &s->catalog.plan;
+    app_target_t * t            = &s->target;
+    /* Carry the reviewed identity through download, not a new selection
+     * reconstructed from an index in a mutable catalog. */
+    *t = (app_target_t){.local = local, .backup_only = plan->backup_only};
+    strcpy(t->id, plan->id);
+    strcpy(t->current, plan->current);
+    strcpy(t->source, plan->source);
+    strcpy(t->version, plan->version);
+    strcpy(t->digest, plan->digest);
+    strcpy(t->backup_current, plan->backup_current);
+    if(!*plan->token || plan->action != APP_UPDATE || !same_offer(s)) {
+        s->catalog.plan  = (package_plan_t){0};
+        s->download_only = false;
+        list_notice(s, apps_error(PKG_ERR_CHANGED));
+        return;
+    }
+    s->installing  = !*plan->current;
+    s->write_error = PKG_ERR_NONE;
+    s->action      = APP_UPDATE;
+    s->stage = s->elapsed_ms = 0;
+    s->backup_saved          = false;
+    if(local) {
+        inventory(m, CHECK_INSTALL);
+    } else {
+        apps_start_job(m, PKG_DOWNLOAD, s->selected);
+        s->screen = s->job == PKG_IDLE ? APPS_VERSIONS : APPS_RUNNING;
+        if(s->job == PKG_IDLE || s->download_only) s->catalog.plan = (package_plan_t){0};
+        if(s->job == PKG_IDLE) s->download_only = false;
+    }
+}
+
 static void begin_write(settings_model_t * m)
 {
     settings_apps_t * s = &m->apps;
     bool local          = s->target.local;
     if(!same_offer(s)) {
+        s->catalog.plan = (package_plan_t){0};
         list_notice(s, apps_error(PKG_ERR_CHANGED));
         return;
     }
@@ -169,6 +176,7 @@ static void begin_write(settings_model_t * m)
     }
     apps_start_job(m, local ? PKG_LOCAL_INSTALL : PKG_INSTALL, local ? s->local_index : s->selected);
     if(s->job == PKG_IDLE) {
+        s->catalog.plan = (package_plan_t){0};
         if(s->catalog.error == PKG_ERR_CHANGED) {
             apps_reload(m);
             list_notice(s, apps_error(PKG_ERR_CHANGED));
@@ -235,6 +243,7 @@ static void inspected(settings_model_t * m, package_job_t job, int result)
         if(result > 0)
             begin_write(m);
         else {
+            s->catalog.plan  = (package_plan_t){0};
             s->screen        = s->target.local ? APPS_LOCAL : APPS_VERSIONS;
             s->source_notice = apps_error(s->catalog.error);
         }
@@ -263,11 +272,23 @@ static void inspected(settings_model_t * m, package_job_t job, int result)
 void apps_package_result(settings_model_t * m, package_job_t job, int result, bool cancelled)
 {
     settings_apps_t * s = &m->apps;
-    if(job == PKG_DOWNLOAD) {
+    if(job == PKG_INSTALL_PLAN || job == PKG_LOCAL_PLAN) {
+        bool local = job == PKG_LOCAL_PLAN;
+        if(cancelled || result < 0 || !*s->catalog.plan.token) {
+            s->catalog.plan  = (package_plan_t){0};
+            s->screen        = local ? APPS_LOCAL : APPS_VERSIONS;
+            s->source_notice = cancelled ? "已取消" : apps_error(s->catalog.error);
+        } else {
+            s->screen  = local ? APPS_LOCAL_CONFIRM : APPS_CONFIRM;
+            s->confirm = APP_CANCEL;
+        }
+    } else if(job == PKG_DOWNLOAD) {
+        if(cancelled || result < 0) s->catalog.plan = (package_plan_t){0};
         s->screen = APPS_VERSIONS;
-        if(!same_offer(s))
+        if(!same_offer(s)) {
+            s->catalog.plan = (package_plan_t){0};
             list_notice(s, apps_error(PKG_ERR_CHANGED));
-        else if(cancelled || result < 0)
+        } else if(cancelled || result < 0)
             s->source_notice = cancelled ? "已取消" : apps_error(s->catalog.error);
         else if(s->download_only) {
             apps_selected(s)->offer->cached = true;

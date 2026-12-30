@@ -109,6 +109,50 @@ static void check_source(void)
     assert(s->screen == APPS_SOURCES && s->source_notice);
 }
 
+static void check_install(const char * mode)
+{
+    bool local = !strncmp(mode, "local-", 6);
+    if(local) {
+        tap(HOME_LOCAL);
+        finish();
+        assert(s->screen == APPS_LOCAL);
+    } else {
+        tap(HOME_INSTALLED);
+        inspect();
+        tap(APP_UPDATE);
+        assert(s->screen == APPS_VERSIONS);
+    }
+    for(int i = 0; i < 2; i++) {
+        tap(0);
+        assert(s->job == (local ? PKG_LOCAL_PLAN : PKG_INSTALL_PLAN) && apps_job_cancellable(s));
+        finish();
+        if(!strcmp(mode, "local-old") || !strcmp(mode, "local-token") || !strcmp(mode, "local-risk") ||
+           !strcmp(mode, "local-untrusted")) {
+            package_error_t error = !strcmp(mode, "local-untrusted") ? PKG_ERR_UNTRUSTED : PKG_ERR_UNSUPPORTED;
+            assert(s->screen == APPS_LOCAL && !*s->catalog.plan.token && s->source_notice &&
+                   !strcmp(s->source_notice, apps_error(error)));
+            return;
+        }
+        assert(s->screen == (local ? APPS_LOCAL_CONFIRM : APPS_CONFIRM));
+        assert(s->confirm == APP_CANCEL && *s->catalog.plan.token && s->catalog.plan.backup_only);
+        if(!i) {
+            key(NAV_ENTER);
+            assert(!*s->catalog.plan.token && s->screen == (local ? APPS_LOCAL : APPS_VERSIONS));
+        }
+    }
+    tap(APP_PROCEED);
+    assert(s->job == (local ? PKG_INVENTORY : PKG_DOWNLOAD));
+    key(NAV_ENTER);
+    finish();
+    if(strstr(mode, "-ok")) {
+        assert(s->screen == APPS_DONE && s->backup_saved && !s->local_installed);
+    } else {
+        package_error_t error = strstr(mode, "-stale") ? PKG_ERR_CHANGED : PKG_ERR_UNKNOWN;
+        assert(s->screen == APPS_LIST && s->source_notice && !strcmp(s->source_notice, apps_error(error)));
+    }
+    assert(!*s->catalog.plan.token);
+}
+
 int main(int argc, char ** argv)
 {
     assert(argc == 2 && getenv("PGS_PKG_ROOT") && strcmp(getenv("PGS_PKG_ROOT"), "/"));
@@ -120,7 +164,9 @@ int main(int argc, char ** argv)
     int i = 0;
     while(i < HOME_COUNT && settings_home[i] != PAGE_APPS) i++;
     tap(i);
-    if(!strcmp(mode, "source")) {
+    if(!strncmp(mode, "local-", 6) || !strncmp(mode, "source-", 7)) {
+        check_install(mode);
+    } else if(!strcmp(mode, "source")) {
         check_source();
     } else if(!strcmp(mode, "timeout") || !strcmp(mode, "space")) {
         tap(HOME_SOURCES);

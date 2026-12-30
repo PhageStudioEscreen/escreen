@@ -213,7 +213,8 @@ static void versions_show(const settings_apps_t * s, const app_record_t * app)
                              : o->older       ? "降级"
                              : o->update      ? "更新"
                              : app->available ? "安装"
-                                              : "换源";
+                             : !strcmp(o->version, app->version) && strstr(o->version, "-dev") ? "更换开发版"
+                                                                                               : "换源";
         lv_obj_t * status  = ui_text_at(line, "", base_font_14,
                                        o->unsafe || o->conflict || o->older ? 0xff928f
                                         : o->current                         ? MUTED
@@ -289,6 +290,8 @@ static void operation_show(const settings_apps_t * s)
             title   = "应用  /  详情";
             message = "正在检查可回滚版本";
             break;
+        case PKG_INSTALL_PLAN:
+        case PKG_LOCAL_PLAN:
         case PKG_PLAN:
             title   = "应用  /  操作预检";
             message = "正在核对版本、来源和运行库";

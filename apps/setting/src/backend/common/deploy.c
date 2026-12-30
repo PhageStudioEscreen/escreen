@@ -1,71 +1,8 @@
-#include "deploy.h"
-#include "packages.h"
-#include "cJSON.h"
+#include "package_protocol.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-struct deploy_worker
-{
-    package_job_t job;
-    int index;
-    package_plan_t plan;
-    struct package_log * log;
-};
-
-static const char id_chars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789";
-static const char hex[]      = "0123456789abcdef";
-
-static cJSON * get(const cJSON * obj, const char * key)
-{
-    return cJSON_GetObjectItemCaseSensitive(obj, key);
-}
-
-static bool object(const cJSON * obj)
-{
-    if(!cJSON_IsObject(obj)) return false;
-    /* cJSON otherwise accepts duplicate fields and returns the first one. */
-    const cJSON * member;
-    int count = 0;
-    cJSON_ArrayForEach(member, obj)
-    {
-        if(++count > 32 || get(obj, member->string) != member) return false;
-    }
-    return true;
-}
-
-static const char * text(const cJSON * obj, const char * key)
-{
-    const cJSON * value = get(obj, key);
-    return cJSON_IsString(value) ? value->valuestring : "";
-}
-
-static bool valid_id(const char * id)
-{
-    size_t n = strspn(id, id_chars);
-    return n && n <= 100 && !id[n] && (*id < '0' || *id > '9') && strcmp(id, "menu");
-}
-
-static bool source(const cJSON * obj)
-{
-    const char * value = text(obj, "source");
-    return *value && *value != '-' && strlen(value) <= 64 &&
-           !value[strspn(value, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789-")];
-}
-
-static bool sha(const char * value)
-{
-    return strlen(value) == 64 && strspn(value, hex) == 64;
-}
-
-static bool runtime(const char * name)
-{
-    static const char prefix[] = "libpgs_core_";
-    if(strncmp(name, prefix, sizeof(prefix) - 1)) return false;
-    const char * key = name + sizeof(prefix) - 1;
-    return strspn(key, hex) == 16 && !strncmp(key + 16, ".so.", 4) && packages_version(key + 20);
-}
 
 static bool matches(const char * pick, const char * prefix, const char * id)
 {
@@ -86,15 +23,6 @@ static void reset(app_catalog_t * catalog, bool inventory)
         app->uninstall_pick[0] = app->restore_pick[0] = app->active_source[0] = 0;
         app->original_version[0] = app->original_source[0] = 0;
     }
-}
-
-static app_record_t * installed(app_catalog_t * catalog, const char * id)
-{
-    for(int i = 0; i < catalog->count; i++) {
-        app_record_t * app = &catalog->items[i];
-        if(!app->available && !app->removed && !app->source && !strcmp(app->id, id)) return app;
-    }
-    return NULL;
 }
 
 static bool inventory_item(app_catalog_t * catalog, const cJSON * item)
@@ -206,12 +134,6 @@ static bool candidate(const app_catalog_t * catalog, int index, app_action_t act
     return true;
 }
 
-static bool same(const package_plan_t * a, const package_plan_t * b)
-{
-    return a->action == b->action && a->system == b->system && !strcmp(a->id, b->id) && !strcmp(a->pick, b->pick) &&
-           !strcmp(a->current, b->current) && !strcmp(a->version, b->version) && !strcmp(a->source, b->source);
-}
-
 static bool risks(package_plan_t * plan, cJSON * list)
 {
     bool removed = false;
@@ -265,9 +187,12 @@ static package_error_t preflight(app_catalog_t * catalog, struct deploy_worker *
     return PKG_ERR_NONE;
 }
 
-static package_error_t refusal(const char * code)
+static package_error_t refusal(const char * code, package_error_t fallback)
 {
-    if(!strcmp(code, "PLAN_CHANGED") || !strcmp(code, "NOT_INSTALLED")) return PKG_ERR_CHANGED;
+    if(!strcmp(code, "PLAN_CHANGED") || !strcmp(code, "NOT_INSTALLED") || !strcmp(code, "ALREADY_INSTALLED") ||
+       !strcmp(code, "VERSION_CONFLICT"))
+        return PKG_ERR_CHANGED;
+    if(!strcmp(code, "DOWNLOAD_FAILED")) return PKG_ERR_NETWORK;
     if(!strcmp(code, "DEVICE_BUSY")) return PKG_ERR_BUSY;
     if(!strcmp(code, "RESULT_UNKNOWN")) return PKG_ERR_UNKNOWN;
     if(!strcmp(code, "BAD_SELECTION") || !strcmp(code, "UPGRADE_REQUIRED")) return PKG_ERR_UNSUPPORTED;
@@ -277,18 +202,21 @@ static package_error_t refusal(const char * code)
     if(!strcmp(code, "BAD_ORIGINAL")) return PKG_ERR_BACKUP;
     if(!strcmp(code, "APP_RUNNING")) return PKG_ERR_RUNNING;
     if(!strcmp(code, "NO_SPACE")) return PKG_ERR_SPACE;
-    if(!strcmp(code, "UNTRUSTED_SOURCE")) return PKG_ERR_SIGNATURE;
+    if(!strcmp(code, "UNTRUSTED_SOURCE")) return PKG_ERR_UNTRUSTED;
     if(!strcmp(code, "TOO_MANY_PACKAGES")) return PKG_ERR_CATALOG;
-    return PKG_ERR_BAD_PACKAGE;
+    if(!strcmp(code, "BAD_PACKAGE") || !strcmp(code, "BAD_SERVICE")) return PKG_ERR_BAD_PACKAGE;
+    if(!strcmp(code, "CONFIRM_REQUIRED")) return PKG_ERR_CHANGED;
+    return fallback;
 }
 
 static package_error_t response(app_catalog_t * catalog, struct deploy_worker * work, const cJSON * obj, int status)
 {
     const cJSON *v = get(obj, "v"), *ok = get(obj, "ok"), *result = get(obj, "result");
-    package_error_t invalid = work->job == PKG_APPLY ? PKG_ERR_UNKNOWN : PKG_ERR_UNSUPPORTED;
+    package_error_t invalid = writing(work->job) ? PKG_ERR_UNKNOWN : PKG_ERR_UNSUPPORTED;
     if(!object(obj) || !cJSON_IsNumber(v) || v->valuedouble != 1) return invalid;
-    if(cJSON_IsFalse(ok) && !result && *text(obj, "code")) return refusal(text(obj, "code"));
+    if(status == -1 && cJSON_IsFalse(ok) && !result && *text(obj, "code")) return refusal(text(obj, "code"), invalid);
     if(status != 1 || !cJSON_IsTrue(ok) || !object(result) || get(obj, "code")) return invalid;
+    if(install_job(work->job)) return install_response(catalog, work, result);
     if(work->job == PKG_PLAN) return preflight(catalog, work, result);
     if(work->job == PKG_APPLY) {
         const package_plan_t * plan = &work->plan;
@@ -320,12 +248,26 @@ bool deploy_start(app_catalog_t * catalog, package_job_t job, int index)
     struct deploy_worker * work = calloc(1, sizeof(*work));
     catalog->error              = PKG_ERR_IO;
     if(!work) return false;
-    work->job   = job;
-    work->index = index;
+    work->job       = job;
+    work->index     = index;
+    char * argv[22] = {"/usr/bin/pgs-pkg"};
+    int n           = 1;
+    if(*catalog->root) {
+        char * tool = getenv("PGS_PKG_BIN");
+        argv[0]     = tool && *tool ? tool : "tools/pgs-pkg";
+        argv[n++]   = "--root";
+        argv[n++]   = catalog->root;
+    }
+    if(install_job(job)) {
+        if(!install_request(catalog, work, argv, n)) goto fail;
+        catalog->deploy = work;
+        return true;
+    }
     char input[2049];
     if(job == PKG_INVENTORY || job == PKG_LIST) {
         reset(catalog, job == PKG_INVENTORY);
-        catalog->plan.token[0] = 0;
+        /* The last inventory read is an additional check, not a new confirmation. */
+        if(job != PKG_INVENTORY || catalog->plan.action != APP_UPDATE) catalog->plan.token[0] = 0;
         strcpy(input, job == PKG_LIST ? "{\"action\":\"list\"}" : "{\"action\":\"inventory\"}");
     } else {
         package_plan_t previous = catalog->plan;
@@ -344,14 +286,6 @@ bool deploy_start(app_catalog_t * catalog, package_job_t job, int index)
             catalog->error = PKG_ERR_CHANGED;
             goto fail;
         }
-    }
-    char * argv[5] = {"/usr/bin/pgs-pkg"};
-    int n          = 1;
-    if(*catalog->root) {
-        char * tool = getenv("PGS_PKG_BIN");
-        argv[0]     = tool && *tool ? tool : "tools/pgs-pkg";
-        argv[n++]   = "--root";
-        argv[n++]   = catalog->root;
     }
     argv[n]   = "deploy";
     work->log = package_run(argv, input, job == PKG_APPLY);
@@ -373,8 +307,8 @@ int deploy_poll(app_catalog_t * catalog, bool cancel)
     if(!status) return 0;
     if(status == -3)
         catalog->error = PKG_ERR_UNSUPPORTED;
-    else if(status < -1 || (cancel && work->job != PKG_APPLY))
-        catalog->error = work->job == PKG_APPLY ? PKG_ERR_UNKNOWN : status == -2 ? PKG_ERR_TIMEOUT : PKG_ERR_IO;
+    else if(status < -1 || (cancel && !writing(work->job)))
+        catalog->error = writing(work->job) ? PKG_ERR_UNKNOWN : status == -2 ? PKG_ERR_TIMEOUT : PKG_ERR_IO;
     else {
         cJSON * obj    = strstr(data, "\\u0000") ? NULL : cJSON_ParseWithOpts(data, NULL, true);
         catalog->error = response(catalog, work, obj, status);

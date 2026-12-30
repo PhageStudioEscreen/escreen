@@ -25,7 +25,7 @@ struct package_log
     char args[8192];
     unsigned refs;
     int result;
-    bool writing, cancelled;
+    bool writing, cancelled, json;
     char output[];
 };
 
@@ -50,13 +50,14 @@ static int launch(struct package_log * log, int sockets[2], pid_t * pid)
      * still open. No shell, inherited terminal, or process-wide SIGPIPE change. */
     size_t n = strlen(log->request);
     if((n && send(sockets[0], log->request, n, MSG_NOSIGNAL) != (ssize_t)n) || shutdown(sockets[0], SHUT_WR)) return -4;
-    int capture = n ? STDOUT_FILENO : STDERR_FILENO;
+    int capture = log->json ? STDOUT_FILENO : STDERR_FILENO;
     posix_spawn_file_actions_t actions;
     if(posix_spawn_file_actions_init(&actions)) return -4;
     int err = posix_spawn_file_actions_adddup2(&actions, sockets[1], STDIN_FILENO);
     if(!err) err = posix_spawn_file_actions_adddup2(&actions, sockets[1], capture);
     if(!err)
-        err = posix_spawn_file_actions_addopen(&actions, n ? STDERR_FILENO : STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+        err = posix_spawn_file_actions_addopen(&actions, log->json ? STDERR_FILENO : STDOUT_FILENO, "/dev/null",
+                                               O_WRONLY, 0);
     if(!err) err = posix_spawn(pid, log->argv[0], &actions, NULL, log->argv, environ);
     posix_spawn_file_actions_destroy(&actions);
     return !err ? 0 : err == ENOENT ? -3 : -4;
@@ -66,8 +67,8 @@ static int launch(struct package_log * log, int sockets[2], pid_t * pid)
  * a truncated JSON response. A child can close its stream before exiting. */
 static int collect(struct package_log * log, int fd, pid_t * pid)
 {
-    bool json   = *log->request != 0;
-    size_t used = 0, limit = json ? RESPONSE_MAX : LOG_MAX;
+    bool json   = log->json;
+    size_t used = 0, limit = *log->request ? RESPONSE_MAX : LOG_MAX;
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
     time_t deadline      = now.tv_sec + (json && !log->writing ? 60 : 300);
@@ -153,12 +154,13 @@ static void * run(void * arg)
 
 struct package_log * package_run(char * const argv[], const char * input, bool writing)
 {
-    if(!argv[0] || (input && (!*input || strlen(input) > REQUEST_MAX))) return NULL;
-    struct package_log * log = malloc(sizeof(*log) + (input ? RESPONSE_MAX : LOG_MAX) + 1);
+    if(!argv[0] || (input && strlen(input) > REQUEST_MAX)) return NULL;
+    struct package_log * log = malloc(sizeof(*log) + (input && *input ? RESPONSE_MAX : LOG_MAX) + 1);
     if(!log) return NULL;
     memset(log, 0, sizeof(*log));
     log->refs    = 2;
     log->writing = writing;
+    log->json    = input != NULL;
     if(input) strcpy(log->request, input);
     log->output[0] = 0;
     size_t used    = 0;

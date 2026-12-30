@@ -88,7 +88,7 @@ if(PGS_SETTING_TESTS_ONLY AND NOT DEFINED PGS_CONFIG_INCLUDED)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_executable(setting_package_driver tests/package_driver.c
         src/backend/common/apps.c src/backend/common/storage.c src/backend/common/packages.c
-        src/backend/common/deploy.c src/backend/common/package_run.c ../../utils/pgs_mount.c)
+        src/backend/common/deploy.c src/backend/common/install_confirm.c src/backend/common/package_run.c ../../utils/pgs_mount.c)
     target_include_directories(setting_package_driver PRIVATE src ../../modules/settings_client)
     target_compile_definitions(setting_package_driver PRIVATE PC_SIM=1)
     target_compile_options(setting_package_driver PRIVATE -std=gnu99 -Wall -Wextra -Werror -UNDEBUG)
