@@ -82,8 +82,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install private D-Bus test dependencies
-        run: sudo apt-get update && sudo apt-get install -y libglib2.0-dev libglib2.0-bin dbus-daemon dbus-bin
+      - name: Install settings analysis and private D-Bus test dependencies
+        run: sudo apt-get update && sudo apt-get install -y libglib2.0-dev libglib2.0-bin dbus-daemon dbus-bin libasound2-dev
       - name: Analyze settings models and device backends without running them
         working-directory: apps/setting
         run: |
