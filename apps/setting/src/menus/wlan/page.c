@@ -33,6 +33,7 @@ static void init(settings_model_t * m)
 
 static void enter(settings_model_t * m)
 {
+    m->wifi.local         = (wifi_local_t){0};
     m->wifi.cursor        = m->wifi.count ? 1 : 0;
     m->wifi.scan_on_ready = true;
 }
@@ -53,7 +54,7 @@ static bool tick(settings_model_t * m, uint32_t elapsed_ms)
     bool update         = settings_wifi_tick(w, elapsed_ms);
     if(w->scan_on_ready && w->state.observation.status != WLAN_PROBING) {
         w->scan_on_ready = false;
-        if(w->state.observation.managed && w->state.enabled && !w->details && !w->state.failure &&
+        if(w->state.observation.managed && w->state.enabled && !w->details && !w->local.open && !w->state.failure &&
            w->state.flow.op == WIFI_IDLE)
             return settings_wifi_input(w, NAV_SCAN);
     }

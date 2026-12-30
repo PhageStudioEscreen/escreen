@@ -368,6 +368,11 @@ static void manage(observer_t * o, int fd, report_t * r)
         if(!same_binding(&o->last.binding, &r->binding) ||
            memcmp(&o->last.profiles, &r->profiles, sizeof(r->profiles))) {
             o->error = "网络配置已变化，请重新选择";
+        } else if(o->running.op == WIFI_SET_PARAM) {
+            wifi_param_t param = o->running.param;
+            o->error           = r->info.status != WLAN_READY
+                                     ? "请先开启 WLAN"
+                                     : wlan_param_write(&o->link, param, o->last.info.param[param], o->running.choice);
         } else if(o->running.op == WIFI_DISABLING) {
             g_autofree char * reply = g_malloc(RESPONSE);
             if(station_request(o, "DISCONNECT", reply) <= 0 || strcmp(reply, "OK\n") ||
@@ -516,6 +521,14 @@ static void probe(observer_t * o, report_t * r)
         *r = (report_t){.info.status = WLAN_UNAVAILABLE};
         return;
     }
+    if(info->status == WLAN_READY && info->managed) {
+        for(int p = 0; p < WIFI_PARAMS; p++) info->param[p] = wlan_param_read(&o->link, p);
+        if(r->current.length)
+            info->tx_power = wlan_tx_power_read(&o->link, wlan_network(&r->current).channel, info->param[WIFI_TX_RATE]);
+    }
+    /* A successful proc write can still be ignored by the driver. */
+    if(o->running.op == WIFI_SET_PARAM && !o->error && info->param[o->running.param] != o->running.choice)
+        o->error = "未能确认设置，请重试";
     if(info->status == WLAN_READY && same_binding(&r->binding, &o->last.binding) && info->scan == SCAN_NONE) {
         r->results = o->last.results;
         info->scan = o->last.info.scan;
@@ -568,6 +581,7 @@ static void publish(observer_t * o, wifi_snapshot_t * w)
     wlan_observation_t info = o->pending.info;
     int count               = list_rows(&o->pending, next, &info.truncated);
     bool same               = same_binding(&o->pending.binding, &o->last.binding);
+    info.binding            = same ? w->observation.binding : ++o->serial;
     for(int i = 0; i < count; i++) {
         for(int j = 0; same && j < w->network_count; j++) {
             if(!wlan_same(next[i], o->rows[j])) continue;
@@ -648,6 +662,17 @@ static void submit(wifi_snapshot_t * w, wifi_operation_t op, int id, const char 
         f->steps[f->count++] = STEP_CHECK;
     } else
         f->steps[f->count++] = op == WIFI_TEST ? STEP_CHECK : op == WIFI_SET_IP ? STEP_IP : STEP_DISCONNECT;
+}
+
+static void set_param(wifi_snapshot_t * w, wifi_param_t param, int value)
+{
+    if(!w->enabled || !w->observation.managed || w->flow.op != WIFI_IDLE || value <= 0 ||
+       value > wifi_param_count(param) || !w->observation.param[param] || w->observation.param[param] == value)
+        return;
+    observer_t * o = w->context;
+    submit(w, WIFI_SET_PARAM, -1, NULL, NULL, false);
+    o->queued.param  = param;
+    o->queued.choice = value;
 }
 
 static void power(wifi_snapshot_t * w, bool on)
@@ -751,7 +776,8 @@ static wifi_update_t poll_wifi(wifi_snapshot_t * w, uint32_t elapsed)
         if(!o->thread) {
             o->next    = now + 3 * G_USEC_PER_SEC;
             o->pending = (report_t){.info.status = WLAN_UNAVAILABLE};
-            w->flow    = (wifi_flow_t){0};
+            if(o->running.op == WIFI_SET_PARAM) w->failure = "无法应用设置，请重试";
+            w->flow = (wifi_flow_t){0};
             OPENSSL_cleanse(&o->running, sizeof(o->running));
             publish(o, w);
             return WIFI_SNAPSHOT;
@@ -782,4 +808,5 @@ const wifi_backend_t device_wifi_backend = {.init          = init,
                                             .forget        = forget,
                                             .set_auto_join = auto_join,
                                             .save_ip       = save_ip,
+                                            .set_param     = set_param,
                                             .test          = test};

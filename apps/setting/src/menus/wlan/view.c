@@ -37,7 +37,9 @@ static void show(void)
     /* Only the original connection and disconnection flows use the step
      * view. An asynchronous toggle or IP save stays on its existing page. */
     const char * pending = NULL;
-    if(flow->op == WIFI_SET_AUTO || flow->op == WIFI_SET_IP)
+    if(flow->op == WIFI_SET_PARAM)
+        pending = "正在应用…";
+    else if(flow->op == WIFI_SET_AUTO || flow->op == WIFI_SET_IP)
         pending = "正在保存…";
     else if(flow->op == WIFI_TEST)
         pending = "正在测试";
@@ -52,6 +54,8 @@ static void show(void)
         wifi_show_password();
     else if(flow->count && !pending)
         wifi_progress_show();
+    else if(w->local.open)
+        wifi_local_show();
     else if(w->editor.open)
         wifi_show_ip_settings();
     else if(w->details)

@@ -47,6 +47,9 @@ void settings_wifi_init(settings_wifi_t * w, const wifi_backend_t * backend)
 
 bool settings_wifi_tick(settings_wifi_t * w, uint32_t elapsed_ms)
 {
+    bool gear                  = w->cursor == WIFI_SETTINGS;
+    uint64_t binding           = w->state.observation.binding;
+    int original               = w->state.observation.param[w->local.item];
     bool from_switch           = !w->cursor;
     int selected               = w->cursor > 0 && w->cursor <= w->count ? w->ids[w->cursor - 1] : -1;
     wifi_operation_t operation = w->state.flow.op;
@@ -73,6 +76,16 @@ bool settings_wifi_tick(settings_wifi_t * w, uint32_t elapsed_ms)
             if(operation == WIFI_ENABLING && w->state.enabled && !w->state.failure) w->scan_on_ready = true;
         }
         wifi_rebuild(w, target);
+        if(gear) {
+            w->cursor = WIFI_SETTINGS;
+            if(w->local.picking &&
+               (w->state.observation.binding != binding || w->state.observation.param[w->local.item] != original ||
+                !w->state.enabled || wifi_read_only(&w->state))) {
+                w->local.picking = false;
+                w->state.failure = "参数已变化，请重新选择";
+            }
+            return true;
+        }
         /* Some providers retain an invisible slot. Its token alone must
          * not transfer focus to the first row chosen by wifi_rebuild. */
         if(from_switch || (token && w->cursor && w->ids[w->cursor - 1] != target)) w->cursor = 0;
@@ -105,6 +118,7 @@ bool settings_wifi_tick(settings_wifi_t * w, uint32_t elapsed_ms)
 bool settings_wifi_select(settings_wifi_t * w, int index)
 {
     if(index < 0 || w->state.flow.count || w->password) return false;
+    if(w->local.open) return wifi_local_select(w, index);
     if(wifi_read_only(&w->state) && w->details && index != WIFI_CONNECT) return false;
     if(w->editor.open) {
         wifi_ip_editor_t * e = &w->editor;
@@ -117,7 +131,9 @@ bool settings_wifi_select(settings_wifi_t * w, int index)
         if(index != w->action) w->confirm = false;
         w->action = index;
     } else {
-        if(index > w->count) return false;
+        if(index > w->count && index != WIFI_SETTINGS) return false;
+        if((!index || index == WIFI_SETTINGS) && w->cursor > 0 && w->cursor <= w->count)
+            w->return_id = w->ids[w->cursor - 1];
         w->cursor = index;
     }
     return true;
@@ -139,7 +155,7 @@ bool settings_wifi_input(settings_wifi_t * w, settings_key_t key)
             w->state.failure = w->state.enabled ? "无线控制暂不可用" : wifi_status_text(&w->state);
             return true;
         }
-        if(key == NAV_SCAN && !w->state.enabled && w->state.flow.op == WIFI_IDLE) {
+        if(key == NAV_SCAN && !w->local.open && !w->state.enabled && w->state.flow.op == WIFI_IDLE) {
             w->backend->scan(&w->state);
             return true;
         }
@@ -153,12 +169,35 @@ bool settings_wifi_input(settings_wifi_t * w, settings_key_t key)
         }
         return true;
     }
+    if(w->local.open) {
+        wifi_local_input(w, key);
+        return true;
+    }
     if(w->details) {
         wifi_detail_input(w, key);
         return true;
     }
     int scan = w->count + 1;
     int i    = w->cursor;
+    /* Keep Right as the existing shortcut back to a selected network.
+     * Up/Down switches between the two left controls, as in Bluetooth. */
+    if(i == WIFI_SETTINGS && key == NAV_ENTER) {
+        if(w->state.flow.op == WIFI_SCANNING) w->backend->cancel(&w->state);
+        w->local = (wifi_local_t){.open = true};
+        return true;
+    }
+    if(i == WIFI_SETTINGS && (key == NAV_LEFT || key == NAV_UP || key == NAV_DOWN || key == NAV_RIGHT)) {
+        if(key != NAV_RIGHT)
+            w->cursor = 0;
+        else if(w->state.enabled)
+            w->cursor = w->count ? wifi_cursor_for(w, w->return_id) : scan;
+        return true;
+    }
+    if(!i && (key == NAV_UP || (key == NAV_DOWN && (w->count || !w->state.enabled)) ||
+              (key == NAV_RIGHT && !w->state.enabled))) {
+        w->cursor = WIFI_SETTINGS;
+        return true;
+    }
     /* Browsing the existing snapshot is allowed during a scan. Entering a
      * detail page cancels it, so a refresh cannot change the selected SSID. */
     if(w->state.flow.op == WIFI_SCANNING) {
@@ -185,8 +224,8 @@ bool settings_wifi_input(settings_wifi_t * w, settings_key_t key)
         if(i == scan) w->cursor = w->count ? 1 : 0;
     } else if(key == NAV_LEFT) {
         /* A scan can reorder the list while focus is on the switch. */
-        w->return_id = i && i < scan ? w->ids[i - 1] : -1;
-        w->cursor    = 0;
+        if(i) w->return_id = i < scan ? w->ids[i - 1] : -1;
+        w->cursor = 0;
     } else if(key == NAV_UP)
         w->cursor = i <= 1 ? scan : i - 1;
     else if(key == NAV_DOWN)

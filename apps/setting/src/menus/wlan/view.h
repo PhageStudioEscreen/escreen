@@ -6,6 +6,7 @@ void wifi_scan_create(lv_obj_t * root);
 void wifi_scan_reset(void);
 void wifi_scan_show(bool scan);
 void wifi_power_show(void);
+void wifi_local_show(void);
 void wifi_show_networks(void);
 void wifi_show_network_details(void);
 void wifi_ip_feedback(bool invalid);

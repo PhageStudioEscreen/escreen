@@ -38,7 +38,8 @@ if(PGS_SETTING_TESTS_ONLY AND NOT DEFINED PGS_CONFIG_INCLUDED)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(GLIB REQUIRED IMPORTED_TARGET glib-2.0)
     add_executable(test_setting_wlan tests/test_wlan.c src/backend/device/wlan.c
-        src/backend/device/wlan_results.c src/backend/device/wlan_station.c tests/wlan_link_fixture.c ${setting_model})
+        src/backend/device/wlan_results.c src/backend/device/wlan_station.c
+        src/backend/device/wlan_param.c tests/wlan_link_fixture.c ${setting_model})
     target_compile_definitions(test_setting_wlan PRIVATE PGS_WLAN_FIXTURE=1)
     target_link_libraries(test_setting_wlan PRIVATE PkgConfig::GLIB crypto)
     add_executable(test_setting ../../sim/tools/test_setting.c ${setting_model} ${setting_provider})

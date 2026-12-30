@@ -46,7 +46,8 @@ typedef enum {
     WIFI_ENABLING,
     WIFI_SET_AUTO,
     WIFI_SET_IP,
-    WIFI_TEST
+    WIFI_TEST,
+    WIFI_SET_PARAM
 } wifi_operation_t;
 typedef enum { STEP_DISCONNECT, STEP_ASSOCIATE, STEP_AUTH, STEP_IP, STEP_CHECK, WIFI_STEP_COUNT } wifi_step_t;
 typedef struct
@@ -72,6 +73,24 @@ typedef enum {
     WLAN_READY
 } wlan_status_t;
 
+/* Zero means the driver did not report a supported value. */
+typedef enum { WIFI_TX_RATE, WIFI_LPS, WIFI_PARAMS } wifi_param_t;
+enum { WIFI_RATE_AUTO = 1, WIFI_RATE_24, WIFI_RATE_36, WIFI_RATE_54 };
+enum { WIFI_LPS_OFF = 1, WIFI_LPS_MIN, WIFI_LPS_MAX };
+
+static inline int wifi_param_count(wifi_param_t param)
+{
+    return param == WIFI_TX_RATE ? WIFI_RATE_54 : param == WIFI_LPS ? WIFI_LPS_MAX : 0;
+}
+
+/* Driver target for the sampled TX rate, not received signal strength.
+ * 0 dBm is valid, so absence needs its own flag. */
+typedef struct
+{
+    bool valid;
+    int mbm; /* hundredths of a dBm */
+} wifi_tx_power_t;
+
 typedef enum { RADIO_UNKNOWN, RADIO_CLEAR, RADIO_SOFT_BLOCK, RADIO_HARD_BLOCK } wlan_radio_t;
 typedef enum { SCAN_NONE, SCAN_COMPLETE, SCAN_REFUSED, SCAN_TIMEOUT, SCAN_FAILED } wlan_scan_t;
 
@@ -79,6 +98,9 @@ typedef struct
 {
     wlan_status_t status;
     wlan_radio_t radio;
+    int param[WIFI_PARAMS];
+    wifi_tx_power_t tx_power;
+    uint64_t binding;
     wlan_scan_t scan;
     char interface[16], address[16];
     bool up, truncated, managed;
@@ -129,4 +151,5 @@ typedef struct
     wifi_update_t (*poll)(wifi_snapshot_t *, uint32_t elapsed_ms);
     void (*close)(wifi_snapshot_t *);
     void (*test)(wifi_snapshot_t *, int id);
+    void (*set_param)(wifi_snapshot_t *, wifi_param_t param, int value);
 } wifi_backend_t;
