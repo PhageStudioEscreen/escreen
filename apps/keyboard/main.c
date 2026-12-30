@@ -1,5 +1,6 @@
 #include <unistd.h>
 #include <stdio.h>
+#include <string.h>
 #include <stdlib.h>
 #include <time.h>
 #include <fcntl.h>
@@ -9,29 +10,29 @@
 #include "pgs_startup.h"
 #include "pgs_transition.h"
 #include "pgs_app_keyboard.h"
+#include "theme_preview.h"
 
-static lv_group_t * gmain;
-static lv_group_t * gback;
+#if defined(PC_SIM) && PC_SIM
+#include <SDL.h>
 
-static void main_key_cb(uint32_t keycode)
+/* The SDL backend synthesizes a release after each KEYDOWN, including
+ * OS auto-repeat. Keep a held navigation key equivalent to one board press. */
+static int SDLCALL filter_repeat(void * unused, SDL_Event * event)
 {
-
-    switch(keycode) {
-        case LV_KEY_ESC:
-            lv_indev_set_group(pgs_get_keyboard(), gback);
-            pgs_backlist_hidden(false, false);
-            break;
-        default: break;
+    (void)unused;
+    if(event->type != SDL_KEYDOWN || !event->key.repeat) return 1;
+    switch(event->key.keysym.sym) {
+        case SDLK_UP:
+        case SDLK_DOWN:
+        case SDLK_LEFT:
+        case SDLK_RIGHT:
+        case SDLK_ESCAPE:
+        case SDLK_RETURN:
+        case SDLK_KP_ENTER: return 0;
+        default: return 1;
     }
 }
-
-static void back_key_cb(uint32_t keycode)
-{
-    switch(keycode) {
-        case LV_KEY_ESC: lv_indev_set_group(pgs_get_keyboard(), gmain); break;
-        default: break;
-    }
-}
+#endif
 
 static uint32_t randomseed(void)
 {
@@ -54,21 +55,20 @@ static uint32_t randomseed(void)
     return random_number;
 }
 
-int main(void)
+int main(int argc, char ** argv)
 {
+    /* A preview must never register as the foreground application. */
+    if(argc == 3 && !strcmp(argv[1], "--theme-preview")) _exit(theme_preview_render(argv[2]));
     pgs_startup_begin("keyboard");
+#if defined(PC_SIM) && PC_SIM
+    SDL_SetEventFilter(filter_repeat, NULL);
+#endif
 
     srand(randomseed());
 
-    gmain = lv_group_create();
-    gback = lv_group_create();
-
-    lv_obj_set_style_bg_color(lv_screen_active(), lv_color_hex(0x000000), LV_PART_MAIN);
-
-    pgs_backlist_init(lv_layer_top(), gback, back_key_cb);
-    pgs_app_keyboard_init(lv_screen_active(), gmain, main_key_cb);
-
-    pgs_backlist_hidden(true, true);
+    lv_group_t * gmain = lv_group_create();
+    lv_obj_set_style_bg_color(lv_screen_active(), lv_color_black(), 0);
+    pgs_app_keyboard_init(lv_screen_active(), gmain);
 
     pgs_startup_ready(gmain, PGS_TRANSITION_MS);
 

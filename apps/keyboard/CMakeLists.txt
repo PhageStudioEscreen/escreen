@@ -19,6 +19,8 @@ pgs_app_inc(../../modules/settings_client)
 
 pgs_app_src(
     src/pgs_app_keyboard.c
+    src/theme_preview.c
+    src/theme_picker.c
     src/keyboard_params.c
     src/keycode_params.c
     src/keycap_colors.c
@@ -41,6 +43,16 @@ if(PC_SIM)
     target_include_directories(test_keyboard_params PRIVATE ${PGS_BASE_INCLUDES} src)
     target_compile_options(test_keyboard_params PRIVATE ${PGS_C_FLAGS} -UNDEBUG)
     target_link_libraries(test_keyboard_params PRIVATE $<TARGET_PROPERTY:pgs_keyboard,LINK_LIBRARIES>)
+
+    # Replace only main() so the headless test can spawn exactly the same renderer.
+    if(PGS_SIM_FFMPEG AND FFMPEG_FOUND)
+        get_target_property(preview_sources pgs_keyboard SOURCES)
+        list(FILTER preview_sources EXCLUDE REGEX "(^|/)main[.]c$")
+        add_executable(test_keyboard_preview EXCLUDE_FROM_ALL tests/test_preview.c ${preview_sources})
+        target_include_directories(test_keyboard_preview PRIVATE $<TARGET_PROPERTY:pgs_keyboard,INCLUDE_DIRECTORIES>)
+        target_compile_options(test_keyboard_preview PRIVATE ${PGS_C_FLAGS} -UNDEBUG)
+        target_link_libraries(test_keyboard_preview PRIVATE $<TARGET_PROPERTY:pgs_keyboard,LINK_LIBRARIES>)
+    endif()
 
     # No transport is linked: exercise the same projection with a fake client.
     add_executable(test_keyboard_feed EXCLUDE_FROM_ALL

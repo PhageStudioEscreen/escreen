@@ -31,7 +31,9 @@ struct pgs_app_keyboard
 
 extern struct pgs_app_keyboard keyboard_inst;
 
-lv_obj_t * pgs_app_keyboard_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)(uint32_t keycode));
+void pgs_app_keyboard_init(lv_obj_t * obj, lv_group_t * group);
+struct keyboard_params * keyboard_theme_load(const char * config);
+void keyboard_theme_create(lv_obj_t * parent, struct keyboard_params * params, bool preview);
 void pgs_app_keyboard_update(void);
 
 #endif
