@@ -10,6 +10,7 @@ typedef struct
     pgs_proxy_job_t * (*test)(const pgs_proxy_config_t *);
     bool (*poll)(pgs_proxy_job_t *, pgs_proxy_event_t *, uint32_t);
     void (*release)(pgs_proxy_job_t *);
+    /* Nonnegative tokens (including fd 0) transfer to the caller; negative means unavailable. */
     int (*watch)(void);
     bool (*changed)(int);
     void (*unwatch)(int);

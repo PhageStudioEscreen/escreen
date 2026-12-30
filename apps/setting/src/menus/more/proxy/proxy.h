@@ -19,7 +19,7 @@ typedef struct
     proxy_result_t result;
     uint32_t elapsed_ms;
     int focus, choice, confirm, watch;
-    bool known, saved;
+    bool known, saved, watching;
     const char * notice;
     const char * failure;
 } settings_proxy_t;
