@@ -47,7 +47,8 @@ static bool supported(const settings_model_t * m, settings_page_t page)
 {
     if(page == PAGE_WLAN) return m->wifi.backend != NULL;
     if(!m->backend->stage) return true;
-    return page != PAGE_BT && page != PAGE_USB && page != PAGE_LANGUAGE;
+    if(page == PAGE_LANGUAGE) return m->data.clock.mode != CLOCK_LEGACY;
+    return page != PAGE_BT && page != PAGE_USB;
 }
 
 uint8_t settings_number(const settings_model_t * m, setting_id_t key)
@@ -84,11 +85,20 @@ void settings_readonly(settings_item_t * item, const char * text)
     item->options[0] = text;
 }
 
+/* Keep the existing editable demo when no clock observer was supplied. */
+static const settings_controller_t * page_controller(const settings_model_t * m)
+{
+    if(m->page == PAGE_HOME) return NULL;
+    if(m->page == PAGE_LANGUAGE && m->data.clock.mode != CLOCK_LEGACY) return &clock_controller;
+    return settings_pages[m->page]->controller;
+}
+
 settings_item_t settings_item(const settings_model_t * m, int index)
 {
     const settings_page_def_t * page = settings_pages[m->page];
     if(!page || index < 0 || index >= TILE_COUNT) return (settings_item_t){0};
-    if(page->controller && page->controller->item) return page->controller->item(m, index);
+    const settings_controller_t * controller = page_controller(m);
+    if(controller && controller->item) return controller->item(m, index);
     if(!page->items[index]) return (settings_item_t){0};
     settings_item_t item = *page->items[index];
     if(item.kind == ITEM_LINK) item.label = settings_pages[item.target]->title;
@@ -142,12 +152,14 @@ const char * settings_summary(const settings_model_t * m, char scratch[SETTINGS_
 
 bool settings_select(settings_model_t * m, int index)
 {
+    if(m->data.audio_suspended && (m->page == PAGE_SOUND || m->page == PAGE_MICROPHONE)) return false;
     if(index < 0) return false;
+    const settings_controller_t * controller = page_controller(m);
     if(m->page == PAGE_HOME) {
         if(index >= HOME_COUNT) return false;
         m->home = index;
-    } else if(settings_pages[m->page]->controller) {
-        return settings_pages[m->page]->controller->select(m, index);
+    } else if(controller) {
+        return controller->select(m, index);
     } else {
         const settings_page_def_t * page = settings_pages[m->page];
         if(index >= TILE_COUNT || !page->items[index] || (page->list_rows && index >= page->list_rows)) return false;
@@ -182,7 +194,13 @@ static void edit_input(settings_model_t * m, settings_key_t key)
 
 bool settings_tick(settings_model_t * m, uint32_t elapsed_ms)
 {
-    m->data.info_watched     = m->page == PAGE_MORE || m->page == PAGE_ABOUT || m->page == PAGE_STORAGE;
+    settings_page_t visible = m->page == PAGE_HOME ? settings_home[m->home] : m->page;
+    m->data.input_watched   = !m->data.audio_suspended && m->page == PAGE_MICROPHONE;
+    m->data.audio_watched   = !m->data.audio_suspended && (visible == PAGE_SOUND || visible == PAGE_MICROPHONE);
+    m->data.audio_changed   = false;
+    m->data.clock_watched   = m->page == PAGE_MORE || m->page == PAGE_LANGUAGE;
+    m->data.info_watched =
+        m->page == PAGE_MORE || m->page == PAGE_ABOUT || m->page == PAGE_STORAGE || m->page == PAGE_LANGUAGE;
     m->data.keyboard_watched = m->page == PAGE_KEYBOARD_DETAILS;
     m->data.battery_watched  = m->page == PAGE_BATTERY;
     m->data.battery_visible =
@@ -196,7 +214,7 @@ bool settings_tick(settings_model_t * m, uint32_t elapsed_ms)
     bool wifi_changed = false;
     if(m->page != PAGE_WLAN && (m->wifi.state.poll_pending || wifi_home))
         wifi_changed = settings_wifi_tick(&m->wifi, elapsed_ms) && wifi_home;
-    const settings_controller_t * controller = m->page == PAGE_HOME ? NULL : settings_pages[m->page]->controller;
+    const settings_controller_t * controller = page_controller(m);
     /* A background change to an ordinary tile must not recreate a custom
      * page's input field or interrupt an in-progress animation. */
     if(m->backend->stage && changed) {
@@ -209,9 +227,10 @@ bool settings_tick(settings_model_t * m, uint32_t elapsed_ms)
                 m->tile = BATTERY_WARNING;
         }
         if(m->page == PAGE_DISPLAY && !display_row_enabled(m, m->tile)) m->tile = DISPLAY_BRIGHTNESS;
-        bool prefs = m->page == PAGE_HOME || m->page == PAGE_DISPLAY || m->page == PAGE_SOUND ||
-                     m->page == PAGE_BATTERY || (m->page == PAGE_SYSTEM && !m->system.confirm);
-        changed = (m->data.battery_changed && m->data.battery_visible) || (m->data.preferences_changed && prefs) ||
+        bool prefs = m->page == PAGE_MICROPHONE || m->page == PAGE_HOME || m->page == PAGE_DISPLAY ||
+                     m->page == PAGE_SOUND || m->page == PAGE_BATTERY || (m->page == PAGE_SYSTEM && !m->system.confirm);
+        changed = (m->data.audio_changed && m->data.audio_watched) ||
+                  (m->data.battery_changed && m->data.battery_visible) || (m->data.preferences_changed && prefs) ||
                   (m->data.display_changed && m->page == PAGE_DISPLAY) ||
                   (m->data.info_changed &&
                    (m->data.info_watched || (m->page == PAGE_HOME && settings_home[m->home] == PAGE_MORE)));
@@ -228,7 +247,7 @@ static void open_page(settings_model_t * m, settings_page_t page)
     if(page == PAGE_MORE || page == PAGE_STORAGE || page == PAGE_ABOUT) m->data.request_info = true;
     if((page == PAGE_MORE || page == PAGE_STORAGE) && m->backend->read_partitions)
         m->backend->read_partitions(m->data.partitions);
-    const settings_controller_t * controller = settings_pages[page]->controller;
+    const settings_controller_t * controller = page_controller(m);
     if(controller && controller->enter) controller->enter(m);
 }
 
@@ -244,11 +263,11 @@ static void leave_page(settings_model_t * m)
     }
 }
 
-bool settings_input(settings_model_t * m, settings_key_t key)
+static bool handle_input(settings_model_t * m, settings_key_t key)
 {
     m->write_failed                          = false;
     bool home                                = m->page == PAGE_HOME;
-    const settings_controller_t * controller = home ? NULL : settings_pages[m->page]->controller;
+    const settings_controller_t * controller = page_controller(m);
     if(controller) {
         if(m->backend->stage && !m->data.preferences.available && (m->page == PAGE_DISPLAY || m->page == PAGE_SOUND) &&
            key != NAV_BACK)
@@ -290,4 +309,59 @@ bool settings_input(settings_model_t * m, settings_key_t key)
         }
     }
     return true;
+}
+
+/* Only compare navigation state around a dispatched action. Never infer
+ * keystrokes from redraws, typed content, discovery or other background data. */
+typedef struct
+{
+    int page, home, tile, focus, action, panel, subpanel;
+} navigation_t;
+
+static navigation_t navigation(const settings_model_t * m)
+{
+    navigation_t n = {.page = m->page, .home = m->home, .tile = m->tile};
+    switch(m->page) {
+        case PAGE_SOUND:
+        case PAGE_MICROPHONE: {
+            const settings_audio_t * a = m->page == PAGE_SOUND ? &m->sound : &m->microphone;
+            n.focus                    = a->focus;
+            n.action                   = a->mute_focus;
+            n.panel                    = a->picking;
+            n.subpanel                 = a->pcm_detail || a->diagnostics;
+            break;
+        }
+        case PAGE_LANGUAGE:
+            n.panel  = m->clock.detail;
+            n.action = m->clock.twelve;
+            break;
+        case PAGE_KEYBOARD_DETAILS: n.panel = m->keyboard.page; break;
+        case PAGE_WLAN:
+            n.focus  = m->wifi.cursor;
+            n.action = m->wifi.action;
+            n.panel  = m->wifi.details;
+            break;
+        case PAGE_APPS:
+            n.focus    = m->apps.selected;
+            n.action   = m->apps.home_index;
+            n.panel    = m->apps.screen;
+            n.subpanel = m->apps.version_index;
+            break;
+        case PAGE_USB: n.focus = m->usb.focus; break;
+        case PAGE_SYSTEM: n.action = m->system.confirm; break;
+        default: break;
+    }
+    return n;
+}
+
+bool settings_input(settings_model_t * m, settings_key_t key)
+{
+    if(m->data.audio_suspended && (m->page == PAGE_SOUND || m->page == PAGE_MICROPHONE)) return true;
+    navigation_t before = navigation(m);
+    bool handled        = handle_input(m, key);
+    if(handled && !m->write_failed && !m->data.feedback && key != NAV_SCAN) {
+        navigation_t after = navigation(m);
+        if(memcmp(&before, &after, sizeof(before))) m->data.feedback = FEEDBACK_KEY;
+    }
+    return handled;
 }

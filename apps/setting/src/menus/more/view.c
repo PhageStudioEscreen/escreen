@@ -1,6 +1,7 @@
 #include "ui/controls.h"
 #include "storage/storage.h"
 #include "system/view.h"
+#include "language/view.h"
 
 static void capacity_label(lv_obj_t * label, const char * used, uint32_t total_mib)
 {
@@ -66,7 +67,11 @@ static void partition_row(lv_obj_t * line, int row)
 
 static void show(void)
 {
-    const settings_model_t * m       = &setting_ui.model;
+    const settings_model_t * m = &setting_ui.model;
+    if(m->page == PAGE_LANGUAGE && m->data.clock.mode) {
+        clock_show();
+        return;
+    }
     const settings_page_def_t * page = settings_pages[m->page];
     if(m->page != PAGE_MORE) lv_label_set_text_fmt(setting_ui.title, "更多设置  /  %s", page->title);
     settings_item_t selected = settings_item(m, m->tile);
@@ -111,4 +116,4 @@ static void show(void)
     if(m->page == PAGE_SYSTEM) system_management_show(m);
 }
 
-const settings_view_t more_view = {.show = show};
+const settings_view_t more_view = {.show = show, .refresh = clock_refresh};

@@ -12,7 +12,9 @@ static const char * summary(const settings_model_t * m, char scratch[SETTINGS_SU
 
 static void resolve(const settings_model_t * m, settings_item_t * item)
 {
-    if(item->target == PAGE_LANGUAGE) item->options[0] = settings_choice(m, PAGE_LANGUAGE, KEY_LANGUAGE_LOCALE);
+    if(item->target == PAGE_LANGUAGE)
+        item->options[0] = m->data.clock.mode ? clock_language(&m->data.clock)
+                                              : settings_choice(m, PAGE_LANGUAGE, KEY_LANGUAGE_LOCALE);
 }
 
 const settings_page_def_t more_page = {

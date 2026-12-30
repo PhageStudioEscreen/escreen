@@ -50,6 +50,18 @@ if(PGS_SETTING_TESTS_ONLY AND NOT DEFINED PGS_CONFIG_INCLUDED)
     target_include_directories(test_uart_hid PRIVATE ../../utils)
     add_executable(test_setting_bluetooth ../../sim/tools/test_setting_bluetooth.c ${setting_model} ${setting_provider})
     add_executable(test_setting_usb ../../sim/tools/test_setting_usb.c ${setting_model} ${setting_provider})
+    add_executable(test_setting_clock tests/test_clock.c src/backend/device/clock_info.c
+        ${setting_model} ${setting_provider})
+    target_link_libraries(test_setting_clock PRIVATE PkgConfig::GLIB)
+    add_executable(test_setting_capture tests/test_capture.c src/backend/device/capture.c
+        ${setting_model} ${setting_provider})
+    add_executable(test_setting_feedback tests/test_feedback.c src/menus/audio/feedback/samples.c src/menus/audio/feedback/stream.c
+        ${setting_model} ${setting_provider})
+    add_executable(test_setting_playback tests/test_playback.c src/backend/device/playback.c
+        ${setting_model} ${setting_provider})
+    add_executable(test_setting_audio tests/test_audio_inventory.c src/backend/device/audio_inventory.c
+        src/core/mic_config.c ${setting_model} ${setting_provider})
+    target_link_libraries(test_setting_audio PRIVATE PkgConfig::GLIB)
     add_executable(test_setting_microphone ../../sim/tools/test_setting_microphone.c
         src/core/mic_config.c ${setting_model} ${setting_provider})
     add_library(setting_test_support STATIC ../../modules/cjson/cJSON.c ../../utils/pgs_paths.c)
@@ -60,7 +72,9 @@ if(PGS_SETTING_TESTS_ONLY AND NOT DEFINED PGS_CONFIG_INCLUDED)
     # Intentionally link a second implementation, without any mock objects.
     add_executable(test_setting_backend ../../sim/tools/test_setting_backend.c ${setting_model})
     foreach(test IN ITEMS test_setting test_setting_wlan test_setting_system test_setting_bluetooth test_setting_usb
-                          test_setting_backend test_setting_microphone test_setting_battery test_uart_hid test_setting_apps test_pgs_paths)
+                          test_setting_backend test_setting_clock test_setting_capture test_setting_feedback
+                          test_setting_playback test_setting_audio test_setting_microphone test_setting_battery
+                          test_uart_hid test_setting_apps test_pgs_paths)
         if(NOT test STREQUAL "test_setting_backend")
             target_link_libraries(${test} PRIVATE setting_test_support m pthread)
         endif()
@@ -68,7 +82,7 @@ if(PGS_SETTING_TESTS_ONLY AND NOT DEFINED PGS_CONFIG_INCLUDED)
         target_compile_options(${test} PRIVATE -std=gnu99 -Wall -Wextra -Werror -UNDEBUG)
         add_test(NAME ${test} COMMAND ${test})
     endforeach()
-    set_tests_properties(test_setting_bluetooth test_setting_microphone PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_tests_properties(test_setting_bluetooth test_setting_audio test_setting_microphone PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
     set_tests_properties(test_setting_apps test_setting_battery test_setting_system test_pgs_paths
         PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../..")
     return()
@@ -82,7 +96,8 @@ if(STAGING_DIR AND NOT PC_SIM)
     target_compile_definitions(pgs_setting PRIVATE PGS_SETTING_DEVICE_POWER=1)
 endif()
 pgs_app_inc(src)
-pgs_app_src(main.c src/pgs_app_setting.c src/core/mic_config.c src/core/battery_config.c
+pgs_app_src(main.c src/menus/audio/feedback/samples.c src/menus/audio/feedback/player.c src/menus/audio/feedback/stream.c
+    src/pgs_app_setting.c src/core/mic_config.c src/core/battery_config.c
     ${setting_model} ${setting_provider} ${setting_views})
 
 if(backend STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/src/backend/device")

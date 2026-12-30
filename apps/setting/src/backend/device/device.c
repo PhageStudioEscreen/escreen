@@ -5,6 +5,9 @@
 #include "backend/common/uart_hid.h"
 #include "pgs_settings.h"
 #include "backend/device/about.h"
+#include "backend/device/playback.h"
+#include "backend/device/capture.h"
+#include "menus/audio/feedback/feedback.h"
 #include "backend/device/wlan.h"
 #include <glib.h>
 
@@ -31,6 +34,22 @@ typedef struct
     system_result_t reset;
     unsigned reset_job;
     platform_info_t info, pending_info;
+    clock_info_t pending_clock;
+    bool inspect_clock;
+    GThread * audio_reader;
+    audio_inventory_t pending_audio;
+    gint audio_ready;
+    mic_filter_t input_filter;
+    input_command_t input_command;
+    bool inspect_inputs, input_applied;
+    gint cancel_input;
+    gint64 next_audio;
+    /* Only the UI owns queued. One immutable job shares the inventory worker. */
+    bool queued, applying;
+    playback_target_t queued_target, worker_target;
+    playback_status_t worker_result;
+    gint generation, worker_generation;
+    unsigned audio_session, worker_session, draft_session, sent_session;
     GThread * info_reader;
     gint info_ready;
     unsigned elapsed;
@@ -68,6 +87,9 @@ static gpointer read_info(gpointer data)
 {
     device_t * d = data;
     device_read_info(&d->pending_info);
+#if !defined(PC_SIM) || !PC_SIM
+    if(d->inspect_clock) device_clock_read(&d->pending_clock);
+#endif
     g_atomic_int_set(&d->info_ready, 1);
     return NULL;
 }
@@ -78,6 +100,10 @@ static void poll_info(settings_data_t * data, device_t * d, uint32_t elapsed)
         g_thread_join(d->info_reader);
         d->info_reader = NULL;
         g_atomic_int_set(&d->info_ready, 0);
+        if(d->inspect_clock && d->pending_clock.mode && memcmp(&data->clock, &d->pending_clock, sizeof(data->clock))) {
+            data->clock        = d->pending_clock;
+            data->info_changed = true;
+        }
         if(memcmp(&d->info, &d->pending_info, sizeof(d->info))) {
             d->info                                = d->pending_info;
             data->values[KEY_ABOUT_MODEL].text     = d->info.model;
@@ -94,8 +120,27 @@ static void poll_info(settings_data_t * data, device_t * d, uint32_t elapsed)
     if(!d->info_reader && (data->request_info || (data->info_watched && d->elapsed >= 3000))) {
         data->request_info = false;
         d->elapsed         = 0;
-        d->info_reader     = g_thread_new("settings-info", read_info, d);
+        d->inspect_clock   = data->clock_watched;
+        d->info_reader     = g_thread_try_new("settings-info", read_info, d, NULL);
+        if(!d->info_reader && d->inspect_clock) {
+            data->clock        = (clock_info_t){.mode = CLOCK_OBSERVED, .local_zone = ZONE_UNKNOWN};
+            data->info_changed = true;
+        }
     }
+}
+
+#define PLAYBACK_FIELDS (PREF_BIT(PREF_VOLUME) | PREF_BIT(PREF_MUTED))
+
+static playback_target_t target_of(const preferences_t * p)
+{
+    return (playback_target_t){.volume = p->value[PREF_VOLUME], .muted = p->value[PREF_MUTED] != 0};
+}
+
+static void queue_playback(device_t * d, playback_target_t target)
+{
+    g_atomic_int_inc(&d->generation);
+    d->queued_target = target;
+    d->queued        = true;
 }
 
 static void project(settings_data_t * data)
@@ -125,9 +170,15 @@ static void load(settings_data_t * data)
 {
     *data                              = (settings_data_t){0};
     data->values[KEY_MIC_INPUT].number = MIC_NONE;
-    data->preferences.notice           = "正在连接设置服务";
-    device_t * d                       = calloc(1, sizeof(*d));
+    data->audio.status                 = AUDIO_PROBING;
+#if !defined(PC_SIM) || !PC_SIM
+    data->clock = (clock_info_t){.mode = CLOCK_PROBING, .local_zone = ZONE_UNKNOWN};
+#endif
+    data->preferences.notice = "正在连接设置服务";
+    device_t * d             = calloc(1, sizeof(*d));
     if(!d) {
+        data->clock.mode         = CLOCK_OBSERVED;
+        data->audio.status       = AUDIO_UNREADABLE;
         data->preferences.notice = "设置服务不可用";
         return;
     }
@@ -146,8 +197,10 @@ static void close_device(settings_data_t * data)
 {
     device_t * d = data->preferences.context;
     if(!d) return;
+    g_atomic_int_set(&d->cancel_input, 1);
     pgs_settings_close(d->client);
     if(d->info_reader) g_thread_join(d->info_reader);
+    if(d->audio_reader) g_thread_join(d->audio_reader);
     if(d->keyboard_reader) g_thread_join(d->keyboard_reader);
     free(d);
     data->preferences.context = NULL;
@@ -164,8 +217,9 @@ static void flush(settings_data_t * data)
         data->preferences.notice = "无法提交，请核对偏好";
         data->preferences.failed = true;
     } else {
-        d->sent     = d->draft;
-        d->inflight = d->dirty;
+        d->sent_session = d->draft_session;
+        d->sent         = d->draft;
+        d->inflight     = d->dirty;
     }
     d->dirty = 0;
     project(data);
@@ -191,9 +245,21 @@ static bool stage(settings_data_t * data, setting_id_t key, uint8_t value)
         next.value[i] = value * BATTERY_WARNING_STEP;
     if(!pref_valid(&next)) return false;
     if(i == PREF_DIM) data->dim_ratio = (display_dim_ratio_t){next.value[PREF_BRIGHTNESS], value};
+    if(patch & PLAYBACK_FIELDS) {
+        /* Invalidate an older unmute before even submitting this change.
+         * Only a reduction to silence may precede a durable acknowledgement. */
+        playback_target_t target = target_of(&next);
+        if(target.muted || !target.volume)
+            queue_playback(d, target);
+        else {
+            g_atomic_int_inc(&d->generation);
+            d->queued = false;
+        }
+    }
+    if(!d->dirty || (patch & PLAYBACK_FIELDS)) d->draft_session = data->audio_session;
     d->dirty |= patch;
     d->draft                 = next;
-    d->delay                 = pref_fields[i].boolean ? 0 : 500;
+    d->delay                 = pref_fields[i].boolean ? 0 : i == PREF_VOLUME ? VOLUME_SETTLE_MS : 500;
     data->preferences.failed = false;
     data->preferences.notice = "正在保存偏好…";
     project(data);
@@ -237,9 +303,10 @@ static void receive(settings_data_t * data, const pgs_settings_event_t * e)
     bool external                = new_epoch || s->prefs.revision != expected;
     pgs_settings_result_t result = e->result;
     if(!e->job && !external && result == PGS_SETTINGS_OK && d->committed.writable == s->writable &&
-       d->committed.can_reset == s->can_reset && !strcmp(s->state, d->committed.state) &&
-       !strcmp(s->reason, d->committed.reason) && s->internal == d->committed.internal &&
-       !pref_diff(&d->committed.prefs, &s->prefs)) {
+       d->committed.policy_valid == s->policy_valid && d->committed.excluded_count == s->excluded_count &&
+       !memcmp(d->committed.excluded, s->excluded, sizeof(s->excluded)) && d->committed.can_reset == s->can_reset &&
+       !strcmp(s->state, d->committed.state) && !strcmp(s->reason, d->committed.reason) &&
+       s->internal == d->committed.internal && !pref_diff(&d->committed.prefs, &s->prefs)) {
         /* Runtime-only updates are not acknowledgements. In particular a
          * coalesced display + keyboard change must update BOTH modules. */
         if(!pgs_display_equal(&d->committed.display, &s->display)) {
@@ -278,6 +345,42 @@ static void receive(settings_data_t * data, const pgs_settings_event_t * e)
     if(reset || new_epoch || (result != PGS_SETTINGS_OK && result != PGS_SETTINGS_INVALID) ||
        (external && (pref_diff(&d->committed.prefs, &s->prefs) & PREF_LEVELS)))
         data->dim_ratio = (display_dim_ratio_t){s->prefs.value[PREF_BRIGHTNESS], s->prefs.value[PREF_DIM]};
+    if(new_epoch) {
+        data->audio_session++;
+        data->request_playback = false;
+        data->playback         = PLAYBACK_CHECKING;
+        data->input_command.op = INPUT_NO_WRITE;
+        data->feedback         = FEEDBACK_NONE;
+    }
+    bool current      = !data->audio_suspended && (!e->job || d->sent_session == data->audio_session);
+    bool audio_job    = e->job && (reset || (d->inflight & PLAYBACK_FIELDS));
+    bool audio_change = d->committed.has_values && (pref_diff(&d->committed.prefs, &s->prefs) & PLAYBACK_FIELDS);
+    if(new_epoch && result == PGS_SETTINGS_OK && s->has_values) {
+        d->queued           = false;
+        data->request_audio = !data->audio_suspended;
+    }
+    if(result == PGS_SETTINGS_OK && s->has_values && !(d->dirty & PLAYBACK_FIELDS)) {
+        playback_target_t target = target_of(&s->prefs);
+        /* Don't overwrite a hardware mute just because a page was opened. */
+        bool quiet = target.muted || !target.volume;
+        if((audio_job || audio_change || new_epoch) && (quiet || (current && !new_epoch))) queue_playback(d, target);
+    } else if(!s->has_values || result != PGS_SETTINGS_OK) {
+        /* Keep a safety mute, but never raise the level on a failed save. */
+        if(d->queued && d->queued_target.volume && !d->queued_target.muted) d->queued = false;
+        if(d->audio_reader && d->applying && !d->worker_target.muted && d->worker_target.volume)
+            g_atomic_int_inc(&d->generation);
+    }
+    /* Only our acknowledged patch can emit a confirmation, never a
+     * subscription, reset, failed save or overwritten revision. */
+    if(current && e->job && !reset && !external && result == PGS_SETTINGS_OK && s->has_values && !d->dirty &&
+       !(pref_diff(&d->sent, &s->prefs) & d->inflight)) {
+        for(int i = PREF_COUNT - 1; i >= 0; i--) {
+            if(d->inflight & PREF_BIT(i)) {
+                feedback_saved(data, ids[i], s->prefs.value[i]);
+                break;
+            }
+        }
+    }
     d->inflight = 0;
     if(new_epoch || d->committed.keyboard.generation != s->keyboard.generation) d->binding++;
     d->committed = *s;
@@ -396,6 +499,98 @@ static void poll_keyboard(settings_data_t * data, device_t * d)
     data->keyboard_info = info;
 }
 
+static gpointer read_audio(gpointer context)
+{
+    device_t * d = context;
+#if defined(PC_SIM) && PC_SIM
+    d->pending_audio = (audio_inventory_t){.status = AUDIO_UNREADABLE};
+    d->worker_result = PLAYBACK_UNSUPPORTED;
+#else
+    audio_read_inventory(&d->pending_audio, "");
+    if(d->inspect_inputs)
+        d->input_applied = capture_probe(&d->pending_audio, &d->input_filter, &d->input_command, &d->cancel_input);
+    d->worker_result =
+        device_playback(&d->pending_audio, d->worker_target, d->applying, &d->generation, d->worker_generation);
+#endif
+    g_atomic_int_set(&d->audio_ready, 1);
+    return NULL;
+}
+
+static void poll_audio(settings_data_t * data, device_t * d)
+{
+    playback_status_t before = data->playback;
+    bool busy                = data->playback_busy;
+    if(d->audio_session != data->audio_session) {
+        /* Invalidate work from the old foreground or settings owner.
+         * A safety mute is allowed to finish; a delayed unmute is not. */
+        d->audio_session = data->audio_session;
+        g_atomic_int_set(&d->cancel_input, 1);
+        if(d->audio_reader && d->applying && d->worker_target.volume && !d->worker_target.muted)
+            g_atomic_int_inc(&d->generation);
+        if(d->queued && d->queued_target.volume && !d->queued_target.muted) d->queued = false;
+        d->next_audio = 0;
+    }
+    if(data->request_playback && !data->audio_suspended) {
+        data->request_playback = false;
+        if(d->committed.has_values && !data->preferences.failed && !data->preferences.busy)
+            queue_playback(d, target_of(&d->committed.prefs));
+    }
+    if(d->audio_reader && d->input_command.op &&
+       (!data->input_watched || !data->input_command.op ||
+        memcmp(&d->input_filter, &data->preferences.mic, sizeof(d->input_filter))))
+        g_atomic_int_set(&d->cancel_input, 1);
+    if(d->audio_reader && g_atomic_int_get(&d->audio_ready)) {
+        g_thread_join(d->audio_reader);
+        d->audio_reader = NULL;
+        g_atomic_int_set(&d->audio_ready, 0);
+        bool fresh = d->worker_session == data->audio_session;
+        if(fresh && d->worker_generation == g_atomic_int_get(&d->generation)) {
+            data->playback = d->worker_result;
+            /* A missing endpoint is a deferred preference, not a failed
+             * write. Retry when this page next detects the exact board. */
+            if(d->applying && d->worker_result == PLAYBACK_WAIT) d->queued = true;
+        }
+        d->applying = false;
+        if(fresh && d->input_command.op) {
+            data->input_failed     = !d->input_applied;
+            data->input_command.op = INPUT_NO_WRITE;
+            data->audio_changed    = true;
+        }
+        if(fresh && memcmp(&data->audio, &d->pending_audio, sizeof(data->audio))) {
+            data->audio         = d->pending_audio;
+            data->audio_changed = true;
+        }
+    }
+    gint64 now = g_get_monotonic_time();
+    bool due   = !data->audio_suspended && (data->request_audio || (data->audio_watched && now >= d->next_audio));
+    if(!data->audio_watched) d->next_audio = 0;
+    if(!d->audio_reader && (due || (d->queued && data->playback != PLAYBACK_WAIT))) {
+        d->worker_session = data->audio_session;
+        d->inspect_inputs = data->input_watched;
+        d->input_filter   = data->preferences.mic;
+        d->input_command  = data->input_command;
+        d->input_applied  = false;
+        g_atomic_int_set(&d->cancel_input, !d->inspect_inputs);
+        d->applying          = d->queued;
+        d->worker_target     = d->queued ? d->queued_target : target_of(&d->committed.prefs);
+        d->worker_generation = g_atomic_int_get(&d->generation);
+        d->queued            = false;
+        data->request_audio  = false;
+        d->next_audio        = now + 2 * G_USEC_PER_SEC;
+        d->audio_reader      = g_thread_try_new("setting-audio", read_audio, d, NULL);
+        if(!d->audio_reader) {
+            data->audio            = (audio_inventory_t){.status = AUDIO_UNREADABLE};
+            data->audio_changed    = true;
+            data->playback         = PLAYBACK_FAILED;
+            data->input_failed     = data->input_command.op != INPUT_NO_WRITE;
+            data->input_command.op = INPUT_NO_WRITE;
+            d->applying            = false;
+        }
+    }
+    data->playback_busy = (d->applying || d->queued) && data->playback != PLAYBACK_WAIT;
+    if(before != data->playback || busy != data->playback_busy) data->audio_changed = true;
+}
+
 static bool poll_device(settings_data_t * data, uint32_t elapsed)
 {
     device_t * d = data->preferences.context;
@@ -405,6 +600,7 @@ static bool poll_device(settings_data_t * data, uint32_t elapsed)
     while(pgs_settings_poll(d->client, &e)) {
         receive(data, &e);
     }
+    poll_audio(data, d);
     poll_keyboard(data, d);
     if(d->dirty && !data->preferences.failed) {
         if(d->delay > elapsed)
@@ -413,7 +609,7 @@ static bool poll_device(settings_data_t * data, uint32_t elapsed)
             flush(data);
     }
     return data->preferences_changed || data->display_changed || data->info_changed || data->battery_changed ||
-           data->keyboard_changed;
+           data->keyboard_changed || data->audio_changed;
 }
 
 static bool prepare_action(settings_data_t * data, setting_id_t action)
@@ -437,6 +633,7 @@ static system_result_t system_action(settings_data_t * data, setting_id_t action
     if(data->preferences.busy) return SYSTEM_FAILED;
     d->job = pgs_settings_reset(d->client, &d->confirmation);
     if(!d->job) return SYSTEM_FAILED;
+    d->sent_session = data->audio_session;
     *job = d->reset_job = d->job;
     d->reset            = SYSTEM_PENDING;
     project(data);

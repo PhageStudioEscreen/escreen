@@ -34,7 +34,11 @@ static void follow_focus(settings_audio_t * s)
 void audio_devices_refresh(settings_model_t * m)
 {
     settings_audio_t * s = audio_state(m);
-    s->count             = 0;
+    if(m->data.audio.status) {
+        audio_inventory_refresh(m);
+        return;
+    }
+    s->count = 0;
     if(m->page == PAGE_MICROPHONE) {
         for(int slot = 0; slot < MIC_LOCAL_CAPACITY; slot++) {
             int id = MIC_LOCAL_BASE + slot;
@@ -62,14 +66,16 @@ void audio_devices_open(settings_model_t * m)
 {
     settings_audio_t * s = audio_state(m);
     s->picking           = true;
-    s->focus             = audio_current_device(m);
-    s->top               = 0;
+    if(m->data.audio.status) m->data.request_audio = true;
+    s->focus = audio_current_device(m);
+    s->top   = 0;
     audio_devices_refresh(m);
 }
 
 bool audio_devices_select(settings_model_t * m, int id)
 {
     settings_audio_t * s = audio_state(m);
+    if(m->data.audio.status) return audio_inventory_select(m, id);
     if(!available(m, id) || position(s, id) < 0) return false;
     s->focus = id;
     follow_focus(s);
@@ -79,6 +85,10 @@ bool audio_devices_select(settings_model_t * m, int id)
 void audio_devices_input(settings_model_t * m, settings_key_t key)
 {
     settings_audio_t * s = audio_state(m);
+    if(m->data.audio.status) {
+        audio_inventory_input(m, key);
+        return;
+    }
     if(key == NAV_UP || key == NAV_DOWN) {
         int row = settings_cycle(position(s, s->focus), s->count, key == NAV_UP ? -1 : 1);
         audio_devices_select(m, s->ids[row]);

@@ -115,7 +115,9 @@ static void no_microphone(void)
 static void show(void)
 {
     settings_model_t * m = &setting_ui.model;
-    if(!m->microphone.count)
+    if(m->data.audio.status)
+        audio_inventory_show();
+    else if(!m->microphone.count)
         no_microphone();
     else if(mic_in_detail(m))
         detail(m);
