@@ -90,9 +90,9 @@ class Service(unittest.TestCase):
                                        for k, v in changes.items()) + "}"
         return self.call("Apply", self.epoch, self.rev, changes, **kwargs)
 
-    def proxy(self, method, *args, error=None):
+    def module_call(self, module, method, *args, error=None):
         result = subprocess.run(["gdbus", "call", "--address", ADDRESS, "--dest", BUS,
-                                 "--object-path", "/com/pgs/Settings1/Proxy", "--method", BUS+".Proxy1."+method, "--",
+                                 "--object-path", f"/com/pgs/Settings1/{module}", "--method", f"{BUS}.{module}1.{method}", "--",
                                  *map(str, args)], text=True, capture_output=True, timeout=12, env=self.env)
         if error:
             self.assertNotEqual(result.returncode, 0)
@@ -100,6 +100,88 @@ class Service(unittest.TestCase):
         else:
             self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
+
+    def proxy(self, method, *args, error=None):
+        return self.module_call("Proxy", method, *args, error=error)
+
+    def clock(self, method, *args, error=None):
+        return self.module_call("Clock", method, *args, error=error)
+
+    def clock_setup(self):
+        self.localtime = self.root / "etc/localtime"
+        self.zone = self.root / "etc/timezone"
+        self.clock_file = self.system / "clock.json"
+        self.zones = self.root / "usr/share/zoneinfo"
+        for name in ("Asia/Shanghai", "Asia/Tokyo", "Etc/UTC"):
+            dest = self.zones / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(Path("/usr/share/zoneinfo") / name, dest)
+        self.localtime.symlink_to("../usr/share/zoneinfo/Asia/Shanghai")
+        self.zone.write_text("Asia/Shanghai\n")
+        self.start()
+
+    def test_clock_preferences(self):
+        self.clock_setup()
+        original = self.main.read_bytes()
+        self.assertIn("uint32 0, 'Asia/Shanghai', true, true, true", self.clock("GetClock"))
+        self.assertFalse(self.clock_file.exists())
+        subprocess.run([CLIENT.with_name("test_clock")], env=self.env, check=True, timeout=10)
+        self.assertTrue(self.localtime.samefile(self.zones / "Asia/Tokyo"))
+        self.assertEqual(self.zone.read_text(), "Asia/Tokyo\n")
+        self.assertEqual(self.zone.stat().st_mode & 0o777, 0o644)
+        self.assertEqual(self.clock_file.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.main.read_bytes(), original)
+        saved = self.clock_file.read_bytes()
+        epoch = self.epoch
+        self.stop()
+        # A new rootfs has the factory zone but preserves the userdata selection.
+        self.localtime.unlink()
+        self.localtime.symlink_to("../usr/share/zoneinfo/Asia/Shanghai")
+        self.zone.write_text("Asia/Shanghai\n")
+        self.start()
+        self.assertIn("uint32 1, 'Asia/Tokyo', false, true, true", self.clock("GetClock"))
+        self.assertEqual(self.clock_file.read_bytes(), saved)
+        self.assertTrue(self.localtime.samefile(self.zones / "Asia/Tokyo"))
+        self.clock("SetClock", epoch, 1, "Etc/UTC", "true", error="Conflict")
+        self.assertIn("uint32 2, 'Etc/UTC', true, true, true", self.clock("SetClock", self.epoch, 1, "Etc/UTC", "true"))
+        self.assertTrue(self.localtime.samefile(self.zones / "Etc/UTC"))
+        stat = self.localtime.lstat()
+        self.clock("SetClock", self.epoch, 2, "Etc/UTC", "false")
+        self.assertEqual(self.localtime.lstat().st_ino, stat.st_ino)
+        self.assertFalse(json.loads(self.clock_file.read_text())["hour_24"])
+
+    def test_clock_rejects_bad_changes(self):
+        self.clock_setup()
+        for name in ("../etc/passwd", "Europe/Paris", "/etc/localtime", "UTC+8"):
+            self.clock("SetClock", self.epoch, 0, name, "false", error="InvalidChange")
+        (self.zones / "Asia/Tokyo").unlink()
+        self.clock("SetClock", self.epoch, 0, "Asia/Tokyo", "true", error="ZoneUnavailable")
+        (self.root / "deny-apply").touch()
+        self.assertIn("true, false, true", self.clock("GetClock"))
+        self.clock("SetClock", self.epoch, 0, "Etc/UTC", "true", error="AccessDenied")
+        (self.root / "deny-apply").unlink()
+        for fault in ("full", "clock.json", "file-sync"):
+            self.fault.write_text(fault)
+            self.clock("SetClock", self.epoch, 0, "Etc/UTC", "false", error="WriteFailed")
+            self.assertFalse(self.clock_file.exists())
+            self.assertTrue(self.localtime.samefile(self.zones / "Asia/Shanghai"))
+            self.assertEqual(self.zone.read_text(), "Asia/Shanghai\n")
+            self.assertFalse(list((self.root / "etc").glob(".pgs-clock-*")))
+        self.fault.write_text("aux-sync")
+        self.clock("SetClock", self.epoch, 0, "Etc/UTC", "false", error="CommitUncertain")
+        self.fault.unlink()
+        self.assertIn("uint32 1, 'Etc/UTC', false, true, false", self.clock("GetClock"))
+        self.assertIn("uint32 1, 'Etc/UTC', false, true, true", self.clock("SetClock", self.epoch, 1, "Etc/UTC", "false"))
+        for text, result in [('{"schema_version":2}', "UnsupportedSchema"), ("{", "StorageError")]:
+            self.clock_file.write_text(text)
+            self.clock("GetClock", error=result)
+            self.clock("SetClock", self.epoch, 1, "Asia/Shanghai", "true", error=result)
+            self.assertEqual(self.clock_file.read_text(), text)
+        self.clock_file.unlink()
+        self.localtime.unlink()
+        self.localtime.write_text("unmanaged")
+        self.clock("GetClock", error="ZoneUnavailable")
+        self.assertEqual(self.localtime.read_text(), "unmanaged")
 
     def test_proxy_storage(self):
         self.start()
