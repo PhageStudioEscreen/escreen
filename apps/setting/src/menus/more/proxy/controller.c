@@ -77,8 +77,8 @@ static void invalidate(settings_model_t * m)
 {
     settings_proxy_t * p = &m->proxy;
     if(p->operation == PROXY_TESTING) release(m);
-    if(p->watch && m->backend->proxy->unwatch) m->backend->proxy->unwatch(p->watch);
-    p->watch      = 0;
+    if(p->watching && m->backend->proxy->unwatch) m->backend->proxy->unwatch(p->watch);
+    p->watching   = false;
     p->result     = PROXY_UNTESTED;
     p->elapsed_ms = 0;
     p->failure    = NULL;
@@ -159,7 +159,7 @@ bool proxy_tick(settings_model_t * m, uint32_t elapsed)
     }
     if(!b) return changed;
     if((p->operation == PROXY_TESTING || p->result != PROXY_UNTESTED) &&
-       (m->data.audio_suspended || (p->watch && b->changed(p->watch)))) {
+       (m->data.audio_suspended || (p->watching && b->changed(p->watch)))) {
         invalidate(m);
         changed = true;
     }
@@ -236,7 +236,8 @@ static void run_action(settings_model_t * m, bool testing)
     }
     if(testing) {
         invalidate(m);
-        p->watch     = b->watch ? b->watch() : 0;
+        p->watch     = b->watch ? b->watch() : -1;
+        p->watching  = p->watch >= 0;
         p->job       = b->test(&config);
         p->operation = PROXY_TESTING;
     } else {

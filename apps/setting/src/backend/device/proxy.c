@@ -16,26 +16,26 @@ static bool poll_job(pgs_proxy_job_t * job, pgs_proxy_event_t * result, uint32_t
 static int watch(void)
 {
     int fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC | SOCK_NONBLOCK, NETLINK_ROUTE);
-    if(fd < 0) return 0;
+    if(fd < 0) return -1;
     struct sockaddr_nl addr = {.nl_family = AF_NETLINK,
                                .nl_groups = RTMGRP_LINK | RTMGRP_IPV4_IFADDR | RTMGRP_IPV6_IFADDR | RTMGRP_IPV4_ROUTE |
                                             RTMGRP_IPV6_ROUTE};
     if(bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
         close(fd);
-        return 0;
+        return -1;
     }
-    return fd + 1;
+    return fd;
 }
 
-static bool changed(int token)
+static bool changed(int fd)
 {
     char byte;
-    return recv(token - 1, &byte, 1, MSG_DONTWAIT) >= 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR);
+    return recv(fd, &byte, 1, MSG_DONTWAIT) >= 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR);
 }
 
-static void unwatch(int token)
+static void unwatch(int fd)
 {
-    close(token - 1);
+    close(fd);
 }
 
 const proxy_backend_t device_proxy_backend = {.read    = pgs_proxy_read,

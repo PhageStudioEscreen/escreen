@@ -203,6 +203,57 @@ static void check_network(void)
     enter();
 }
 
+static int token, polls, closes;
+
+static int watch(void)
+{
+    return token;
+}
+
+static bool changed(int fd)
+{
+    assert(fd == 0);
+    polls++;
+    return false;
+}
+
+static void unwatch(int fd)
+{
+    assert(fd == 0);
+    closes++;
+}
+
+static void check_watch_lifetime(void)
+{
+    const settings_backend_t * original = m.backend;
+    settings_backend_t backend          = *original;
+    proxy_backend_t proxy               = *backend.proxy;
+    proxy.watch                         = watch;
+    proxy.changed                       = changed;
+    proxy.unwatch                       = unwatch;
+    backend.proxy                       = &proxy;
+    m.backend                           = &backend;
+    token                               = 0;
+    tap(PROXY_TEST);
+    settle();
+    assert(polls == 1 && !closes);
+    proxy_close(&m);
+    proxy_close(&m);
+    assert(closes == 1);
+    tap(PROXY_TEST);
+    key(NAV_BACK);
+    assert(closes == 2 && !p->job);
+    settle();
+    enter();
+    token = -1;
+    tap(PROXY_TEST);
+    settle();
+    assert(p->result == PROXY_SUCCESS && polls == 1);
+    proxy_close(&m);
+    assert(closes == 2);
+    m.backend = original;
+}
+
 static void check_recovery(void)
 {
     edit(PROXY_PORT, "8888");
@@ -283,6 +334,7 @@ int main(void)
     check_navigation();
     check_fields();
     check_network();
+    check_watch_lifetime();
     check_recovery();
     /* A missing implementation must not inherit simulator results. */
     settings_backend_t missing = settings_default_backend;
