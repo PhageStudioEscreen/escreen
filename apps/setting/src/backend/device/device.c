@@ -665,13 +665,16 @@ static system_result_t system_action(settings_data_t * data, setting_id_t action
 }
 
 const settings_backend_t settings_default_backend = {
-    .load           = load,
-    .stage          = stage,
-    .flush          = flush,
-    .refresh        = refresh,
-    .close          = close_device,
-    .poll           = poll_device,
-    .apps           = &platform_apps_backend,
+    .load    = load,
+    .stage   = stage,
+    .flush   = flush,
+    .refresh = refresh,
+    .close   = close_device,
+    .poll    = poll_device,
+    .apps    = &platform_apps_backend,
+#if !defined(PC_SIM) || !PC_SIM
+    .proxy = &device_proxy_backend,
+#endif
     .prepare_action = prepare_action,
     .system_action  = system_action,
 #ifdef PGS_SETTING_DEVICE_WLAN

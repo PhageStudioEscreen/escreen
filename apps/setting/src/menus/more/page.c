@@ -12,16 +12,22 @@ static const char * summary(const settings_model_t * m, char scratch[SETTINGS_SU
 
 static void resolve(const settings_model_t * m, settings_item_t * item)
 {
+    if(item->target == PAGE_PROXY) item->options[0] = proxy_summary(&m->proxy);
     if(item->target == PAGE_LANGUAGE)
         item->options[0] = m->data.clock.mode ? clock_language(&m->data.clock)
                                               : settings_choice(m, PAGE_LANGUAGE, KEY_LANGUAGE_LOCALE);
 }
 
+/* Keep the established storage (2) and system (3) IDs. */
+static const settings_item_t proxy_option = {.kind = ITEM_LINK, .target = PAGE_PROXY};
+static const uint8_t order[]              = {0, 1, 4, 2, 3};
+
 const settings_page_def_t more_page = {
     .title     = "更多设置",
     .icon      = "general",
-    .list_rows = TILE_COUNT,
+    .list_rows = sizeof(order) / sizeof(order[0]),
+    .order     = order,
     .summary   = summary,
     .resolve   = resolve,
-    .items     = {&about_option, &language_option, &storage_option, &system_option},
+    .items     = {&about_option, &language_option, &storage_option, &system_option, &proxy_option},
 };

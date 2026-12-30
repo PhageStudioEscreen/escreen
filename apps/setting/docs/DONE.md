@@ -17,6 +17,24 @@
 - 536×240 Xvfb/SDL 核对键控、触控、清空与删除、确认焦点、退回、重进、完整 30 秒计时、异常和音效。正常路径采样 32 段短音、1 段保存音；断线、保存失败无保存音，保留后 DNS 失败仍有 1 段保存音。ASan/UBSan 24/24、隔离服务与会话契约 5/5、GCC 静态分析、应用结构与排版通过。独立预览在开发主机回环端口 6139，HTTP 200、WebSocket 101、RFB 握手及 VNC 按键返回已验证；共享浏览器直连被拒，远程工作区需私有转发端口。
 - 模拟实测截图：[USB 总览](usb/usb-normal.png) · [网络详情](usb/details-normal.png) · [地址配置](usb/config-normal.png) · [输入](usb/keyboard.png) · [试用](usb/trial-ip.png) · [测试](usb/checking.png) · [模拟成功](usb/success.png) · [协议确认](usb/mode-warning.png) · [撤销](usb/mode-reverted.png) · [倒计时](usb/powerhalf.png) · [超时恢复](usb/powerrestored.png) · [网段冲突](usb/conflict.png) · [断线](usb/dropped.png) · [保存失败](usb/save-error.png) · [DNS 失败](usb/dns-error.png) · [无数据线草稿](usb/offline-draft.png)。
 
+## 网络代理 · 切回模拟器
+
+- 最新要求为仅运行模拟器。停止所有实机操作，不再请求工作台预览或验收。PC 单应用构建成功；独立数据和 Xvfb 下使用 PGS_SIM_PROXY=http，进入更多设置、代理表单、模拟检测后返回类型选择页。HTTP/HTTPS 和「通过 HTTP 代理访问」显示完整，236 ms 是模拟值。回环 noVNC 页面 HTTP 200，WebSocket 101 并收到 RFB 握手；编辑器内自动打开网页失败。
+- 切换要求前，1.91 仅安装了 setting 0.1.3-dev（512428 字节），原版 0.1.3 保留，未改运行库和信任。暂存 ee37f741f4674114898be23377b1408c，安装 e016f158eaee4323ae239a4183cad92e，启动 9e518358776143ac922b48180da52e16，按原号分别确认 succeeded、installed、running；包内、安装及运行 ELF 一致。实况请求仍 queued，按设备直取帧验证五行列表、网络代理错误提示及键鼠重试、返回焦点和第五项进入。系统服务未包含 Proxy1，总线策略无对应方法，GetProxy 返回 AccessDenied；未更改代理配置、路由或服务，未测实网，未发送验收提示。
+
+## 更多设置 · 系统网络代理（模拟及交叉构建）
+
+- 显示更新：[菜单摘要](proxy/http-more.png)、[表单](proxy/http-form.png)和[类型选择](proxy/03-type.png)统一显示 HTTP/HTTPS，指两类目标网站；代理连接本身仍使用 HTTP，HTTPS 网站经 CONNECT 访问。未修改协议、存储和证书校验。新增摘要断言先复现旧文案，再通过 23/23 无屏测试。536×240 独立模拟器验证键控、点按、只读和焦点切换，无文字遮挡；未上板。
+- 基线 9037e0d，沿用 Egahp、0.1.3-dev、核心依赖 0.1.1。保留已有 WLAN、USB 实况和蓝牙暂停等工作。仅改设置应用及其[原菜单模拟回归](../../../sim/tools/test_setting.c)中的四行假设；未改 SDK、公共客户端、服务、其他应用或签名。未接板、打包部署、发送验收音或提交代码。
+- [页面容量](../src/core/page.h)与四宫格分离，首页仍十类。更多设置保留旧项目 ID（存储 2、系统 3），按 0/1/4/2/3 显示和导航，右侧 171 px 分五行；原四项可通过键盘、点按进入，返回恢复焦点。公共四项组件和 WLAN、USB 菜单不变。
+- [代理页面](../src/menus/more/proxy/)独立管理已确认快照、草稿、测试和任务。只在用户请求时检测，结果按回执而非 HTTP 状态判断，不以保存成功推断联网。物理键盘和屏幕键盘均可编辑，地址最多 253 字节，端口 1–65535，拒绝截断、URL、凭据和非规范数字地址。关闭时提交全零，重新开启沿用已保存的类型与服务器；保存成功提示重新打开应用。失败保留输入，冲突先重读，结果不确定按回读对比，不自动重发。放弃弹窗默认继续编辑。
+- [设备适配](../src/backend/device/proxy.c)链接已有 pgs_settings 的读取、保存、测试、轮询与释放接口。一个活动任务，离页释放；仅在测试或展示结果时订阅链路、地址和路由变化通知，不扫描、选择或改写接口。若通知不可用，不能保证在停留页面时立即识别外部网络切换；重进、编辑、失去前台均使旧结果失效。使用公共校验器，模拟器仅链接校验代码和[模拟后端](../src/backend/mock/proxy.c)，不回退到真实网络。
+- [新测试](../tests/test_proxy.c)覆盖三种协议、253/254 字节、端口边界、无服务、只读、认证、拒绝、证书、DNS、超时、未知错误、检测中切换、离线保存、确认取消及 120 次快速进退。首轮 ASan 发现快速返回更多设置时提前分配摘要请求，改为实际刷新时再请求。最终 ASan/UBSan 23/23，独立服务及会话契约 5/5，相关模型与后端 GCC 静态分析、排版和内容检查通过。
+- 额外用临时私有总线、隔离数据目录和主机版设置服务，注入设备代理适配器运行真实页面模型。三种类型读写、第二写入方导致真实修订冲突、保留草稿并主动重试、关闭保留、取消和重入均通过。没有用模拟 UI 去连接真实代理。仅选择 setting 交叉构建，独立安装树检查通过，ELF32 ARM；符号核对实板链接公共客户端，模拟器无读写/探测客户端。无新增 SDK 接口需求；目标镜像仍须包含配套代理服务及会话、语言运行时支持，单装应用不能提供这些能力。
+- 隔离 536×240 Xvfb/SDL 实测：原菜单、慢读期间退出、键控及触控输入、编辑撤销、测试中离开、保存恢复、异常重试、关闭及退出均已检查。开启按键音的正常流程录得 24 段短音、1 段保存音；失败场景没有保存音。测试成功图的 236 ms 和 403 是固定模拟回执，非实网耗时。实物 WLAN/USB ICS 切换、真实代理、应用重开与重启持久化待上板验证。
+- 复测参数（进程隔离）：PGS_SIM_PROXY=off/http/socks5/mixed；PGS_SIM_PROXY_NETWORK=wlan/usb/both/none；PGS_SIM_PROXY_READ=Slow/ReadOnly/Offline/Unsupported；PGS_SIM_PROXY_TEST=DnsFailed/Timeout/AuthRequired/ProxyDenied/CertificateError 等；PGS_SIM_PROXY_SAVE=WriteFailed/Conflict/CommitUncertain/Unconfirmed（后两项分别模拟读回一致/不一致）。未指定时初始关闭，模拟保存仅在该进程中保留。
+- 实际截图：[五行菜单](proxy/00-more.png) · [关闭](proxy/01-off.png) · [开启](proxy/02-on.png) · [代理类型](proxy/03-type.png) · [地址](proxy/04-address.png) · [端口](proxy/05-port.png) · [检测中](proxy/06-pending.png) · [成功](proxy/07-success.png) · [失败](proxy/08-failure.png) · [放弃确认](proxy/09-discard.png) · [保存失败](proxy/10-write-failed.png) · [只读](proxy/11-readonly.png) · [服务缺失](proxy/12-no-service.png) · [冲突](proxy/13-conflict.png) · [回读确认](proxy/14-uncertain.png) · [超时](proxy/15-timeout.png) · [读取中](proxy/16-loading.png)。
+
 ## 蓝牙暂停与第五阶段 U1 · USB 实况
 
 - 基线 9037e0d，保留在途 WLAN、Egahp、0.1.3-dev、核心 0.1.1。先用无蓝牙后端的实板模型复现无法进入；产品和默认模拟不注册蓝牙后端，保留原有蓝牙隔离测试。首页和页面提示开发中，未停止系统无线服务。

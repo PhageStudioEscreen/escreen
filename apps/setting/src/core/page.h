@@ -16,6 +16,7 @@ typedef enum {
 enum {
     HOME_COLUMNS          = 5,
     TILE_COUNT            = 4,
+    PAGE_ITEM_CAPACITY    = 5,
     CHOICE_LIMIT          = 4,
     SETTINGS_SUMMARY_SIZE = 64,
     HOME_COUNT            = 0
@@ -69,7 +70,9 @@ typedef struct
 typedef struct
 {
     const char *title, *icon;
-    const settings_item_t * items[TILE_COUNT];
+    const settings_item_t * items[PAGE_ITEM_CAPACITY];
+    /* Optional display order of stable item IDs, shared by touch and keys. */
+    const uint8_t * order;
     /* Ordinary pages use the 2x2 grid unless they specify a vertical list. */
     uint8_t list_rows;
     const char * (*summary)(const settings_model_t *, char scratch[SETTINGS_SUMMARY_SIZE]);

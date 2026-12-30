@@ -90,7 +90,22 @@ static void show(void)
     ui_clickable(side, ui_click_key, NAV_BACK);
     ui_icon(side, m->home, 51, BODY_H / 2, RADIO_ICON);
 
-    if(page->list_rows == TILE_COUNT) {
+    if(m->page == PAGE_MORE) {
+        lv_obj_t * panel = ui_box(setting_ui.body, 122, 0, 402, BODY_H, 11, PANEL);
+        lv_obj_set_style_clip_corner(panel, true, 0);
+        for(int i = 0; i < page->list_rows; i++) {
+            int id          = page->order[i];
+            int y           = BODY_H * i / page->list_rows;
+            lv_obj_t * line = ui_box(panel, 0, y, 402, BODY_H * (i + 1) / page->list_rows - y, 0, PANEL);
+            if(id == m->tile)
+                ui_radio_focus(line, 10);
+            else if(i && page->order[i - 1] != m->tile)
+                ui_box(line, 13, 0, 376, 1, 0, 0x303136);
+            ui_clickable(line, ui_click_item, id);
+            ui_text_at(line, settings_item(m, id).label, base_font_16, WHITE, LV_ALIGN_LEFT_MID, 14, 0);
+            value(line, id);
+        }
+    } else if(page->list_rows == TILE_COUNT) {
         ui_pairs_t rows;
         ui_pairs_create(&rows, -1);
         ui_pairs_focus(&rows, m->tile);

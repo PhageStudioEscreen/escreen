@@ -41,6 +41,7 @@ static void check_exit(void)
         lv_label_set_text(setting_ui.status, "结果待确认 · 返回核对或再选 MENU 退出");
         return;
     }
+    proxy_close(m);
     feedback_close();
     pgs_transition_fade_out(PGS_TRANSITION_MS);
     if(m->wifi.backend && m->wifi.backend->close) m->wifi.backend->close(&m->wifi.state);
