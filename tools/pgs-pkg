@@ -91,6 +91,9 @@ def main():
             sub.add_argument("--offline", action="store_true", help="never download missing files")
             sub.add_argument("--expect", help="only accept this exact package SHA-256")
     for sub in mutations:
+        confirm = sub.add_mutually_exclusive_group()
+        confirm.add_argument("--plan", action="store_true", help="preview one digest-pinned install as JSON, without installing")
+        confirm.add_argument("--expect-state", metavar="TOKEN", help="apply the exact --plan confirmation under the package lock (JSON)")
         sub.add_argument("--allow-unofficial", action="store_true", help="accept native code from a non-official source")
         sub.add_argument("--allow-downgrade", action="store_true", help="accept the risk of incompatible user data")
     args = parser.parse_args()
@@ -112,6 +115,10 @@ def main():
     if args.command == "source" and args.action == "developer":
         from pgs_pkg.enrollment import main as enroll_developer
         return enroll_developer(args.root, args.request)
+    # Even an empty token must go to the guarded path, never the legacy installer.
+    if getattr(args, "plan", False) or getattr(args, "expect_state", None) is not None:
+        from pgs_pkg.install_plan import main as confirmed_install
+        return confirmed_install(args)
     client = Client(args.root)
     with client.locked():
         client.run(args)
