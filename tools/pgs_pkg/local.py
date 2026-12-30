@@ -125,13 +125,13 @@ def inspect(client, path, key=None, *, embedded_only=False, verify_only=False):
         name = src["id"]
         info = entry["manifest"]
     require(developer.permitted(src, client.packages, info["id"], lib), "application outside source scope")
-    current = client.packages.installed(info["id"])
+    target = client.packages.install_target(info["id"], info["version"])
     summary = {"id": info["id"], "name": info["name"]["zh-cn"], "file": path.name, "source": name,
-               "sha256": digest, "version": info["version"], "installed": current["version"] if current else None}
+               "sha256": digest, "version": info["version"], "installed": target.active}
+    summary.update(target.backup_fields())
     runtime = None
-    origin = client.packages.origin(info["id"]) if current else {}
-    summary["older"] = bool(current and version(info["version"]) < version(current["version"]))
-    if current and current["version"] == info["version"] and origin.get("source") == name and origin.get("sha256") == digest:
+    summary["older"] = bool(target.version and version(info["version"]) < version(target.version))
+    if target.matches(info["version"], name, digest):
         summary["status"] = "not_newer"
     elif not client.packages.has_runtime(lib):
         asset = lib["asset"]
@@ -174,5 +174,5 @@ def run_local(client, args):
     src = next((s for s in client.sources if s["id"] == source), {"id": source})
     origin = {"source": source, "label": label(src) if not args.key else source, "method": "offline"}
     client.packages.install(entry, path, lib, runtime, origin)
-    print("Installed", summary["id"], summary["version"])
+    print("Saved release backup" if summary.get("backup_only") else "Installed", summary["id"], summary["version"])
     client.after_commit()

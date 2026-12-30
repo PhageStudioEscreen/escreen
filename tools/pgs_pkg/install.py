@@ -9,6 +9,7 @@ import stat
 import tempfile
 import zipfile
 from pathlib import Path
+from typing import NamedTuple
 
 from .formats import (BLOCK, FILE_LIMIT, canonical, check_bundle, check_library, core_key, identifier,
                       load, relative, require, sha256, source_id, stream_hash, version)
@@ -40,13 +41,15 @@ def exchange(left, right):
         raise OSError(ctypes.get_errno(), "atomic package switch failed")
 
 
-def tree_id(folder):
+def tree_id(folder, *, omit_origin=False):
     """Pin even factory versions without origin metadata, including their assets."""
     if not os.path.lexists(folder):
         return ""
     require(folder.is_dir() and not folder.is_symlink(), "unexpected application slot")
     digest = hashlib.sha256()
     for file in sorted(folder.rglob("*")):
+        if omit_origin and file == folder/".pgs-origin.json":
+            continue
         mode = file.lstat().st_mode
         if stat.S_ISDIR(mode):
             continue
@@ -124,6 +127,25 @@ def unpack(archive, asset, dest, *, info=None, soname=None):
         sync_dir(folder)
 
 
+class InstallTarget(NamedTuple):
+    active: str | None
+    version: str | None
+    origin: dict
+    backup_only: bool
+
+    def backup_fields(self):
+        return dict(backup_only=True, backup_current=self.version or "") if self.backup_only else {}
+
+    def matches(self, number, source, digest):
+        return (self.version == number and self.origin.get("source") == source
+                and self.origin.get("sha256") == digest)
+
+
+def release_pin(folder, origin, runtime):
+    """A refreshed release owns its pin, independently of every dev iteration."""
+    return hashlib.sha256(canonical([tree_id(folder, omit_origin=True), origin, runtime])).hexdigest()
+
+
 class Packages:
     def __init__(self, root):
         self.share = root / "usr/lib/pgs"
@@ -174,10 +196,26 @@ class Packages:
         return link
 
     def origin(self, app):
-        path = self.apps / identifier(app) / ".pgs-origin.json"
+        return self.slot_origin(self.apps / identifier(app))
+
+    @staticmethod
+    def slot_origin(slot):
+        path = slot / ".pgs-origin.json"
         if not path.exists():
             return {}
         return load(path, 4096)
+
+    def install_target(self, app, incoming):
+        """Compare a release against the saved release, never the active dev number."""
+        current = self.installed(app)
+        active = current["version"] if current else None
+        if active and active.endswith("-dev") and not incoming.endswith("-dev"):
+            slot = self.original_slot(app)
+            if not slot:
+                return InstallTarget(active, None, {}, True)
+            saved = self.original_record(app, slot, verify=False)
+            return InstallTarget(active, saved["version"], self.slot_origin(slot), True)
+        return InstallTarget(active, active, self.origin(app) if active else {}, False)
 
     def is_system(self, app):
         # The manifest author is untrusted. Factory bundles have no origin;
@@ -231,31 +269,36 @@ class Packages:
         version(info["version"])
         require(info["id"] == identifier(app) and info["package"] == f"com.pgsapp.{app}.service"
                 and not info["version"].endswith("-dev"), "wrong original application")
-        record = slot/".pgs-origin.json"
-        source = source_id(load(record, 4096)["source"]) if record.exists() else "builtin"
+        metadata = self.slot_origin(slot)
+        source = source_id(metadata["source"]) if metadata else "builtin"
+        # The dev slot (and older dev rollback copies) may pin the release
+        # from the start of development. Never rewrite those running bundles.
+        seal = metadata.pop("release_pin", None)
+        require(seal is None or isinstance(seal, str) and len(seal) == 64, "bad release pin")
         result = dict(version=info["version"], source=source)
         if verify:
             check_bundle(slot, info, legacy_id=app)
             core = info["dependencies"]["pgs_core"]
             require(self.has_runtime(core), "missing original runtime")
             result.update(tree=tree_id(slot), runtime=sha256(self.runtime(core)))
-        if slot != self.apps/app:
+            if seal is not None:
+                require(seal == release_pin(slot, metadata, result["runtime"]), "saved release changed")
+        if slot != self.apps/app and seal is None:
             pin = self.origin(app).get("original")
             require(pin is None or isinstance(pin, dict) and all(pin.get(k) == v for k, v in result.items()),
                     "original backup changed")
         return result
 
-    def _activate_release(self, app, original, tmp, candidate=None):
-        """Normalize a protected release before restoring it or installing a release.
+    def _activate_release(self, app, original, tmp):
+        """Normalize a protected release only for an explicit restore.
 
         If interrupted before the exchange the release is still discoverable
         in either .original or .previous, never inside a disposable directory.
         """
         previous = self.apps/(".previous-"+app)
         live = self.apps/app
-        selected = candidate if candidate is not None else previous
         if original == previous:
-            exchange(selected, live)
+            exchange(previous, live)
             return
         discard = tmp/"old-dev"
         require(not previous.is_symlink() and (not previous.exists() or previous.is_dir()), "bad rollback slot")
@@ -264,7 +307,7 @@ class Packages:
         try:
             original.rename(previous)
             sync_dir(self.apps)
-            exchange(selected, live)
+            exchange(previous, live)
         except OSError:
             if not original.exists():
                 previous.rename(original)
@@ -284,6 +327,27 @@ class Packages:
             sync_dir(self.apps)
             sync_dir(self.services)
 
+    def _save_release(self, app, original, new, metadata):
+        """Publish the complete release and pin in one rename; keep live and dev history intact."""
+        target = original or self.apps/(".original-"+app)
+        if original:
+            exchange(new, target)
+        else:
+            require(not os.path.lexists(target), "unexpected backup slot")
+            new.rename(target)
+        try:
+            sync_dir(self.apps)
+            saved = self.original_record(app, target, verify=True)
+            require(saved["version"] == metadata["version"] and saved["source"] == metadata["source"]
+                    and self.slot_origin(target) == metadata, "wrong saved release")
+        except Exception:
+            if original:
+                exchange(new, target)
+            else:
+                target.rename(new)
+            sync_dir(self.apps)
+            raise
+
     def install(self, entry, archive, lib, runtime_archive, origin):
         info = entry["manifest"]
         app = identifier(info["id"])
@@ -294,11 +358,14 @@ class Packages:
         dev = info["version"].endswith("-dev")
         original = self.original_slot(app)
         current = self.installed(app)
+        backup_only = bool(current and current["version"].endswith("-dev") and not dev)
         protect = live if dev and current and not current["version"].endswith("-dev") else original
         if protect:
             saved = self.original_record(app, protect, verify=True)
             if dev:
                 origin = dict(origin, original=saved)
+            elif backup_only:
+                require(saved["version"] != info["version"], "same release version already backed up")
         with tempfile.TemporaryDirectory(dir=self.apps, prefix=".incoming-") as tmp:
             new = Path(tmp) / "bundle"
             new.mkdir()
@@ -308,19 +375,21 @@ class Packages:
             # Never accept a claim of first-party provenance from the ZIP.
             if self.is_system(app):
                 origin = dict(origin, system_app=True)
+            metadata = dict(origin, sha256=entry["asset"]["sha256"], version=info["version"])
+            self.install_runtime(lib, runtime_archive)
+            if backup_only:
+                metadata["release_pin"] = release_pin(new, metadata, sha256(self.runtime(lib)))
             with (new / ".pgs-origin.json").open("x") as fp:
-                json.dump({**origin, "sha256": entry["asset"]["sha256"], "version": info["version"]}, fp)
+                json.dump(metadata, fp)
                 fp.flush()
                 os.fsync(fp.fileno())
             sync_dir(new)
-            self.install_runtime(lib, runtime_archive)
+            if backup_only:
+                self._save_release(app, original, new, metadata)
+                return
             link = self.register(app)
             try:
-                if original and not dev:
-                    # An explicit release upgrade replaces the dev build, not
-                    # the user's release. Keep the latter as normal rollback.
-                    self._activate_release(app, original, Path(tmp), new)
-                elif live.exists():
+                if live.exists():
                     require(not live.is_symlink() and live.is_dir(), "bad installation directory")
                     # Put the candidate in the rollback slot before exchanging it.
                     # After the switch that same slot holds the last running version.

@@ -47,13 +47,13 @@ def inventory(client):
                 if not item:
                     item = legacy(path)
                 name = item["id"]
-                current = client.packages.installed(name)
                 number = version(item["version"])
+                target = client.packages.install_target(name, item["version"])
                 deps[path] = item["runtime"]
-                origin = client.packages.origin(name) if current else {}
-                if current and number == version(current["version"]) and origin.get("sha256", path.stem) == path.stem:
+                current = version(target.version) if target.version else ()
+                if number == current and target.origin.get("sha256", path.stem) == path.stem:
                     category = "installed"
-                elif number < max(latest.get(name, ()), version(current["version"]) if current else ()):
+                elif number < max(latest.get(name, ()), current):
                     category = "old"
                 else:
                     category = "pending"

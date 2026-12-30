@@ -170,14 +170,16 @@ def plan(client, pick):
     builtin = False
     payload = None
     original = original_slot = None
+    backup_only = False
     if kind == "install":
         summary, entry, lib, runtime, path = staged(client, key)
         info = entry["manifest"]
         app, source = info["id"], summary["source"]
+        backup_only = summary.get("backup_only", False)
         need(summary["status"] != "not_newer", "ALREADY_INSTALLED")
         if info["version"].endswith("-dev") or (summary["installed"] or "").endswith("-dev"):
             original_slot, original = original_for(pkg, app, incoming=info["version"].endswith("-dev"))
-        if summary["installed"] == info["version"]:
+        if summary.get("backup_current", summary["installed"]) == info["version"]:
             # staged() has already verified the signature and app scope.
             # Only a trusted developer may iterate under its own dev label.
             need(info["version"].endswith("-dev") and developer.reserved(source)
@@ -248,16 +250,19 @@ def plan(client, pick):
     risks = []
     if source != "official" and not builtin:
         risks.append("unofficial")
-    if before and formats.version(before) > formats.version(info["version"]):
+    compared = summary["backup_current"] if backup_only else before
+    if compared and formats.version(compared) > formats.version(info["version"]):
         risks.append("downgrade")
-    if kind == "install" and previous.exists() and previous != original_slot:
+    if backup_only and original:
+        risks.append("replace_release")
+    elif kind == "install" and not backup_only and previous.exists() and previous != original_slot:
         risks.append("replace_previous")
     if kind == "launch" and payload:
         risks.append("switch_app")
     if kind == "uninstall":
         risks.append("remove_system" if pkg.is_system(app) else "remove_app")
     outgoing = None
-    if current and kind in ("install", "uninstall", "restore", "rollback"):
+    if current and not backup_only and kind in ("install", "uninstall", "restore", "rollback"):
         # Never leave a live process in a displaced or deleted slot.
         executable = "pgs_"+app
         if previous.exists():
@@ -270,7 +275,9 @@ def plan(client, pick):
     result = dict(pick=pick, app=app, name=info["name"]["zh-cn"], version=info["version"], current=before, source=source,
                   publisher=publisher, sha256=sha, core=formats.core_key(core), install_runtime=extra_runtime,
                   required=size, risks=risks)
-    if kind == "install" and info["version"].endswith("-dev"):
+    if backup_only:
+        result.update(backup_only=True, backup_current=compared)
+    elif kind == "install" and info["version"].endswith("-dev"):
         # Explicit null distinguishes a first dev-only install from older
         # firmware that rotates the last release out of its only backup.
         result["original"] = original_summary(original) if original else None
@@ -313,7 +320,7 @@ def execute(root, req):
         try:
             if outgoing:
                 launch.return_to_menu(client.root, outgoing)
-            if kind in ("install", "uninstall", "restore", "rollback") and summary["current"]:
+            if kind in ("install", "uninstall", "restore", "rollback") and summary["current"] and not summary.get("backup_only"):
                 if next(launch.processes(pkg.apps/app/("pgs_"+app)), None):
                     raise launch.ForegroundChanged()
             if kind == "install":
@@ -338,10 +345,18 @@ def execute(root, req):
                 return dict(token=summary["token"], version=summary["version"], verified="removed")
             installed = pkg.installed(app)
             live = pkg.apps / app
-            formats.check_bundle(live, dict(installed, id=app), legacy_id=app)
-            need(installed["version"] == summary["version"] and pkg.has_runtime(installed["dependencies"]["pgs_core"]),
-                 "RESULT_UNKNOWN")
-            actual = pkg.origin(app)["sha256"] if kind == "install" else tree_id(live)
+            if summary.get("backup_only"):
+                slot, saved = original_for(pkg, app)
+                need(installed["version"] == summary["current"] and saved and saved["version"] == summary["version"]
+                     and saved["source"] == summary["source"], "RESULT_UNKNOWN")
+                actual = pkg.slot_origin(slot)["sha256"]
+                verified = "backed_up"
+            else:
+                formats.check_bundle(live, dict(installed, id=app), legacy_id=app)
+                need(installed["version"] == summary["version"] and pkg.has_runtime(installed["dependencies"]["pgs_core"]),
+                     "RESULT_UNKNOWN")
+                actual = pkg.origin(app)["sha256"] if kind == "install" else tree_id(live)
+                verified = {"launch": "running", "restore": "restored"}.get(kind, "installed")
             need(actual == summary["sha256"], "RESULT_UNKNOWN")
             if req.get("consume"):
                 # Only clean up the freshly staged, verified copy. A cache
@@ -352,8 +367,7 @@ def execute(root, req):
                         path.unlink()
                 except OSError:
                     pass
-            verified = {"launch": "running", "restore": "restored"}.get(kind, "installed")
-            return dict(token=summary["token"], version=installed["version"], verified=verified)
+            return dict(token=summary["token"], version=summary["version"], verified=verified)
         except launch.ForegroundChanged as exc:
             raise Refused("PLAN_CHANGED") from exc
         except Exception as exc:
