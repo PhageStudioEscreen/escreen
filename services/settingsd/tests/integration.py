@@ -170,6 +170,28 @@ class Service(unittest.TestCase):
             self.assertIn("Timeout", self.proxy("TestProxy", 0, "127.0.0.1", port))
         self.assertIn("ConnectionFailed", self.proxy("TestProxy", 1, "127.0.0.1", port))
 
+    def test_proxy_session(self):
+        self.start()
+        self.proxy("SetProxy", self.epoch, 0, "true", 1, "proxy.example.org", 7890)
+        self.stop()
+        services = self.root / "dbus-1/services"
+        services.mkdir(parents=True)
+        script = Path(__file__).with_name("proxy_session.py").resolve()
+        for name in ("menu", "mixed", "off"):
+            (services / f"com.pgsapp.{name}.service").write_text(
+                f"[D-BUS Service]\nName=com.pgsapp.{name}\nExec=/usr/bin/python3 -B '{script}' app {name}\n")
+        env = dict(self.env, XDG_DATA_HOME=str(self.root), XDG_DATA_DIRS=str(self.root),
+                   PGS_SESSION_DIR=str(self.root), PGS_SHARE_DIR=str(self.root), ALL_PROXY="http://example.invalid:81")
+        with subprocess.Popen(["dbus-run-session", "--", "/usr/bin/python3", "-B", script,
+                               CLIENT.parent / "session/pgs-session"], cwd=self.root, env=env) as desktop:
+            # A cold desktop can win the race against the background service.
+            until = time.monotonic() + 4
+            while not (self.root / "pid").exists() and time.monotonic() < until:
+                time.sleep(0.01)
+            time.sleep(0.1)
+            self.start()
+            self.assertEqual(desktop.wait(timeout=12), 0)
+
     def panel(self, kind="dcs", readback="cached", auto=False):
         r = self.root
         is_dcs = kind == "dcs"
