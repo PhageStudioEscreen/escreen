@@ -164,10 +164,10 @@ class Service(unittest.TestCase):
                     result = pool.submit(self.proxy, "TestProxy", kind, "127.0.0.1", port)
                     conn, _ = listener.accept()
                     with conn:
-                        self.assertTrue(conn.recv(1024).startswith(b"CONNECT www.python.org:443 "))
+                        self.assertTrue(conn.recv(1024).startswith(b"CONNECT www.google.com:443 "))
                         conn.sendall(b"HTTP/1.1 407 Authentication Required\r\nContent-Length: 0\r\n\r\n")
                     self.assertIn("AuthRequired", result.result())
-            self.assertIn("Timeout", self.proxy("TestProxy", 0, "127.0.0.1", port))
+            self.assertIn("'Timeout', uint32 0, uint32 0", self.proxy("TestProxy", 0, "127.0.0.1", port))
         self.assertIn("ConnectionFailed", self.proxy("TestProxy", 1, "127.0.0.1", port))
 
     def test_proxy_session(self):

@@ -10,7 +10,6 @@ typedef struct
     GSubprocess * process;
     char input[288];
     guint timer;
-    gint64 started;
 } probe_t;
 
 static gint busy;
@@ -37,7 +36,7 @@ static void probed(GObject * source, GAsyncResult * res, gpointer data)
     g_autofree char * output = NULL;
     bool ok                  = g_subprocess_communicate_utf8_finish(G_SUBPROCESS(source), res, &output, NULL, NULL);
     if(!p->timer) {
-        finish(p, "Timeout", (g_get_monotonic_time() - p->started) / 1000, 0);
+        finish(p, "Timeout", 0, 0);
         return;
     }
     g_source_remove(p->timer);
@@ -45,7 +44,7 @@ static void probed(GObject * source, GAsyncResult * res, gpointer data)
     guint elapsed, status;
     if(!ok || !g_subprocess_get_successful(p->process) || !output ||
        sscanf(output, "%31[A-Za-z] %u %u", result, &elapsed, &status) != 3 || status > 599 ||
-       (!strcmp(result, "OK") && status < 100)) {
+       (!strcmp(result, "OK") && (!elapsed || status != 204))) {
         finish(p, "ProbeFailed", 0, 0);
         return;
     }
@@ -70,8 +69,7 @@ static gboolean launch(gpointer data)
         finish(p, "ProbeFailed", 0, 0);
         return G_SOURCE_REMOVE;
     }
-    p->started = g_get_monotonic_time();
-    p->timer   = g_timeout_add(9000, timeout, p);
+    p->timer = g_timeout_add(9000, timeout, p);
     g_subprocess_communicate_utf8_async(p->process, p->input, NULL, probed, p);
     return G_SOURCE_REMOVE;
 }
