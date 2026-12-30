@@ -10,6 +10,8 @@
 /* The picker owns a fixed number of LVGL objects, regardless of how many
  * theme directories exist. Keyboard and pointer actions use the same state. */
 enum { CARD_COUNT = 3, STEP = 256, PITCH = 251, SLIDE_MS = 240 };
+enum { OPEN_MS = 260, CLOSE_MS = 220, RECENTER_MS = 140 };
+enum { SCREEN_W = PREVIEW_WIDTH * 2, SCREEN_H = PREVIEW_HEIGHT * 2, DOCKED = STEP * 7 / 8 };
 enum { CARD_X = 130, CARD_Y = 42, CARD_W = PREVIEW_WIDTH + 8, CARD_H = PREVIEW_HEIGHT + 8 };
 /* Match Settings' chrome and radio-list focus without linking another app. */
 enum {
@@ -22,7 +24,7 @@ enum {
     CURRENT = 0xF3B1C6,
     KEYCAP  = 0x202128
 };
-typedef enum { CLOSED, BROWSE, ASK, SCANNING, MESSAGE, APPLYING } page_t;
+typedef enum { CLOSED, BROWSE, ASK, SCANNING, MESSAGE, APPLYING, CLOSING } page_t;
 typedef struct
 {
     lv_obj_t * box;
@@ -48,10 +50,12 @@ static struct
     const char * warning;
     bool fallback, confirm, rebuild, cancel;
     theme_focus_t focus;
-    unsigned selected, cursor, done, failed, total;
-    int32_t position;
+    unsigned selected, active, cursor, done, failed, total;
+    int32_t position, dock;
     uint32_t saved_at;
     theme_job_t job;
+    lv_obj_t *theme, *backdrop, *guard, *frame, *image;
+    lv_draw_buf_t * snapshot;
     lv_obj_t *root, *counter, *shade, *title, *detail, *progress, *fill;
     button_t desktop, scan, left, right;
     lv_obj_t *ring, *name, *badge, *hint, *nav;
@@ -186,7 +190,8 @@ static void create_carousel(lv_obj_t * root)
 
 static void create_picker(void)
 {
-    lv_obj_t * root = picker.root = box(lv_layer_top(), 0, 0, 536, 240, BG, 0);
+    picker.backdrop = box(lv_layer_top(), 0, 0, SCREEN_W, SCREEN_H, BG, 0);
+    lv_obj_t * root = picker.root = box(picker.backdrop, 0, 0, SCREEN_W, SCREEN_H, BG, 0);
     lv_obj_add_flag(root, LV_OBJ_FLAG_CLICKABLE);
 
     gradient(box(root, 14, 9, 3, 17, AZURE, 0), AZURE, ROSE, LV_GRAD_DIR_VER);
@@ -229,6 +234,14 @@ static void create_picker(void)
     picker.right = button(dialog, 214, 130, 174, 42, "开始扫描");
     lv_obj_set_style_bg_color(picker.left.box, lv_color_hex(KEYCAP), 0);
     lv_obj_set_style_bg_color(picker.right.box, lv_color_hex(KEYCAP), 0);
+
+    /* The touch shield stays full-screen even when the picture shrinks. */
+    picker.guard = box(picker.backdrop, 0, 0, SCREEN_W, SCREEN_H, BG, 0);
+    lv_obj_set_style_bg_opa(picker.guard, LV_OPA_TRANSP, 0);
+    lv_obj_add_flag(picker.guard, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_PRESS_LOCK);
+    picker.frame = box(picker.guard, 0, 0, SCREEN_W, SCREEN_H, BG, 0);
+    lv_obj_set_style_bg_opa(picker.frame, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_clip_corner(picker.frame, true, 0);
 }
 
 static void update_scan_label(void)
@@ -326,7 +339,7 @@ static void settle_cards(void)
     if(picker.position != target_position()) layout_cards(NULL, target_position());
 }
 
-static void slide_cards(void)
+static void slide_cards(uint32_t duration)
 {
     /* Retarget from the displayed position, even on a quick reversal. */
     lv_anim_delete(&picker, layout_cards);
@@ -339,7 +352,7 @@ static void slide_cards(void)
     lv_anim_set_var(&slide, &picker);
     lv_anim_set_exec_cb(&slide, layout_cards);
     lv_anim_set_values(&slide, picker.position, target_position());
-    lv_anim_set_duration(&slide, SLIDE_MS);
+    lv_anim_set_duration(&slide, duration);
     lv_anim_set_path_cb(&slide, lv_anim_path_ease_out);
     if(!lv_anim_start(&slide)) layout_cards(NULL, target_position());
 }
@@ -439,33 +452,143 @@ static void refresh_catalog(void)
     strcpy(target, picker.catalog.count ? picker.catalog.items[picker.selected].path : picker.current);
     theme_catalog_read(&picker.catalog);
     picker.selected = 0;
-    for(unsigned i = 0; i < picker.catalog.count; ++i)
+    picker.active   = picker.catalog.count;
+    for(unsigned i = 0; i < picker.catalog.count; ++i) {
         if(!strcmp(picker.catalog.items[i].path, target)) picker.selected = i;
+        if(!strcmp(picker.catalog.items[i].path, picker.current)) picker.active = i;
+    }
     picker.focus = picker.catalog.count && picker.page == CLOSED ? THEME_CAROUSEL : THEME_SCAN;
     reload_previews();
     browse();
+}
+
+bool theme_picker_transitioning(void)
+{
+    return picker.page == CLOSING || (picker.page != CLOSED && picker.dock < STEP);
+}
+
+/* FFmpeg's BGR0 padding is not alpha. Render just the live theme once into
+ * an opaque buffer, never the picker, and never into the preview cache. */
+static void capture_theme(void)
+{
+    if(picker.image || !picker.theme || picker.active >= picker.catalog.count) return;
+    lv_draw_buf_t * snapshot = lv_snapshot_take(picker.theme, LV_COLOR_FORMAT_XRGB8888);
+    if(!snapshot) return;
+    if(snapshot->header.w != SCREEN_W || snapshot->header.h != SCREEN_H) {
+        lv_draw_buf_destroy(snapshot);
+        return;
+    }
+    picker.image = lv_image_create(picker.frame);
+    if(!picker.image) {
+        lv_draw_buf_destroy(snapshot);
+        return;
+    }
+    picker.snapshot = snapshot;
+    lv_image_set_pivot(picker.image, 0, 0);
+    lv_image_set_src(picker.image, snapshot);
+}
+
+static void dock_theme(void * root, int32_t progress)
+{
+    picker.dock = progress;
+    lv_obj_set_style_opa(root, LV_MIN(LV_OPA_COVER, LV_OPA_COVER * progress / (STEP * 3 / 4)), 0);
+    if(!picker.image) return;
+
+    /* Land at exactly half size before fading into the static preview.
+     * On the way back the live theme takes its place before growing. */
+    int travel = LV_MIN(progress, DOCKED);
+    int scale  = LV_SCALE_NONE - LV_SCALE_NONE * travel / (2 * DOCKED);
+    int width  = SCREEN_W * scale / LV_SCALE_NONE;
+    int height = SCREEN_H * scale / LV_SCALE_NONE;
+    lv_obj_set_pos(picker.frame, (SCREEN_W - width) / 2, (CARD_Y + 4) * travel / DOCKED);
+    lv_obj_set_size(picker.frame, width, height);
+    lv_obj_set_style_radius(picker.frame, 10 * travel / DOCKED, 0);
+    lv_image_set_scale(picker.image, scale);
+    int opacity = LV_MIN(LV_OPA_COVER, LV_OPA_COVER * (STEP - progress) / (STEP - DOCKED));
+    lv_obj_set_style_image_opa(picker.image, opacity, 0);
+    /* Don't show half a scan prompt behind the shrinking picture. */
+    if(!lv_obj_has_flag(picker.shade, LV_OBJ_FLAG_HIDDEN))
+        lv_obj_set_style_opa(picker.shade, LV_OPA_COVER - opacity, 0);
+}
+
+static void transition_finished(lv_anim_t * anim)
+{
+    (void)anim;
+    show(picker.guard, false);
+    if(picker.image) {
+        lv_obj_set_style_opa(picker.shade, LV_OPA_COVER, 0);
+        lv_obj_delete(picker.image);
+        picker.image = NULL;
+        lv_image_cache_drop(picker.snapshot);
+        lv_draw_buf_destroy(picker.snapshot);
+        picker.snapshot = NULL;
+    }
+    if(picker.page != CLOSING) return;
+    lv_anim_delete(&picker, layout_cards);
+    show(picker.backdrop, false);
+    picker.page = CLOSED;
+    free(picker.catalog.items);
+    picker.catalog = (theme_catalog_t){0};
+}
+
+/* Reverse in place. With no active card or snapshot, just fade the menu. */
+static void transition(uint32_t delay)
+{
+    lv_anim_delete(picker.root, dock_theme);
+    bool opening = picker.page != CLOSING;
+    int target   = opening ? STEP : 0;
+    int distance = abs(target - picker.dock);
+    if(distance) {
+        capture_theme();
+        lv_obj_set_style_bg_opa(picker.backdrop, picker.image ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        show(picker.guard, true);
+        lv_anim_t anim;
+        lv_anim_init(&anim);
+        lv_anim_set_var(&anim, picker.root);
+        lv_anim_set_exec_cb(&anim, dock_theme);
+        lv_anim_set_values(&anim, picker.dock, target);
+        lv_anim_set_delay(&anim, delay);
+        lv_anim_set_duration(&anim, LV_MAX(1, (opening ? OPEN_MS : CLOSE_MS) * distance / STEP));
+        lv_anim_set_path_cb(&anim, lv_anim_path_ease_in_out);
+        lv_anim_set_completed_cb(&anim, transition_finished);
+        if(lv_anim_start(&anim)) return;
+    }
+    dock_theme(picker.root, target);
+    transition_finished(NULL);
 }
 
 void theme_picker_open(void)
 {
     if(picker.page != CLOSED) return;
     if(!picker.root) create_picker();
-    show(picker.root, true);
     refresh_catalog();
     if(picker.warning) {
         dialog(MESSAGE, "主题加载失败", picker.warning);
         picker.warning = NULL;
     } else if(picker.catalog.missing && strcmp(picker.seen, picker.catalog.revision))
         ask();
+    show(picker.backdrop, true);
+    transition(0);
 }
 
 static void close_picker(void)
 {
-    lv_anim_delete(&picker, layout_cards);
-    show(picker.root, false);
-    picker.page = CLOSED;
-    free(picker.catalog.items);
-    picker.catalog = (theme_catalog_t){0};
+    /* Cancelling a different candidate must not expand the wrong picture. */
+    uint32_t delay = 0;
+    if(picker.active < picker.catalog.count) {
+        if(picker.selected != picker.active) {
+            picker.selected = picker.active;
+            caption();
+            browse();
+        }
+        if(picker.position != target_position() && picker.dock == STEP) {
+            delay = RECENTER_MS;
+            slide_cards(delay);
+        } else
+            settle_cards();
+    }
+    picker.page = CLOSING;
+    transition(delay);
 }
 
 static void apply(void)
@@ -571,7 +694,7 @@ static void clicked(lv_event_t * event)
             activate(THEME_DESKTOP);
         else if(obj == picker.scan.box)
             activate(THEME_SCAN);
-    } else if(picker.page != CLOSED && picker.page != APPLYING)
+    } else if(picker.page == ASK || picker.page == SCANNING || picker.page == MESSAGE)
         choose(obj == picker.right.box);
 }
 
@@ -580,6 +703,12 @@ void theme_picker_key(uint32_t key)
     switch(picker.page) {
         case CLOSED:
             if(key == LV_KEY_ESC) theme_picker_open();
+            break;
+        case CLOSING:
+            if(key == LV_KEY_ESC) {
+                picker.page = BROWSE;
+                transition(0);
+            }
             break;
         case BROWSE: {
             if(key == LV_KEY_ESC)
@@ -593,7 +722,7 @@ void theme_picker_key(uint32_t key)
                 picker.focus = focus;
                 if(previous != picker.selected) {
                     caption();
-                    slide_cards();
+                    slide_cards(SLIDE_MS);
                 } else
                     settle_cards();
                 browse();
@@ -635,8 +764,9 @@ static void finish_scan(bool storage)
     dialog(MESSAGE, storage ? "无法保存预览" : picker.cancel ? "已取消扫描" : "扫描完成", detail);
 }
 
-void theme_picker_init(const char * current, const char * warning)
+void theme_picker_init(lv_obj_t * theme, const char * current, const char * warning)
 {
+    picker.theme = theme;
     snprintf(picker.current, sizeof(picker.current), "%s", current);
     picker.warning  = warning;
     picker.fallback = warning != NULL;
