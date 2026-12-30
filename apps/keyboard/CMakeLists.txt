@@ -21,6 +21,7 @@ pgs_app_src(
     src/pgs_app_keyboard.c
     src/theme_preview.c
     src/theme_picker.c
+    src/theme_restart.c
     src/keyboard_params.c
     src/keycode_params.c
     src/keycap_colors.c

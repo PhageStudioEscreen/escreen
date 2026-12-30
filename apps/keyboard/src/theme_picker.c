@@ -1,6 +1,7 @@
 #include "theme_picker.h"
 #include "theme_preview.h"
 #include "theme_navigation.h"
+#include "theme_restart.h"
 #include "pgs_app_keyboard.h"
 #include "pgs_transition.h"
 #include <stdlib.h>
@@ -8,7 +9,7 @@
 
 /* The picker owns a fixed number of LVGL objects, regardless of how many
  * theme directories exist. Keyboard and pointer actions use the same state. */
-enum { PREVIOUS, CENTER, NEXT, CARD_COUNT };
+enum { CARD_COUNT = 3, STEP = 256, PITCH = 251, SLIDE_MS = 240 };
 enum { CARD_X = 130, CARD_Y = 42, CARD_W = PREVIEW_WIDTH + 8, CARD_H = PREVIEW_HEIGHT + 8 };
 /* Match Settings' chrome and radio-list focus without linking another app. */
 enum {
@@ -32,15 +33,12 @@ typedef struct
 typedef struct
 {
     lv_obj_t *holder, *image, *placeholder;
-} card_t;
-
-typedef struct
-{
     unsigned index;
-    bool valid;
+    bool bound;
+    int side;
     lv_image_dsc_t picture;
     uint8_t pixels[PREVIEW_WIDTH * PREVIEW_HEIGHT * 4];
-} thumbnail_t;
+} card_t;
 
 static struct
 {
@@ -51,13 +49,14 @@ static struct
     bool fallback, confirm, rebuild, cancel;
     theme_focus_t focus;
     unsigned selected, cursor, done, failed, total;
-    uint32_t exit_at;
+    int32_t position;
+    uint32_t saved_at;
     theme_job_t job;
     lv_obj_t *root, *counter, *shade, *title, *detail, *progress, *fill;
     button_t desktop, scan, left, right;
     lv_obj_t *ring, *name, *badge, *hint, *nav;
+    lv_obj_t *prev_arrow, *next_arrow, *prev_key, *next_key;
     card_t cards[CARD_COUNT];
-    thumbnail_t thumbnails[CARD_COUNT];
 } picker;
 
 static void clicked(lv_event_t * event);
@@ -129,54 +128,50 @@ static void key_click(lv_event_t * event)
     theme_picker_key((uint32_t)(uintptr_t)lv_event_get_user_data(event));
 }
 
-static void keycap(int x, int width, uint32_t key, const char * text, const lv_font_t * font)
+static lv_obj_t * keycap(int x, int width, uint32_t key, const char * text, const lv_font_t * font)
 {
     lv_obj_t * cap = box(picker.root, x, 212, width, 22, KEYCAP, 5);
     label(cap, text, font, 0xE2E5EE);
     lv_obj_add_flag(cap, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_ext_click_area(cap, 3);
     lv_obj_add_event_cb(cap, key_click, LV_EVENT_CLICKED, (void *)(uintptr_t)key);
+    return cap;
+}
+
+static lv_obj_t * arrow(lv_obj_t * root, int x, const char * symbol)
+{
+    lv_obj_t * obj = box(root, x, CARD_Y + CARD_H / 2 - 14, 28, 28, BG, LV_RADIUS_CIRCLE);
+    lv_obj_set_style_bg_opa(obj, LV_OPA_70, 0);
+    label(obj, symbol, &lv_font_montserrat_14, TEXT);
+    return obj;
 }
 
 static void create_carousel(lv_obj_t * root)
 {
     picker.ring = box(root, CARD_X, CARD_Y, CARD_W, CARD_H, AZURE, 14);
     gradient(picker.ring, AZURE, ROSE, LV_GRAD_DIR_HOR);
-    box(picker.ring, 2, 2, CARD_W - 4, CARD_H - 4, BG, 12);
+    lv_obj_set_style_pad_all(picker.ring, 2, 0);
+    box(picker.ring, 0, 0, lv_pct(100), lv_pct(100), BG, 12);
     for(unsigned i = 0; i < CARD_COUNT; ++i) {
         card_t * card = &picker.cards[i];
-        bool center   = i == CENTER;
-        int w         = center ? PREVIEW_WIDTH : PREVIEW_WIDTH * 3 / 4;
-        int h         = center ? PREVIEW_HEIGHT : PREVIEW_HEIGHT * 3 / 4;
-        int x         = center ? CARD_X + 4 : i == PREVIOUS ? CARD_X - 12 - w : CARD_X + CARD_W + 12;
-        card->holder  = box(root, x, CARD_Y + (CARD_H - h) / 2, w, h, PANEL, 10);
+        card->holder  = box(root, 0, 0, PREVIEW_WIDTH, PREVIEW_HEIGHT, PANEL, 10);
         lv_obj_set_style_clip_corner(card->holder, true, 0);
         card->image = lv_image_create(card->holder);
         lv_image_set_pivot(card->image, 0, 0);
-        if(!center) {
-            lv_image_set_scale(card->image, LV_SCALE_NONE * 3 / 4);
-            lv_obj_set_style_image_opa(card->image, LV_OPA_50, 0);
-        }
         card->placeholder = label(card->holder, "暂无预览", base_font_16, MUTED);
-        if(!center) {
-            bool left = i == PREVIOUS;
-            lv_obj_set_width(card->placeholder, 72);
-            lv_label_set_long_mode(card->placeholder, LV_LABEL_LONG_DOT);
-            lv_obj_align(card->placeholder, left ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, left ? -40 : 40, 0);
-            lv_obj_t * arrow = box(card->holder, left ? w - 35 : 7, (h - 28) / 2, 28, 28, BG, LV_RADIUS_CIRCLE);
-            lv_obj_set_style_bg_opa(arrow, LV_OPA_70, 0);
-            label(arrow, left ? LV_SYMBOL_LEFT : LV_SYMBOL_RIGHT, &lv_font_montserrat_14, TEXT);
-        }
-        thumbnail_t * t = &picker.thumbnails[i];
-        t->picture      = (lv_image_dsc_t){.header    = {.magic  = LV_IMAGE_HEADER_MAGIC,
-                                                         .cf     = LV_COLOR_FORMAT_ARGB8888,
-                                                         .w      = PREVIEW_WIDTH,
-                                                         .h      = PREVIEW_HEIGHT,
-                                                         .stride = PREVIEW_WIDTH * 4},
-                                           .data_size = sizeof(t->pixels),
-                                           .data      = t->pixels};
+        lv_label_set_long_mode(card->placeholder, LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_align(card->placeholder, LV_TEXT_ALIGN_CENTER, 0);
+        card->picture = (lv_image_dsc_t){.header    = {.magic  = LV_IMAGE_HEADER_MAGIC,
+                                                       .cf     = LV_COLOR_FORMAT_ARGB8888,
+                                                       .w      = PREVIEW_WIDTH,
+                                                       .h      = PREVIEW_HEIGHT,
+                                                       .stride = PREVIEW_WIDTH * 4},
+                                         .data_size = sizeof(card->pixels),
+                                         .data      = card->pixels};
     }
-    picker.name = label(root, "", base_font_18, TEXT);
+    picker.prev_arrow = arrow(root, CARD_X - 47, LV_SYMBOL_LEFT);
+    picker.next_arrow = arrow(root, CARD_X + CARD_W + 19, LV_SYMBOL_RIGHT);
+    picker.name       = label(root, "", base_font_18, TEXT);
     lv_label_set_long_mode(picker.name, LV_LABEL_LONG_SCROLL_CIRCULAR);
     picker.badge = label(root, "当前", base_font_14, CURRENT);
 
@@ -202,9 +197,9 @@ static void create_picker(void)
     picker.desktop = button(root, 460, 2, 62, 34, "桌面");
     create_carousel(root);
 
-    keycap(14, 29, LV_KEY_LEFT, LV_SYMBOL_LEFT, &lv_font_montserrat_12);
-    keycap(49, 29, LV_KEY_RIGHT, LV_SYMBOL_RIGHT, &lv_font_montserrat_12);
-    picker.nav = label(root, "", base_font_14, MUTED);
+    picker.prev_key = keycap(14, 29, LV_KEY_LEFT, LV_SYMBOL_LEFT, &lv_font_montserrat_12);
+    picker.next_key = keycap(49, 29, LV_KEY_RIGHT, LV_SYMBOL_RIGHT, &lv_font_montserrat_12);
+    picker.nav      = label(root, "", base_font_14, MUTED);
     lv_obj_align(picker.nav, LV_ALIGN_TOP_LEFT, 84, 213);
     keycap(135, 29, LV_KEY_UP, LV_SYMBOL_UP, &lv_font_montserrat_12);
     keycap(170, 29, LV_KEY_DOWN, LV_SYMBOL_DOWN, &lv_font_montserrat_12);
@@ -236,52 +231,122 @@ static void create_picker(void)
     lv_obj_set_style_bg_color(picker.right.box, lv_color_hex(KEYCAP), 0);
 }
 
-/* Keep the three visible PNGs, not one image per catalog entry. With
- * two themes both edges show opposite halves of the same neighboring PNG. */
-static const lv_image_dsc_t * thumbnail(unsigned index, const unsigned visible[CARD_COUNT])
+static void update_scan_label(void)
 {
-    theme_entry_t * entry = &picker.catalog.items[index];
-    if(!entry->cached) return NULL;
-    thumbnail_t * spare = NULL;
-    for(unsigned i = 0; i < CARD_COUNT; ++i) {
-        thumbnail_t * t = &picker.thumbnails[i];
-        if(t->valid && t->index == index) return &t->picture;
-        if(!t->valid || (t->index != visible[PREVIOUS] && t->index != visible[CENTER] && t->index != visible[NEXT]))
-            spare = t;
-    }
-    if(!spare) return NULL;
-    lv_image_cache_drop(&spare->picture);
-    spare->valid = theme_preview_read(entry, spare->pixels);
-    if(!spare->valid) {
-        entry->cached = false;
-        picker.catalog.missing++;
-        return NULL;
-    }
-    spare->index = index;
-    return &spare->picture;
+    if(picker.catalog.missing)
+        lv_label_set_text_fmt(picker.scan.label, "扫描预览 · %u", picker.catalog.missing);
+    else
+        lv_label_set_text(picker.scan.label, picker.catalog.count ? "重新生成预览" : "重新查找");
 }
 
-static void preview(void)
+static bool has_neighbor(bool next)
 {
-    unsigned n                   = picker.catalog.count;
-    unsigned visible[CARD_COUNT] = {theme_neighbor(picker.selected, n, false), picker.selected,
-                                    theme_neighbor(picker.selected, n, true)};
-    for(unsigned i = 0; i < CARD_COUNT; ++i) {
-        card_t * card = &picker.cards[i];
-        bool center   = i == CENTER;
-        show(card->holder, center || n > 1);
-        if(!center && n < 2) continue;
-        unsigned index                 = visible[i];
-        const lv_image_dsc_t * picture = n ? thumbnail(index, visible) : NULL;
-        show(card->image, picture != NULL);
-        show(card->placeholder, picture == NULL);
-        if(picture)
-            lv_image_set_src(card->image, picture);
-        else
-            lv_label_set_text(card->placeholder, !n       ? "未找到主题"
-                                                 : center ? "暂无预览"
-                                                          : picker.catalog.items[index].name);
+    return picker.selected != theme_neighbor(picker.selected, picker.catalog.count, next);
+}
+
+static int32_t target_position(void)
+{
+    return (int32_t)picker.selected * STEP;
+}
+
+/* Consecutive indices always map to distinct slots. Rebind a slot only
+ * after the outgoing card has moved entirely off screen. */
+static void bind_card(card_t * card, unsigned index, int side)
+{
+    theme_entry_t * entry = picker.catalog.count ? &picker.catalog.items[index] : NULL;
+    bool changed          = !card->bound || card->index != index;
+    if(changed) {
+        card->index = index;
+        card->bound = true;
+        if(entry && entry->cached) {
+            lv_image_cache_drop(&card->picture);
+            if(theme_preview_read(entry, card->pixels))
+                lv_image_set_src(card->image, &card->picture);
+            else {
+                entry->cached = false;
+                picker.catalog.missing++;
+                update_scan_label();
+            }
+        }
+        show(card->image, entry && entry->cached);
+        show(card->placeholder, !entry || !entry->cached);
     }
+    bool center = side == 0;
+    if((!entry || !entry->cached) && (changed || card->side != side)) {
+        lv_obj_set_width(card->placeholder, center ? 210 : 72);
+        lv_label_set_text(card->placeholder, !entry ? "未找到主题" : center ? "暂无预览" : entry->name);
+        lv_obj_align(card->placeholder,
+                     center     ? LV_ALIGN_CENTER
+                     : side < 0 ? LV_ALIGN_RIGHT_MID
+                                : LV_ALIGN_LEFT_MID,
+                     center ? 0 : side * 40, 0);
+    }
+    card->side = side;
+}
+
+static void layout_cards(void * unused, int32_t position)
+{
+    (void)unused;
+    picker.position          = position;
+    int anchor               = (position + STEP / 2) / STEP;
+    bool visible[CARD_COUNT] = {false};
+    for(int side = -1; side <= 1; ++side) {
+        int index = anchor + side;
+        if(index < 0 || (unsigned)index >= LV_MAX(1u, picker.catalog.count)) continue;
+        unsigned slot = index % CARD_COUNT;
+        visible[slot] = true;
+        card_t * card = &picker.cards[slot];
+        bind_card(card, index, side);
+        int dx       = index * STEP - position;
+        int distance = LV_MIN(abs(dx), STEP);
+        int scale    = LV_SCALE_NONE - distance * LV_SCALE_NONE / (4 * STEP);
+        int w        = PREVIEW_WIDTH * scale / LV_SCALE_NONE;
+        int h        = PREVIEW_HEIGHT * scale / LV_SCALE_NONE;
+        int x        = CARD_X + (CARD_W - w) / 2 + dx * PITCH / STEP;
+        int y        = CARD_Y + (CARD_H - h) / 2;
+        lv_obj_set_pos(card->holder, x, y);
+        lv_obj_set_size(card->holder, w, h);
+        lv_image_set_scale(card->image, scale);
+        lv_obj_set_style_image_opa(card->image, LV_OPA_COVER - (LV_OPA_COVER - LV_OPA_50) * distance / STEP, 0);
+        if(side == 0) {
+            /* Fade the focus frame out between cards, then back in on arrival. */
+            lv_obj_set_pos(picker.ring, x - 4, y - 4);
+            lv_obj_set_size(picker.ring, w + 8, h + 8);
+            lv_obj_set_style_opa(picker.ring, LV_OPA_COVER * (STEP - 2 * distance) / STEP, 0);
+        }
+    }
+    for(unsigned i = 0; i < CARD_COUNT; ++i) show(picker.cards[i].holder, visible[i]);
+    show(picker.prev_arrow, position == target_position() && has_neighbor(false));
+    show(picker.next_arrow, position == target_position() && has_neighbor(true));
+}
+
+static void settle_cards(void)
+{
+    lv_anim_delete(&picker, layout_cards);
+    if(picker.position != target_position()) layout_cards(NULL, target_position());
+}
+
+static void slide_cards(void)
+{
+    /* Retarget from the displayed position, even on a quick reversal. */
+    lv_anim_delete(&picker, layout_cards);
+    if(picker.position == target_position()) {
+        layout_cards(NULL, target_position());
+        return;
+    }
+    lv_anim_t slide;
+    lv_anim_init(&slide);
+    lv_anim_set_var(&slide, &picker);
+    lv_anim_set_exec_cb(&slide, layout_cards);
+    lv_anim_set_values(&slide, picker.position, target_position());
+    lv_anim_set_duration(&slide, SLIDE_MS);
+    lv_anim_set_path_cb(&slide, lv_anim_path_ease_out);
+    if(!lv_anim_start(&slide)) layout_cards(NULL, target_position());
+}
+
+static void caption(void)
+{
+    unsigned n                  = picker.catalog.count;
     const theme_entry_t * entry = n ? &picker.catalog.items[picker.selected] : NULL;
     bool current                = entry && !strcmp(entry->path, picker.current);
     const char * name           = entry ? entry->name : "请添加主题后重新查找";
@@ -296,8 +361,9 @@ static void preview(void)
 static void reload_previews(void)
 {
     /* Catalog indices and cache contents may have changed after a scan. */
-    for(unsigned i = 0; i < CARD_COUNT; i++) picker.thumbnails[i].valid = false;
-    preview();
+    for(unsigned i = 0; i < CARD_COUNT; i++) picker.cards[i].bound = false;
+    layout_cards(NULL, target_position());
+    caption();
 }
 
 static void browse(void)
@@ -315,12 +381,13 @@ static void browse(void)
     show(picker.ring, focused && n);
     emphasize(picker.scan, picker.focus == THEME_SCAN);
     emphasize(picker.desktop, picker.focus == THEME_DESKTOP);
-    if(picker.catalog.missing)
-        lv_label_set_text_fmt(picker.scan.label, "扫描预览 · %u", picker.catalog.missing);
-    else
-        lv_label_set_text(picker.scan.label, n ? "重新生成预览" : "重新查找");
+    update_scan_label();
+    bool left  = focused ? has_neighbor(false) : picker.focus == THEME_DESKTOP;
+    bool right = focused ? has_neighbor(true) : picker.focus == THEME_SCAN;
+    lv_obj_set_style_opa(picker.prev_key, left ? LV_OPA_COVER : LV_OPA_40, 0);
+    lv_obj_set_style_opa(picker.next_key, right ? LV_OPA_COVER : LV_OPA_40, 0);
     bool same           = n && !strcmp(picker.current, picker.catalog.items[picker.selected].path);
-    const char * action = same && !picker.fallback ? "返回主题" : "应用并退出";
+    const char * action = same && !picker.fallback ? "返回主题" : "切换主题";
     lv_label_set_text(picker.nav, focused ? "主题" : "操作");
     lv_label_set_text(picker.hint, picker.focus == THEME_DESKTOP ? "回到桌面"
                                    : picker.focus == THEME_SCAN  ? (n ? "扫描预览" : "重新查找")
@@ -329,6 +396,7 @@ static void browse(void)
 
 static void dialog(page_t page, const char * title, const char * detail)
 {
+    settle_cards();
     picker.page    = page;
     picker.confirm = false;
     show(picker.shade, true);
@@ -366,6 +434,7 @@ static void ask(void)
 
 static void refresh_catalog(void)
 {
+    lv_anim_delete(&picker, layout_cards);
     char target[PGS_PATH_MAX];
     strcpy(target, picker.catalog.count ? picker.catalog.items[picker.selected].path : picker.current);
     theme_catalog_read(&picker.catalog);
@@ -392,6 +461,7 @@ void theme_picker_open(void)
 
 static void close_picker(void)
 {
+    lv_anim_delete(&picker, layout_cards);
     show(picker.root, false);
     picker.page = CLOSED;
     free(picker.catalog.items);
@@ -419,8 +489,8 @@ static void apply(void)
         dialog(MESSAGE, "保存失败", "请检查存储空间和写入权限。\n当前主题未更改。");
         return;
     }
-    dialog(APPLYING, "已保存主题", "正在返回桌面，重新打开后生效。");
-    picker.exit_at = lv_tick_get();
+    dialog(APPLYING, "已保存主题", "正在重新打开键盘主题…");
+    picker.saved_at = lv_tick_get();
 }
 
 static void choose(bool confirm)
@@ -446,6 +516,7 @@ static void choose(bool confirm)
 static void activate(theme_focus_t action)
 {
     if(action == THEME_DESKTOP) {
+        lv_anim_delete(&picker, layout_cards);
         pgs_transition_fade_out(PGS_TRANSITION_MS);
         pgs_cleanup();
     } else if(action == THEME_SCAN) {
@@ -458,6 +529,7 @@ static void activate(theme_focus_t action)
 static void carousel_input(lv_event_t * event)
 {
     static lv_point_t start;
+    static int32_t pressed_position;
     lv_indev_t * input = lv_indev_active();
     if(picker.page != BROWSE || !picker.catalog.count || !input || lv_indev_get_type(input) != LV_INDEV_TYPE_POINTER)
         return;
@@ -465,7 +537,8 @@ static void carousel_input(lv_event_t * event)
     lv_indev_get_point(input, &point);
     lv_event_code_t code = lv_event_get_code(event);
     if(code == LV_EVENT_PRESSED) {
-        start = point;
+        start            = point;
+        pressed_position = picker.position == target_position() ? picker.position : -1;
         return;
     }
     int dx = point.x - start.x, dy = point.y - start.y;
@@ -478,12 +551,14 @@ static void carousel_input(lv_event_t * event)
         /* A short, incomplete swipe is not a tap on the apply target. */
         if(code != LV_EVENT_CLICKED || abs(dx) > 10 || abs(dy) > 10) return;
         if(start.x >= CARD_X && start.x < CARD_X + CARD_W) {
-            if(point.x >= CARD_X && point.x < CARD_X + CARD_W) apply();
+            if(pressed_position == picker.position && picker.position == target_position() && point.x >= CARD_X &&
+               point.x < CARD_X + CARD_W)
+                apply();
             return;
         }
         next = start.x >= CARD_X + CARD_W;
     }
-    if(picker.catalog.count < 2) return;
+    if(!has_neighbor(next)) return;
     picker.focus = THEME_CAROUSEL;
     theme_picker_key(next ? LV_KEY_RIGHT : LV_KEY_LEFT);
 }
@@ -516,7 +591,11 @@ void theme_picker_key(uint32_t key)
                 theme_focus_t focus = theme_move(picker.focus, &picker.selected, picker.catalog.count, key);
                 if(focus == picker.focus && previous == picker.selected) return;
                 picker.focus = focus;
-                if(previous != picker.selected) preview();
+                if(previous != picker.selected) {
+                    caption();
+                    slide_cards();
+                } else
+                    settle_cards();
                 browse();
             }
             break;
@@ -571,8 +650,9 @@ void theme_picker_init(const char * current, const char * warning)
 bool theme_picker_tick(void)
 {
     if(picker.warning && picker.page == CLOSED) theme_picker_open();
-    if(picker.page == APPLYING && lv_tick_elaps(picker.exit_at) >= 950) {
-        pgs_cleanup_reboot();
+    if(picker.page == APPLYING && lv_tick_elaps(picker.saved_at) >= 400) {
+        if(pgs_get_lvgl_foreground()) theme_restart();
+        dialog(MESSAGE, "主题已保存", "未能自动重启键盘主题。\n请从桌面重新打开。");
     }
     if(picker.page != SCANNING) return picker.page != CLOSED;
     if(!pgs_get_lvgl_foreground() && !picker.cancel) choose(false);

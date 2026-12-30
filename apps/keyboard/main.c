@@ -11,6 +11,7 @@
 #include "pgs_transition.h"
 #include "pgs_app_keyboard.h"
 #include "theme_preview.h"
+#include "theme_restart.h"
 
 #if defined(PC_SIM) && PC_SIM
 #include <SDL.h>
@@ -59,6 +60,9 @@ int main(int argc, char ** argv)
 {
     /* A preview must never register as the foreground application. */
     if(argc == 3 && !strcmp(argv[1], "--theme-preview")) _exit(theme_preview_render(argv[2]));
+#if !defined(PC_SIM) || !PC_SIM
+    if(argc == 2 && !strcmp(argv[1], "--theme-relaunch")) _exit(theme_relaunch_after_exit());
+#endif
     pgs_startup_begin("keyboard");
 #if defined(PC_SIM) && PC_SIM
     SDL_SetEventFilter(filter_repeat, NULL);

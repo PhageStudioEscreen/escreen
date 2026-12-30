@@ -1,5 +1,7 @@
 #include "theme_preview.h"
 #include "theme_navigation.h"
+#include "theme_picker.h"
+#include "pgs_utils.h"
 #include "lvgl/lvgl.h"
 #include <assert.h>
 #include <errno.h>
@@ -12,16 +14,18 @@ static void navigation(void)
 {
     unsigned index      = 0;
     theme_focus_t focus = THEME_CAROUSEL;
+    assert(theme_neighbor(0, 0, true) == 0 && theme_neighbor(0, 0, false) == 0);
     assert(theme_neighbor(0, 1, true) == 0 && theme_neighbor(0, 1, false) == 0);
-    assert(theme_neighbor(0, 2, true) == 1 && theme_neighbor(0, 2, false) == 1);
+    assert(theme_neighbor(0, 2, true) == 1 && theme_neighbor(0, 2, false) == 0);
+    assert(theme_neighbor(1, 2, true) == 1 && theme_neighbor(1, 2, false) == 0);
     for(unsigned count = 1; count <= 6; count++) {
         for(unsigned i = 0; i < count * 2; ++i) {
             focus = theme_move(focus, &index, count, LV_KEY_RIGHT);
-            assert(focus == THEME_CAROUSEL && index == (i + 1) % count);
+            assert(focus == THEME_CAROUSEL && index == LV_MIN(i + 1, count - 1));
         }
         for(unsigned i = 0; i < count * 2; ++i) {
             focus = theme_move(focus, &index, count, LV_KEY_LEFT);
-            assert(focus == THEME_CAROUSEL && index == count - 1 - i % count);
+            assert(focus == THEME_CAROUSEL && index == (i + 1 < count ? count - 2 - i : 0));
         }
     }
     index = 2;
@@ -87,8 +91,58 @@ static void timed_out(const theme_entry_t * entry)
     assert(result == PREVIEW_FAILED && waitpid(worker, NULL, WNOHANG) == -1 && errno == ECHILD);
 }
 
+/* A clean exit is the original regression, not proof of a restart. Only
+ * the fresh executable, after reading back the selection, returns REENTERED. */
+enum { REENTERED = 42 };
+
+static void restart_selection(const theme_entry_t * current, const theme_entry_t * other)
+{
+    pid_t child = fork();
+    assert(child >= 0);
+    if(!child) {
+        alarm(5);
+        assert(!setenv("KEYBOARD_TEST_EXPECT", other->path, 1));
+        assert(lv_display_create(536, 240));
+        base_font_14 = base_font_16 = base_font_18 = base_font_20 = (lv_font_t *)LV_FONT_DEFAULT;
+        theme_picker_init(current->path, NULL);
+        theme_picker_open();
+        theme_picker_key(LV_KEY_LEFT);
+        theme_picker_key(LV_KEY_ENTER);
+        lv_tick_inc(1000);
+        assert(!theme_picker_tick());
+
+        theme_picker_open();
+        theme_picker_key(LV_KEY_RIGHT);
+        lv_tick_inc(80);
+        lv_anim_refr_now();
+        uint16_t moving = lv_anim_count_running();
+        theme_picker_key(LV_KEY_ESC);
+        assert(lv_anim_count_running() < moving);
+        lv_tick_inc(500);
+        lv_anim_refr_now();
+        assert(!theme_picker_tick());
+
+        theme_picker_open();
+        theme_picker_key(LV_KEY_RIGHT);
+        theme_picker_key(LV_KEY_ENTER);
+        theme_picker_key(LV_KEY_ENTER);
+        assert(theme_picker_tick());
+        lv_tick_inc(1000);
+        theme_picker_tick();
+        _exit(1);
+    }
+    int status;
+    assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == REENTERED);
+}
+
 int main(int argc, char ** argv)
 {
+    if(argc == 1 && getenv("KEYBOARD_TEST_EXPECT")) {
+        char path[PGS_PATH_MAX];
+        assert(pgs_paths_init("keyboard"));
+        assert(!strcmp(pgs_load_selection(path), getenv("KEYBOARD_TEST_EXPECT")));
+        return REENTERED;
+    }
     if(argc == 3 && !strcmp(argv[1], "--theme-preview")) _exit(theme_preview_render(argv[2]));
     assert(argc == 3);
     navigation();
@@ -114,6 +168,8 @@ int main(int argc, char ** argv)
     assert(render(b, false) == PREVIEW_OK && theme_preview_read(b, other));
     char * original = pgs_read_config(pgs_paths());
     assert(original);
+    restart_selection(a, b);
+    assert(pgs_write_config(pgs_paths(), original));
     const char * long_name = "一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十末尾";
     char name[256];
     snprintf(name, sizeof(name), "themes/%s多余/config.json", long_name);
