@@ -1,8 +1,17 @@
 # 设置开发证据
 
-## 应用管理 S1–S6 · 隔离联调通过，未装板
+## S7 · 锁内安装确认与两端并发（2026-12-31）
 
-- 基于 98258d1 及工作区已有的 [包管理器](../../../tools/pgs_pkg/deployment.py) 开发。核对时 [PR #24](https://github.com/PhageStudioEscreen/escreen/pull/24) 尚未合并。保留 Egahp、0.1.3-dev、核心依赖 0.1.1，不修改或提交包管理器、其他应用、固件、工作台及发布配置。
+- 本次以 [#24](https://github.com/PhageStudioEscreen/escreen/pull/24) 合入主线后的 `399d370` 为基线。设备端 `8c9a359`、`6d4273d`，Setting `3b80fc4`、`7027281`。S1–S6 为预检接入前的历史证据；以[安装确认接口](../../../docs/development/install-confirmation.md)为准。
+- 复现：临时 lab 签名根，clock 0.9.0-dev，无备份。先确认首次保存 0.1.3，另一端用 deploy 保存 0.1.0；旧命令只带包摘要成功覆盖到 0.1.3。新命令带确认页的 state_token，退出 2、PLAN_CHANGED，保留 0.1.0。没有把重读 inventory 当作锁内原状态约束。
+- [安装后端](../src/backend/common/install_confirm.c)和[控制器](../src/menus/apps/transaction/controller.c)在弹窗前按目标预检。后台从 stdout 读取 JSON，取消或只下载不提交，不能解析旧工具的响应时禁止安装。不覆盖开发版回滚副本。成功要求匹配原令牌、目标和 installed / backed_up 回执，并独立回读；错误或不明不自动重试。
+- 独立 PR 分支：主机工具测试 92 项通过（含单独启用的 2 项模拟测试），ASan/UBSan 无屏 21/21。[临时签名设备根](../tests/test_package_flow.py) 7 组，双路径均在最后一次 inventory 与写入进程之间插入另一端真实 deploy；[控制器](../tests/test_package_ui.py) 25 个情形覆盖老固件、令牌缺失、未知风险、主动取消、同一令牌跨下载、过期拒绝、丢失及矛盾回执、清单不符、不重复提交。变更的 6 个非界面 C 实现通过 GCC -fanalyzer，变更 C/H 通过 clang-format 14。
+- 536×240 独立 Xvfb：触摸与按键选择本地 0.1.3，默认取消；另一进程保存 0.1.0 后点确认，提示“方案已变化，请重新核对”，清单仍为 0.9.0-dev 和 0.1.0。重新选择软件源，先仅下载，再确认替换，回读原版为 0.1.3。另验本地包取消、重新确认 0.1.4、退出重入与保护状态。设备均为临时根，未操作日常 VNC。
+- ARM：单独交叉构建 setting 0.1.3-dev（core 0.1.1），ELF32 ARM EABI5、应用清单、依赖、资源检查通过。主机使用 ARM 暂存树中的设备 CLI 和临时签名 ARM 包复验过期拒绝、离线确认与在用程序字节不变；local、packages、versions 三组回归通过。未在真实键盘上运行，未用官方私钥或真实源，未改固件、信任或用户应用。实板并发、存储断电和在线正式源另验。
+
+## 应用管理 S1–S6 · 原集成工作区历史记录（S7 之前）
+
+- 基于当时集成工作区已有的 [包管理器](../../../tools/pgs_pkg/deployment.py) 开发。核对时 [PR #24](https://github.com/PhageStudioEscreen/escreen/pull/24) 尚未合并。保留 Egahp、0.1.3-dev、核心依赖 0.1.1，不修改或提交包管理器、其他应用、固件、工作台及发布配置。
 - **卸载、恢复与普通回滚**：[设备接口](../src/backend/common/deploy.c) 从 inventory 取已安装项及卸载、恢复候选，list 只补充普通回滚。用确切 ID、版本和来源核对预检，设备核对槽位、内容与精确运行库。默认取消，确认仅消费一次原 token 和有序 risks。只接受匹配的 removed、restored 或回滚的 installed 回执，再回读；清单不完整不能证明卸载。桌面和设置自身不可卸载；受保护的正式版只提供恢复，不删除个人数据或运行库。若切换会终止设置本身，则拒绝在本界面提交。
 - **正式版备份**：[目录与本地包](../src/backend/common/packages.c) 区分 installed、current、backup_only 和 backup_current。两路沿用原包工具的摘要、来源与降级约束，不把下载当成安装。旧工具缺保护标记、冲突或预检变化时不写入。[控制器](../src/menus/apps/transaction/controller.c) 在写前复读，完成后检查活动版本、来源和安装摘要；备份还要检查原活动包未变及 original 的版本和来源。普通 install/upgrade/install-local 没有 deploy 的 backed_up 回执，绝不解析成功文案、自动启动或重发。
 - **交互**：[后台执行器](../src/backend/common/package_run.c) 不在 LVGL 线程等待进程或网络，deploy 输入上限 2048 字节，响应有界。可取消读取、扫描、预检和下载，已经确认的写入不因离页而被终止。保留源管理、完整 64 位指纹独立确认、离线安装和缓存分类。错误分开显示；执行结果不明只重读，不按工作台 journal 处理。
