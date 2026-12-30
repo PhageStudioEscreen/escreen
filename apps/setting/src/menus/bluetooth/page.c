@@ -5,7 +5,7 @@
 static const char * summary(const settings_model_t * m, char scratch[SETTINGS_SUMMARY_SIZE])
 {
     const settings_bt_t * b = &m->bt;
-    if(!b->backend) return "不可用";
+    if(!b->backend) return "开发中";
     if(!b->state.enabled) return "已关闭";
     int count = 0;
     for(int i = 0; i < b->state.count && i < BT_CAPACITY; i++) count += b->state.devices[i].connected;
@@ -24,7 +24,8 @@ static void init(settings_model_t * m)
 static void enter(settings_model_t * m)
 {
     settings_bt_t * b = &m->bt;
-    b->page           = BT_LIST;
+    if(!b->backend) return;
+    b->page  = BT_LIST;
     b->focus = b->return_id = -1;
     b->top                  = 0;
     b->detail_parent        = BT_LIST;

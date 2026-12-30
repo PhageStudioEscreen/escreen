@@ -25,8 +25,11 @@ static void show(void)
     const settings_bt_t * b = &setting_ui.model.bt;
     if(!b->backend) {
         ui_footer(false, true);
-        lv_label_set_text(setting_ui.status, "");
-        ui_center(setting_ui.body, "蓝牙不可用", base_font_18, MUTED, 0, 0);
+        ui_radio_heading("设置  /  蓝牙", "", "蓝牙", MUTED);
+        lv_obj_t * panel = ui_box(setting_ui.body, 122, 0, 402, BODY_H, 12, PANEL);
+        ui_center(panel, "蓝牙功能开发中", base_font_20, WHITE, 0, -15);
+        ui_center(panel, "暂不支持搜索、配对和连接设备", base_font_14, MUTED, 0, 16);
+        return;
     } else if(b->state.flow.count)
         bt_progress_show();
     else if(b->page == BT_LOCAL)
