@@ -43,7 +43,7 @@ if (job && pgs_proxy_poll(job, &event)) {
 
 | 结果 | 含义和处理 |
 | --- | --- |
-| OK | 读写成功，或测试已验证 TLS 并收到目标站 HTTP 响应。401/403/404 也表示链路可达，不代表业务登录成功。 |
+| OK | 读写成功，或本次测速在同一条可信 TLS 连接上两次收到 HTTP 204。不代表业务登录成功。 |
 | InvalidChange | 地址、端口或类型无效，或测试了关闭状态。 |
 | Conflict | 配置或服务代次变化。重读并保留草稿，不能自动覆盖。 |
 | ReadOnly / AccessDenied | 存储只读或调用无权限。 |
@@ -54,11 +54,13 @@ if (job && pgs_proxy_poll(job, &event)) {
 | NetworkUnavailable / DnsFailed | 无网络路径 / 代理主机名解析失败。 |
 | Timeout / ConnectionFailed | 超时 / 未连上代理端口。检查地址、端口及服务是否开放。 |
 | AuthRequired / ProxyDenied | 需要身份认证或不接受无认证连接 / 代理明确拒绝。 |
-| ProtocolError / TargetUnavailable | 端口协议不匹配或响应异常 / 未能通过代理访问测试站。 |
+| ProtocolError / TargetUnavailable | 端口协议不匹配或响应异常 / 无法复用连接、测试站不可达或未返回预期的 204。 |
 | CertificateError / ClockOrValidity / TlsError | 证书链或主机名错误 / 系统时间或证书有效期异常 / TLS 协商失败。 |
 
-测试只在用户请求时向 `www.python.org:443` 发起不带凭据的 HTTPS HEAD，不跟随重定向。
-耗时是整次请求的单调时钟测量，不是 Ping；超时显示“超时”，不要显示为正常延迟。
+测试只在用户请求时，通过所选代理向 `https://www.google.com/generate_204` 发出两次不带凭据的 HEAD，不跟随重定向。
+参考 [Mihomo 统一延迟](https://github.com/MetaCubeX/mihomo/blob/Meta/adapter/adapter.go)：首次请求预热，在同一条已验证 TLS 连接上用单调时钟计算第二次请求到响应头的时间（最低 1 ms），不含建连和 TLS 握手。不是 Ping，也不是按钮等待总时间。
+两次都要求 204；不复用失败的首轮结果、不重连或改为直连。单次套接字超时 5 秒，服务总期限 9 秒。
+只在 `OK` 时显示延迟；`Timeout` 显示“超时”，其他失败按错误码提示。
 仅判断这个目标的链路，不推断其他站点、账号、地区或业务可用性。
 
 ## 系统实现与部署
@@ -95,13 +97,13 @@ ctest --test-dir "$tmp" --output-on-failure
 
 2026-12-30：私有总线覆盖读写、禁用保留、会话冷启动和切换、过期提交、权限、写入故障、
 格式保护、认证拒绝、超时和并发；[隔离传输测试](../../services/settingsd/tests/test_proxy_transport.py)
-覆盖 TLS、代理端解析、HTTP 403、本机例外和失败不重试直连。
+覆盖 TLS、代理端解析、两次 204 的计时边界、连接关闭、次轮超时、异常状态、本机例外和失败不重试直连。
 ARM 交叉构建服务和客户端；使用 Buildroot 安装钩子临时暂存并编译 Python 模块，
 QEMU 中的目标 Python 3.11、curl 和探测器经临时测试端口访问可信站点，三种配置均返回 HTTP 200，
 SOCKS5 下 Python 与 curl 均拒绝主机名不匹配的证书。Mixed 按 HTTP 路径验证，并非真实双协议服务器验收。
 以上为隔离环境验证，不代表实板或实际业务验收。
 
-### 2026-12-30 · EScreen 1.91 实板更新
+### 2026-12-30 · EScreen 1.91 实板更新（首次部署，原测速目标）
 
 旧版系统（3aaceb9c-dirty、Linux 6.1.99）已有带代理入口的设置开发版，但无 Proxy1 和系统 CA。
 从设备一致性快照制作专用 rootfs，加入当前 ARM 服务、启动脚本、D-Bus 权限、Python 适配、curl 和 118 个公共根。
@@ -114,3 +116,10 @@ WLAN 联网后 ntpd 自动校时；GetProxy 返回关闭且可写，桌面获得
 经仅在回环监听的临时测试端口，HTTP、SOCKS5、Mixed（HTTP 路径）到 www.python.org 均返回 200，
 HTTP 407 返回 AuthRequired，测试前后配置一致。curl 直连 auth.openai.com 的证书校验通过，HTTP 403 不代表业务登录。
 未修改用户代理、应用、配对和签名信任。尚未验证用户实际代理、应用登录、USB ICS 切换、断电重启或完整固件发布。
+
+### 2026-12-30 · Google 统一延迟
+
+1.91 实板使用已保存的 Mixed 配置，原探测总耗时 1064、1228 ms。切换目标和口径后，
+临时运行的第二次请求分别为 239、366、247 ms（两次请求加握手共 1365、1296、946 ms）。
+只替换探测模块后，系统总线 TestProxy 实测 214 ms、HTTP 204，保存的代理配置未变。
+不同站点和计时口径不能用于推断链路提速。新目标下 HTTP、SOCKS5 的独立实网端口仍待验证。

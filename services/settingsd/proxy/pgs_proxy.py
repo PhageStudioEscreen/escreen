@@ -7,7 +7,8 @@ import ssl
 import sys
 import time
 
-TARGET = "www.python.org"
+TARGET = "www.google.com"
+SOCKET_TIMEOUT = 5
 
 
 class ProxyError(OSError):
@@ -109,10 +110,33 @@ def _connect_http(sock):
             raise ProxyError("TargetUnavailable" if response.status in (502, 503, 504) else "ProxyDenied")
 
 
+def _measure(tls):
+    """Warm up once, then time only the second HEAD on this verified TLS socket."""
+    request = f"HEAD /generate_204 HTTP/1.1\r\nHost: {TARGET}\r\n\r\n".encode("ascii")
+
+    def head():
+        tls.sendall(request)
+        with http.client.HTTPResponse(tls, method="HEAD") as response:
+            response.begin()
+            return response.status, response.will_close
+
+    status, closing = head()
+    if status != 204:
+        return "TargetUnavailable", 0, status
+    if closing:
+        return "TargetUnavailable", 0, 0
+    start = time.monotonic_ns()
+    status, _ = head()
+    elapsed = (time.monotonic_ns() - start) // 1_000_000
+    if status != 204:
+        return "TargetUnavailable", 0, status
+    return "OK", max(1, elapsed), status
+
+
 def probe(kind, endpoint):
     stage = "connect"
     try:
-        with socket.create_connection(endpoint, timeout=5) as sock:
+        with socket.create_connection(endpoint, timeout=SOCKET_TIMEOUT) as sock:
             stage = "tunnel"
             if kind == 1:
                 _socks5(sock, (TARGET, 443))
@@ -121,26 +145,23 @@ def probe(kind, endpoint):
             stage = "tls"
             with ssl.create_default_context().wrap_socket(sock, server_hostname=TARGET) as tls:
                 stage = "https"
-                tls.sendall(f"HEAD / HTTP/1.1\r\nHost: {TARGET}\r\nConnection: close\r\n\r\n".encode("ascii"))
-                with http.client.HTTPResponse(tls, method="HEAD") as response:
-                    response.begin()
-                    return "OK", response.status
+                return _measure(tls)
     except ProxyError as exc:
-        return str(exc), 0
+        return str(exc), 0, 0
     except socket.gaierror:
-        return "DnsFailed", 0
+        return "DnsFailed", 0, 0
     except TimeoutError:
-        return "Timeout", 0
+        return "Timeout", 0, 0
     except ssl.SSLCertVerificationError as exc:
-        return ("ClockOrValidity" if exc.verify_code in (9, 10) else "CertificateError"), 0
+        return ("ClockOrValidity" if exc.verify_code in (9, 10) else "CertificateError"), 0, 0
     except ssl.SSLError:
-        return "TlsError", 0
+        return "TlsError", 0, 0
     except (http.client.HTTPException, OSError) as exc:
         if stage == "connect":
             if getattr(exc, "errno", None) in (errno.ENETDOWN, errno.ENETUNREACH, errno.EHOSTUNREACH):
-                return "NetworkUnavailable", 0
-            return "ConnectionFailed", 0
-        return ("ProtocolError" if stage == "tunnel" else "TargetUnavailable"), 0
+                return "NetworkUnavailable", 0, 0
+            return "ConnectionFailed", 0, 0
+        return ("ProtocolError" if stage == "tunnel" else "TargetUnavailable"), 0, 0
 
 
 if __name__ == "__main__":
@@ -148,6 +169,4 @@ if __name__ == "__main__":
     import signal
     signal.alarm(10)
     protocol, host, port = sys.stdin.readline(512).split()
-    start = time.monotonic()
-    result, status = probe(int(protocol), (host, int(port)))
-    print(result, int((time.monotonic() - start) * 1000), status)
+    print(*probe(int(protocol), (host, int(port))))
