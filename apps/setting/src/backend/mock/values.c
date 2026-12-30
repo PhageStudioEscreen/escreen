@@ -359,6 +359,7 @@ static bool poll_mock(settings_data_t * data, uint32_t elapsed)
 
 const settings_backend_t settings_default_backend = {
     .apps  = &platform_apps_backend,
+    .proxy = &mock_proxy_backend,
     .load  = load,
     .write = write_value,
     .wifi  = &mock_wifi_backend,

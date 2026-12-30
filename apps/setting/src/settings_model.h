@@ -2,6 +2,7 @@
 
 #include "core/page.h"
 #include "menus/more/language/clock.h"
+#include "menus/more/proxy/proxy.h"
 #include "core/mic_config.h"
 #include "menus/wlan/wlan.h"
 #include "menus/bluetooth/bluetooth.h"
@@ -29,6 +30,7 @@ struct settings_model
     settings_system_t system;
     settings_audio_t sound, microphone;
     clock_page_t clock;
+    settings_proxy_t proxy;
     mic_filter_t mic_filter;
     bool battery_internal;
     settings_apps_t apps;

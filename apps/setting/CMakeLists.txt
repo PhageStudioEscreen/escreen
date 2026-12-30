@@ -32,6 +32,15 @@ file(GLOB_RECURSE setting_pages CONFIGURE_DEPENDS
     "src/menus/page.c" "src/menus/controller.c")
 set(setting_model src/settings_model.c src/core/catalog.c src/core/ipv4.c ${setting_pages})
 
+# The simulator shares just the canonical validator; it never links a bus client.
+if(PGS_SETTING_TESTS_ONLY OR backend STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/src/backend/mock")
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(PROXY_GIO REQUIRED IMPORTED_TARGET gio-2.0)
+    add_library(setting_proxy_validation STATIC ../../modules/settings_client/proxy_wire.c)
+    target_include_directories(setting_proxy_validation PUBLIC ../../modules/settings_client)
+    target_link_libraries(setting_proxy_validation PRIVATE PkgConfig::PROXY_GIO)
+endif()
+
 if(PGS_SETTING_TESTS_ONLY AND NOT DEFINED PGS_CONFIG_INCLUDED)
     enable_testing()
     add_compile_definitions(PGS_SETTING_TESTS_ONLY=1)
@@ -55,6 +64,7 @@ if(PGS_SETTING_TESTS_ONLY AND NOT DEFINED PGS_CONFIG_INCLUDED)
     target_link_libraries(test_setting_usb_info PRIVATE PkgConfig::GLIB)
     add_executable(test_setting_usb_control tests/test_usb_control.c ${setting_model} ${setting_provider})
     target_compile_definitions(test_setting_usb_control PRIVATE PC_SIM=1)
+    add_executable(test_setting_proxy tests/test_proxy.c ${setting_model} ${setting_provider})
     add_executable(test_setting_clock tests/test_clock.c src/backend/device/clock_info.c
         ${setting_model} ${setting_provider})
     target_link_libraries(test_setting_clock PRIVATE PkgConfig::GLIB)
@@ -77,12 +87,13 @@ if(PGS_SETTING_TESTS_ONLY AND NOT DEFINED PGS_CONFIG_INCLUDED)
     # Intentionally link a second implementation, without any mock objects.
     add_executable(test_setting_backend ../../sim/tools/test_setting_backend.c ${setting_model})
     foreach(test IN ITEMS test_setting test_setting_wlan test_setting_system test_setting_bluetooth test_setting_usb
-                          test_setting_backend test_setting_usb_info test_setting_usb_control test_setting_clock test_setting_capture test_setting_feedback
+                          test_setting_backend test_setting_usb_info test_setting_usb_control test_setting_proxy test_setting_clock test_setting_capture test_setting_feedback
                           test_setting_playback test_setting_audio test_setting_microphone test_setting_battery
                           test_uart_hid test_setting_apps test_pgs_paths)
         if(NOT test STREQUAL "test_setting_backend")
             target_link_libraries(${test} PRIVATE setting_test_support m pthread)
         endif()
+        target_link_libraries(${test} PRIVATE setting_proxy_validation)
         target_include_directories(${test} PRIVATE src)
         target_compile_options(${test} PRIVATE -std=gnu99 -Wall -Wextra -Werror -UNDEBUG)
         add_test(NAME ${test} COMMAND ${test})
@@ -100,7 +111,10 @@ if(STAGING_DIR AND NOT PC_SIM)
     # must never invoke the development machine's power commands.
     target_compile_definitions(pgs_setting PRIVATE PGS_SETTING_DEVICE_POWER=1)
 endif()
-pgs_app_inc(src)
+pgs_app_inc(src ../../modules/settings_client)
+if(TARGET setting_proxy_validation)
+    target_link_libraries(pgs_setting setting_proxy_validation)
+endif()
 pgs_app_src(main.c src/menus/audio/feedback/samples.c src/menus/audio/feedback/player.c src/menus/audio/feedback/stream.c
     src/pgs_app_setting.c src/core/mic_config.c src/core/battery_config.c
     ${setting_model} ${setting_provider} ${setting_views})

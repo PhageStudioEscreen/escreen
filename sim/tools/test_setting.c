@@ -78,9 +78,10 @@ static void check_more(void)
     settings_init(&m);
     select_category(PAGE_MORE);
     key(NAV_ENTER);
-    const settings_page_t targets[] = {PAGE_ABOUT, PAGE_LANGUAGE, PAGE_STORAGE, PAGE_SYSTEM};
-    for(int row = 0; row < TILE_COUNT; row++) {
-        assert(m.tile == row && settings_item(&m, row).target == targets[row]);
+    const settings_page_t targets[] = {PAGE_ABOUT, PAGE_LANGUAGE, PAGE_PROXY, PAGE_STORAGE, PAGE_SYSTEM};
+    assert(settings_pages[PAGE_MORE]->list_rows == 5 && TILE_COUNT == 4);
+    for(int row = 0; row < 5; row++) {
+        assert(settings_item(&m, m.tile).target == targets[row]);
         key(NAV_DOWN);
     }
     assert(!m.tile);

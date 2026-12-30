@@ -72,7 +72,7 @@ static const char * choice_label(const settings_item_t * item, unsigned value)
 const char * settings_choice(const settings_model_t * m, settings_page_t page, setting_id_t key)
 {
     unsigned value = settings_number(m, key);
-    for(int i = 0; i < TILE_COUNT; i++) {
+    for(int i = 0; i < PAGE_ITEM_CAPACITY; i++) {
         const settings_item_t * item = settings_pages[page]->items[i];
         if(item && item->key == key) return choice_label(item, value);
     }
@@ -97,7 +97,7 @@ static const settings_controller_t * page_controller(const settings_model_t * m)
 settings_item_t settings_item(const settings_model_t * m, int index)
 {
     const settings_page_def_t * page = settings_pages[m->page];
-    if(!page || index < 0 || index >= TILE_COUNT) return (settings_item_t){0};
+    if(!page || index < 0 || index >= (page->list_rows ? page->list_rows : TILE_COUNT)) return (settings_item_t){0};
     const settings_controller_t * controller = page_controller(m);
     if(controller && controller->item) return controller->item(m, index);
     if(!page->items[index]) return (settings_item_t){0};
@@ -163,7 +163,7 @@ bool settings_select(settings_model_t * m, int index)
         return controller->select(m, index);
     } else {
         const settings_page_def_t * page = settings_pages[m->page];
-        if(index >= TILE_COUNT || !page->items[index] || (page->list_rows && index >= page->list_rows)) return false;
+        if(index >= (page->list_rows ? page->list_rows : TILE_COUNT) || !page->items[index]) return false;
         if(index != m->tile) m->editing = false;
         m->tile = index;
     }
@@ -247,6 +247,7 @@ bool settings_tick(settings_model_t * m, uint32_t elapsed_ms)
                   (m->data.info_changed &&
                    (m->data.info_watched || (m->page == PAGE_HOME && settings_home[m->home] == PAGE_MORE)));
     }
+    if(m->page == PAGE_MORE) changed |= proxy_tick(m, elapsed_ms);
     if(controller && controller->tick) return controller->tick(m, elapsed_ms) || (changed && m->backend->stage);
     return changed || wifi_changed;
 }
@@ -254,7 +255,9 @@ bool settings_tick(settings_model_t * m, uint32_t elapsed_ms)
 static void open_page(settings_model_t * m, settings_page_t page)
 {
     if(!supported(m, page)) return;
+    if(m->page == PAGE_MORE) proxy_close(m);
     m->page = page;
+    if(page == PAGE_MORE) proxy_read(m);
     m->tile = 0;
     if(page == PAGE_MORE || page == PAGE_STORAGE || page == PAGE_ABOUT) m->data.request_info = true;
     if((page == PAGE_MORE || page == PAGE_STORAGE) && m->backend->read_partitions)
@@ -265,6 +268,7 @@ static void open_page(settings_model_t * m, settings_page_t page)
 
 static void leave_page(settings_model_t * m)
 {
+    if(m->page == PAGE_MORE || m->page == PAGE_PROXY) proxy_close(m);
     settings_flush(m);
     settings_page_t category = settings_home[m->home];
     if(m->page == category)
@@ -272,6 +276,7 @@ static void leave_page(settings_model_t * m)
     else {
         m->page = category;
         m->tile = m->parent_tile;
+        if(category == PAGE_MORE) proxy_read(m);
     }
 }
 
@@ -294,7 +299,14 @@ static bool handle_input(settings_model_t * m, settings_key_t key)
     if(m->editing) {
         edit_input(m, key);
     } else if(rows && (key == NAV_UP || key == NAV_DOWN || key == NAV_LEFT || key == NAV_RIGHT)) {
-        *cursor = settings_cycle(*cursor, rows, key == NAV_UP || key == NAV_LEFT ? -1 : 1);
+        const uint8_t * order = settings_pages[m->page]->order;
+        int row               = *cursor;
+        if(order) {
+            row = 0;
+            while(row < rows && order[row] != *cursor) row++;
+        }
+        row     = settings_cycle(row, rows, key == NAV_UP || key == NAV_LEFT ? -1 : 1);
+        *cursor = order ? order[row] : row;
     } else if(key == NAV_UP || key == NAV_DOWN) {
         int columns = home ? HOME_COLUMNS : 2;
         *cursor += *cursor < columns ? columns : -columns;
@@ -343,6 +355,13 @@ static navigation_t navigation(const settings_model_t * m)
             n.subpanel                 = a->pcm_detail || a->diagnostics;
             break;
         }
+        case PAGE_PROXY:
+            n.tile     = m->proxy.draft.enabled;
+            n.panel    = m->proxy.panel;
+            n.focus    = m->proxy.focus;
+            n.action   = m->proxy.choice;
+            n.subpanel = m->proxy.confirm;
+            break;
         case PAGE_LANGUAGE:
             n.panel  = m->clock.detail;
             n.action = m->clock.twelve;
