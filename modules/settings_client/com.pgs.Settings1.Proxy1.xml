@@ -1,0 +1,40 @@
+<node name="/com/pgs/Settings1/Proxy">
+  <interface name="com.pgs.Settings1.Proxy1">
+    <method name="GetProxy">
+      <arg direction="out" name="epoch" type="s"/>
+      <arg direction="out" name="revision" type="u"/>
+      <arg direction="out" name="enabled" type="b"/>
+      <arg direction="out" name="protocol" type="u"/>
+      <arg direction="out" name="host" type="s"/>
+      <arg direction="out" name="port" type="u"/>
+      <arg direction="out" name="writable" type="b"/>
+    </method>
+    <method name="SetProxy">
+      <arg direction="in" name="expected_epoch" type="s"/>
+      <arg direction="in" name="expected_revision" type="u"/>
+      <arg direction="in" name="enable" type="b"/>
+      <arg direction="in" name="new_protocol" type="u"/>
+      <arg direction="in" name="new_host" type="s"/>
+      <arg direction="in" name="new_port" type="u"/>
+      <arg direction="out" name="epoch" type="s"/>
+      <arg direction="out" name="revision" type="u"/>
+      <arg direction="out" name="enabled" type="b"/>
+      <arg direction="out" name="protocol" type="u"/>
+      <arg direction="out" name="host" type="s"/>
+      <arg direction="out" name="port" type="u"/>
+      <arg direction="out" name="writable" type="b"/>
+    </method>
+    <method name="TestProxy">
+      <arg direction="in" name="protocol" type="u"/>
+      <arg direction="in" name="host" type="s"/>
+      <arg direction="in" name="port" type="u"/>
+      <arg direction="out" name="result" type="s"/>
+      <arg direction="out" name="elapsed_ms" type="u"/>
+      <arg direction="out" name="http_status" type="u"/>
+    </method>
+    <signal name="Changed">
+      <arg name="epoch" type="s"/>
+      <arg name="revision" type="u"/>
+    </signal>
+  </interface>
+</node>
