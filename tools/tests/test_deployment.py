@@ -230,6 +230,38 @@ class Deployment(unittest.TestCase):
                 self.plan(pick)
         self.assertEqual(deployment.tree_id(self.apps), before)
 
+    @unittest.skipUnless(hasattr(os, "fork"), "requires a separate Linux writer")
+    def test_release_process_exit_at_publish_boundaries(self):
+        # Exit the isolated writer without cleanup. Reopen through fresh clients,
+        # rather than trusting its in-memory plan or simulating a normal exception.
+        self.apply(self.plan(self.package("1.0.0")))
+        for version in ("2.0.0-dev", "2.0.1-dev"):
+            self.apply(self.plan(self.package(version)))
+        live, previous = self.apps/"clock", self.apps/".previous-clock"
+        before = deployment.tree_id(live), deployment.tree_id(previous)
+        pending = self.plan(self.package("1.1.0"))
+        swap = deployment.install.exchange
+        for after, expected in ((False, "1.0.0"), (True, "1.1.0")):
+            pid = os.fork()
+            if not pid:
+                def stop(left, right):
+                    if after:
+                        swap(left, right)
+                    os._exit(71)
+                try:
+                    with patch.object(deployment.install, "exchange", stop):
+                        self.apply(pending)
+                finally:
+                    os._exit(72)
+            self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), 71)
+            self.assertEqual((deployment.tree_id(live), deployment.tree_id(previous)), before)
+            self.assertEqual(self.plan("rollback:clock")["version"], "2.0.0-dev")
+            self.assertEqual(self.plan("restore:clock")["version"], expected)
+        with self.assertRaisesRegex(deployment.Refused, "ALREADY_INSTALLED"):
+            self.apply(pending)
+        self.assertEqual(self.apply(self.plan("restore:clock"))["verified"], "restored")
+        self.assertEqual(self.plan("rollback:clock")["version"], "2.0.1-dev")
+
     def test_failure_promoting_original_keeps_live_and_backup(self):
         self.apply(self.plan(self.package("1.0.0")))
         self.apply(self.plan(self.package("1.0.0-dev")))
