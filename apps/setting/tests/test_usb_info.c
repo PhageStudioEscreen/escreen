@@ -144,7 +144,7 @@ int main(void)
     settings_input(&m, NAV_SCAN);
     settings_input(&m, NAV_ENTER);
     settings_tick(&m, 5000);
-    assert(!m.bt.backend && !m.bt.state.flow.count);
+    assert(!m.bt.backend && !m.bt.state.context && !m.bt.state.flow.count);
     assert(settings_input(&m, NAV_BACK) && m.page == PAGE_HOME && settings_home[m.home] == PAGE_BT);
     check_observer();
     open_category(PAGE_USB);

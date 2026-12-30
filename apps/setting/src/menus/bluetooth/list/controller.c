@@ -25,6 +25,12 @@ static void follow_focus(settings_bt_t * b)
     if(b->top < 0 || b->focus == BT_REFRESH) b->top = 0;
 }
 
+static bool uncommon(const bt_snapshot_t * s, int id)
+{
+    bt_type_t type = s->devices[id].type;
+    return bt_priority(type) == BT_UNCOMMON && !(type == BT_OTHER && s->named[id]);
+}
+
 static void add_device(settings_bt_t * b, int id, int group, int first)
 {
     const bt_device_t * d = &b->state.devices[id];
@@ -43,11 +49,12 @@ static int first_item(const settings_bt_t * b)
 {
     for(int i = 0; i < b->count; i++)
         if(b->rows[i].id != BT_EMPTY) return b->rows[i].id;
-    return b->state.flow.op == BT_SCANNING ? BT_POWER : BT_REFRESH;
+    return b->state.status == BT_INTERACTIVE && b->state.flow.op == BT_SCANNING ? BT_POWER : BT_REFRESH;
 }
 
 void bt_rebuild(settings_bt_t * b)
 {
+    bool was_empty = !b->device_count;
     b->count = b->device_count = b->uncommon = 0;
     if(!b->state.enabled) {
         if(b->focus != BT_SETTINGS) b->focus = BT_POWER;
@@ -56,12 +63,16 @@ void bt_rebuild(settings_bt_t * b)
         b->top       = 0;
         return;
     }
+    /* Discovery replaces the refresh button with a spinner. Keep Enter
+     * safe while empty, then follow the first actual result, not a switch. */
+    if(b->state.status == BT_READY && (was_empty || b->state.flow.op == BT_SCANNING) && b->focus == BT_REFRESH)
+        b->focus = -1;
     /* Keep paired devices accessible even if offline or of an uncommon type. */
     int total = b->state.count < BT_CAPACITY ? b->state.count : BT_CAPACITY;
     if(b->page == BT_UNCOMMON_LIST) {
         for(int i = 0; i < total; i++) {
             const bt_device_t * d = &b->state.devices[i];
-            if(group_of(d) == BT_NEARBY && bt_priority(d->type) == BT_UNCOMMON) add_device(b, i, BT_NEARBY, 0);
+            if(group_of(d) == BT_NEARBY && uncommon(&b->state, i)) add_device(b, i, BT_NEARBY, 0);
         }
         b->uncommon = b->device_count = b->count;
         if(b->focus != BT_REFRESH && row_of(b, b->focus) < 0) b->focus = b->count ? b->rows[0].id : BT_REFRESH;
@@ -74,7 +85,7 @@ void bt_rebuild(settings_bt_t * b)
             const bt_device_t * d = &b->state.devices[i];
             if(group_of(d) != g) continue;
             b->device_count++;
-            if(g == BT_NEARBY && bt_priority(d->type) == BT_UNCOMMON)
+            if(g == BT_NEARBY && uncommon(&b->state, i))
                 b->uncommon++;
             else
                 add_device(b, i, g, start);
@@ -83,6 +94,10 @@ void bt_rebuild(settings_bt_t * b)
         if(start == b->count) b->rows[b->count++] = (bt_row_t){BT_EMPTY, g};
     }
     if((b->focus < BT_CAPACITY || b->focus == BT_MORE) && row_of(b, b->focus) < 0) b->focus = first_item(b);
+    /* An address-only advertisement often arrives first. Don't let its
+     * synthetic "more" row scroll the first named device off screen. */
+    if(b->follow_first && b->focus == BT_MORE) b->focus = first_item(b);
+    if(bt_valid_id(&b->state, b->focus)) b->follow_first = false;
     follow_focus(b);
 }
 
@@ -125,7 +140,7 @@ bool bt_list_input(settings_bt_t * b, settings_key_t key)
     int focus     = b->focus;
     bool left     = focus == BT_POWER || focus == BT_SETTINGS;
     bool scanning = b->state.flow.op == BT_SCANNING;
-    if(key == NAV_BACK && scanning) {
+    if(scanning && (key == NAV_BACK || (b->state.status == BT_READY && focus == BT_REFRESH && key == NAV_ENTER))) {
         b->backend->cancel(&b->state);
         return true;
     }
@@ -137,7 +152,7 @@ bool bt_list_input(settings_bt_t * b, settings_key_t key)
     }
     if(key == NAV_BACK) return false;
     if(key == NAV_SCAN || (focus == BT_REFRESH && key == NAV_ENTER)) {
-        if(b->state.enabled && !scanning) {
+        if(b->state.enabled && (!scanning || b->state.status == BT_READY)) {
             b->backend->start(&b->state, BT_SCANNING, -1);
             if(focus == BT_REFRESH && b->count) b->focus = first_item(b);
         }
@@ -165,7 +180,10 @@ bool bt_list_input(settings_bt_t * b, settings_key_t key)
         b->focus = -1;
         bt_rebuild(b);
     } else {
-        if(scanning && focus != BT_SETTINGS) b->backend->cancel(&b->state);
+        /* Stopping BlueZ on detail entry invalidates RSSI and can remove
+         * a temporary device before the user has a chance to pair. */
+        bool stop = b->state.status == BT_READY ? left : focus != BT_SETTINGS;
+        if(scanning && stop) b->backend->cancel(&b->state);
         if(focus == BT_POWER) {
             b->backend->power(&b->state, !b->state.enabled);
             bt_rebuild(b);

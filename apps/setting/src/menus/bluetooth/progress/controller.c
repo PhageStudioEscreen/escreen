@@ -4,11 +4,24 @@
 void bt_progress_input(settings_bt_t * b, settings_key_t key)
 {
     const bt_flow_t * f = &b->state.flow;
+    if(f->committed) return;
+    if(f->waiting && f->prompt != BT_NO_PROMPT) {
+        if(key == NAV_BACK || (key == NAV_ENTER && f->prompt >= BT_MATCH_CODE && !b->accept))
+            b->backend->cancel(&b->state);
+        else if(f->prompt >= BT_MATCH_CODE) {
+            if(key == NAV_LEFT || key == NAV_RIGHT) b->accept = key == NAV_RIGHT;
+            if(key == NAV_ENTER && b->accept && b->backend->confirm) {
+                b->backend->confirm(&b->state);
+                b->accept = false;
+            }
+        }
+        return;
+    }
     if(key == NAV_BACK) {
         b->backend->cancel(&b->state);
     } else if(key == NAV_ENTER && f->waiting && bt_valid_id(&b->state, f->id) &&
               (b->state.simulated || b->state.devices[f->id].pairing == BT_COMPARE)) {
-        b->backend->confirm(&b->state);
+        if(b->backend->confirm) b->backend->confirm(&b->state);
         b->resumed = true;
     } else if(key == NAV_ENTER && f->failed) {
         int id            = f->id;

@@ -1,6 +1,7 @@
 #include "backend/bluetooth_backend.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* Deliberately interleave the device classes. Sorting and folding belong
@@ -60,6 +61,24 @@ static void init(bt_snapshot_t * s)
         .name = "EScreen 191", .enabled = true, .simulated = true, .audio_output = BT_SYSTEM_AUDIO, .count = COUNT};
     for(int i = 0; i < s->count; i++) s->devices[i] = catalog[i].device;
     publish_scan(s);
+#ifndef PGS_SETTING_TESTS_ONLY
+    /* Preview the board's read-only peer details without accessing a PC bus. */
+    const char * mode = getenv("PGS_SIM_BT");
+    if(mode && (!strcmp(mode, "ready") || !strcmp(mode, "delayed"))) {
+        s->status               = BT_READY;
+        s->binding              = 1;
+        s->background           = true;
+        s->discoverable_timeout = 180;
+        for(int i = 0; i < s->count; i++) {
+            s->token[i] = i + 1;
+            if(!strcmp(mode, "delayed")) s->devices[i].visible = s->devices[i].connected = s->devices[i].paired = false;
+            if(s->devices[i].connected && s->devices[i].type == BT_KEYBOARD)
+                s->devices[i].transport = "HID · 已识别键盘";
+        }
+    } else if(mode && !strcmp(mode, "waiting")) {
+        *s = (bt_snapshot_t){.status = BT_SERVICE_DOWN, .simulated = true, .audio_output = BT_SYSTEM_AUDIO};
+    }
+#endif
 }
 
 static void cancel(bt_snapshot_t * s)
@@ -74,15 +93,22 @@ static void set_stage(bt_snapshot_t * s)
     bt_flow_t * f = &s->flow;
     f->elapsed_ms = 0;
     if(f->step == f->count) {
+        f->committed   = false;
         f->duration_ms = 950;
         return;
     }
     bt_step_t stage = f->steps[f->step];
     f->duration_ms  = duration[stage];
+    f->committed    = s->status == BT_READY && stage == BT_REMOVE;
     if(stage == BT_AUTH && s->devices[f->id].pairing != BT_JUST_WORKS) {
         f->waiting     = true;
         f->code        = (387214 + f->id * 13753 + s->scan_generation * 139) % 1000000;
         f->duration_ms = 30000;
+        if(s->status == BT_READY) {
+            f->prompt    = s->devices[f->id].pairing == BT_PASSKEY ? BT_DISPLAY_CODE : BT_MATCH_CODE;
+            f->challenge = 1;
+            snprintf(f->pin, sizeof(f->pin), "%06u", f->code);
+        }
     }
 }
 
@@ -98,7 +124,8 @@ static void start(bt_snapshot_t * s, bt_operation_t op, int id)
         if(!bt_valid_id(s, id)) return;
         const bt_device_t * d = &s->devices[id];
         if(op == BT_PAIR || op == BT_CONNECT) {
-            if(!d->visible || d->connected || d->pairing == BT_BROADCAST_ONLY || d->paired != (op == BT_CONNECT))
+            if((!d->visible && !(s->status == BT_READY && d->paired)) || d->connected ||
+               d->pairing == BT_BROADCAST_ONLY || d->paired != (op == BT_CONNECT))
                 return;
         } else if(op == BT_FORGET) {
             if(!d->paired) return;
@@ -125,6 +152,7 @@ static void confirm(bt_snapshot_t * s)
     bt_flow_t * f = &s->flow;
     if(!f->waiting) return;
     f->waiting = false;
+    f->prompt  = BT_NO_PROMPT;
     f->step++;
     set_stage(s);
 }
@@ -149,6 +177,12 @@ static bool rename_local(bt_snapshot_t * s, const char * name)
     if(!name || !*name || strlen(name) > BT_NAME_MAX) return false;
     snprintf(s->name, sizeof(s->name), "%s", name);
     return true;
+}
+
+static void reconnect(bt_snapshot_t * s, int id, bool enable)
+{
+    if(s->status != BT_READY || !s->enabled || !bt_valid_id(s, id) || !s->devices[id].paired) return;
+    s->devices[id].retry = !enable ? BT_RETRY_OFF : s->devices[id].connected ? BT_RETRY_ON : BT_RETRY_WAIT;
 }
 
 static void set_audio_output(bt_snapshot_t * s, int id)
@@ -178,11 +212,24 @@ static void finish(bt_snapshot_t * s)
          * connections preserve both a selected device and an explicit opt-out. */
         bool first   = bt_is_audio(d) && first_audio(s) == BT_SYSTEM_AUDIO;
         d->connected = d->paired = true;
-        if(first) set_audio_output(s, f->id);
+        if(d->retry != BT_RETRY_OFF) d->retry = BT_RETRY_ON;
+        if(s->status == BT_READY && d->type == BT_KEYBOARD)
+            d->transport = "HID · 已识别键盘";
+        else if(s->status == BT_READY && d->type == BT_MOUSE)
+            d->transport = "HID · 已识别鼠标";
+        else if(s->status == BT_READY && bt_is_audio(d))
+            d->transport = "A2DP · SBC";
+        else if(first)
+            set_audio_output(s, f->id);
     } else {
         d->connected = false;
+        if(s->status == BT_READY) d->transport = NULL;
         if(s->audio_output == f->id) set_audio_output(s, first_audio(s));
-        if(f->op == BT_FORGET) d->paired = false;
+        if(f->op == BT_FORGET) {
+            d->paired = false;
+            d->retry  = BT_RETRY_OFF;
+        } else if(d->retry != BT_RETRY_OFF)
+            d->retry = BT_RETRY_PAUSED;
     }
 }
 
@@ -194,6 +241,20 @@ static bool poll(bt_snapshot_t * s, uint32_t ms)
        (!bt_valid_id(s, f->id) || ((f->op == BT_PAIR || f->op == BT_CONNECT) && !s->devices[f->id].visible))) {
         cancel(s);
         return true;
+    }
+    /* In the hardware preview, a saved peripheral can return with a later
+     * scan. Don't trigger a pairing dialog or select a media output. */
+    if(s->status == BT_READY && s->enabled && f->op == BT_IDLE) {
+        for(int i = 0; i < s->count; i++) {
+            bt_device_t * d = &s->devices[i];
+            if(d->retry != BT_RETRY_WAIT || !d->paired || !d->visible || d->connected) continue;
+            d->retry     = BT_RETRY_ON;
+            d->connected = true;
+            if(d->type == BT_KEYBOARD) d->transport = "HID · 已识别键盘";
+            if(d->type == BT_MOUSE) d->transport = "HID · 已识别鼠标";
+            if(bt_is_audio(d)) d->transport = "A2DP · SBC";
+            changed = true;
+        }
     }
     while(f->duration_ms) {
         uint32_t left = f->duration_ms - f->elapsed_ms;
@@ -232,6 +293,7 @@ const bt_backend_t mock_bluetooth_backend = {.init             = init,
                                              .discoverable     = discoverable,
                                              .rename           = rename_local,
                                              .set_audio_output = set_audio_output,
+                                             .reconnect        = reconnect,
                                              .start            = start,
                                              .confirm          = confirm,
                                              .cancel           = cancel,

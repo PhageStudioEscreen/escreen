@@ -6,7 +6,7 @@ enum { BT_ACTIVE, BT_SAVED, BT_NEARBY, BT_GROUPS };
 /* IDs below BT_CAPACITY always refer to devices, never to row positions. */
 enum { BT_POWER = BT_CAPACITY, BT_SETTINGS, BT_NAME, BT_DISCOVERABLE, BT_REFRESH, BT_MORE, BT_EMPTY };
 enum { BT_LIST, BT_UNCOMMON_LIST, BT_DETAIL, BT_LOCAL, BT_EDIT_NAME };
-enum { BT_PRIMARY, BT_AUDIO, BT_UNPAIR };
+enum { BT_PRIMARY, BT_AUDIO, BT_UNPAIR, BT_RECONNECT, BT_CONFIRM_FORGET };
 enum { BT_VISIBLE_ROWS = 5, BT_UNCOMMON = 4 };
 
 typedef struct
@@ -19,7 +19,9 @@ typedef struct
     const bt_backend_t * backend;
     bt_snapshot_t state;
     int page, detail_parent, focus, return_id, action;
-    bool confirm, resumed;
+    bool confirm, resumed, scan_on_ready, accept, follow_first;
+    uint32_t forgotten_ms;
+    char name_draft[BT_NAME_MAX + 1];
     bt_row_t rows[BT_CAPACITY + BT_GROUPS + 1];
     int count, top, uncommon, device_count;
 } settings_bt_t;
@@ -29,6 +31,7 @@ static inline bool bt_is_list(const settings_bt_t * b)
     return b->page == BT_LIST || b->page == BT_UNCOMMON_LIST;
 }
 
+const char * bt_status_text(bt_status_t status);
 void bt_rebuild(settings_bt_t * b);
 bool bt_list_input(settings_bt_t * b, settings_key_t key);
 bool bt_list_select(settings_bt_t * b, int index);

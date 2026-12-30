@@ -108,7 +108,7 @@ static void no_microphone(void)
     lv_obj_set_style_opa(icon, LV_OPA_50, 0);
     lv_obj_t * panel = ui_box(setting_ui.body, 122, 0, 402, BODY_H, 14, PANEL);
     ui_center(panel, "暂无可用麦克风", base_font_18, WHITE, 0, -13);
-    ui_center(panel, setting_ui.model.bt.backend ? "可在蓝牙设置中连接麦克风或耳麦" : "请连接麦克风后重试",
+    ui_center(panel, setting_ui.model.bt.backend ? "可在蓝牙设置中连接麦克风或带麦耳机" : "请连接麦克风后重试",
               base_font_14, MUTED, 0, 14);
 }
 

@@ -225,6 +225,12 @@ bool settings_tick(settings_model_t * m, uint32_t elapsed_ms)
     bool wifi_home = m->page == PAGE_HOME && settings_home[m->home] == PAGE_WLAN &&
                      m->wifi.state.observation.status != WLAN_INTERACTIVE;
     bool wifi_changed = false;
+    /* Start the observer even when the Bluetooth tile isn't selected.
+     * Only the selected tile should be repainted by its publications. */
+    if(m->page != PAGE_BT && m->bt.state.status == BT_PROBING && !m->bt.state.context)
+        bt_poll(&m->bt, elapsed_ms);
+    else if(m->page == PAGE_HOME && settings_home[m->home] == PAGE_BT && m->bt.state.status != BT_INTERACTIVE)
+        changed |= bt_poll(&m->bt, elapsed_ms);
     if(m->page != PAGE_WLAN && (m->wifi.state.poll_pending || wifi_home))
         wifi_changed = settings_wifi_tick(&m->wifi, elapsed_ms) && wifi_home;
     const settings_controller_t * controller = page_controller(m);

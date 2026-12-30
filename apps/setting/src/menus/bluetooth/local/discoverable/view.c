@@ -1,4 +1,5 @@
 #include "menus/bluetooth/view.h"
+#include <stdio.h>
 
 void bt_discovery_show(void)
 {
@@ -12,6 +13,15 @@ void bt_discovery_show(void)
     const char * hint = !b->state.enabled       ? "开启蓝牙后可设置"
                         : b->state.discoverable ? "附近设备可以发现本机"
                                                 : "附近设备无法发现本机";
+    char timeout[80];
+    if(b->state.status == BT_READY && b->state.enabled && !b->state.discoverable) {
+        unsigned seconds = b->state.discoverable_timeout;
+        if(seconds) {
+            snprintf(timeout, sizeof(timeout), "开启后 %u 秒内可被发现", seconds);
+            hint = timeout;
+        } else
+            hint = "未配置安全的可发现时限";
+    }
     ui_text_at(btn, "可被发现", base_font_18, WHITE, LV_ALIGN_LEFT_MID, 18, -13);
     ui_text_at(btn, hint, base_font_14, MUTED, LV_ALIGN_LEFT_MID, 18, 14);
     ui_radio_switch(btn, b->state.discoverable, 26, 155, 0);

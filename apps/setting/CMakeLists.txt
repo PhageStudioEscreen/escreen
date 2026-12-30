@@ -47,6 +47,13 @@ if(PGS_SETTING_TESTS_ONLY AND NOT DEFINED PGS_CONFIG_INCLUDED)
     add_compile_definitions(PGS_SETTING_TESTS_ONLY=1)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(GLIB REQUIRED IMPORTED_TARGET glib-2.0)
+    pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0)
+    add_executable(test_setting_bluez tests/test_bluez.c src/backend/device/bluetooth.c
+        src/backend/device/bluez.c src/backend/device/bluez_pair.c src/backend/device/bluez_profile.c
+        src/backend/device/bluez_retry.c src/backend/device/bluez_input.c
+        src/backend/device/radio_client.c ${setting_model})
+    target_compile_definitions(test_setting_bluez PRIVATE PGS_BT_FIXTURE=1)
+    target_link_libraries(test_setting_bluez PRIVATE PkgConfig::GIO)
     add_executable(test_setting_wlan tests/test_wlan.c src/backend/device/wlan.c
         src/backend/device/wlan_results.c src/backend/device/wlan_station.c
         src/backend/device/wlan_param.c tests/wlan_link_fixture.c ${setting_model})
@@ -108,10 +115,8 @@ if(PGS_SETTING_TESTS_ONLY AND NOT DEFINED PGS_CONFIG_INCLUDED)
     # Intentionally link a second implementation, without any mock objects.
     add_executable(test_setting_backend ../../sim/tools/test_setting_backend.c ${setting_model})
     target_link_libraries(test_setting_backend PRIVATE pthread)
-    foreach(test IN ITEMS test_setting test_setting_wlan test_setting_system test_setting_bluetooth test_setting_usb
-                          test_setting_backend test_setting_usb_info test_setting_usb_control test_setting_proxy test_setting_clock test_setting_capture test_setting_feedback
-                          test_setting_playback test_setting_audio test_setting_microphone test_setting_battery
-                          test_uart_hid test_setting_apps test_pgs_paths)
+    foreach(test IN ITEMS test_setting test_setting_bluez test_setting_wlan test_setting_system test_setting_bluetooth test_setting_usb
+                          test_setting_backend test_setting_usb_info test_setting_usb_control test_setting_proxy test_setting_clock test_setting_capture test_setting_feedback test_setting_playback test_setting_audio test_setting_microphone test_setting_battery test_uart_hid test_setting_apps test_pgs_paths)
         if(NOT test STREQUAL "test_setting_backend")
             target_link_libraries(${test} PRIVATE setting_test_support m pthread)
         endif()
@@ -120,6 +125,12 @@ if(PGS_SETTING_TESTS_ONLY AND NOT DEFINED PGS_CONFIG_INCLUDED)
         target_compile_options(${test} PRIVATE -std=gnu99 -Wall -Wextra -Werror -UNDEBUG)
         add_test(NAME ${test} COMMAND ${test})
     endforeach()
+    add_test(NAME test_setting_bluez_audio COMMAND test_setting_bluez --audio)
+    add_test(NAME test_setting_bluez_rockchip COMMAND test_setting_bluez --rockchip)
+    add_test(NAME test_setting_bluez_retry COMMAND test_setting_bluez --retry)
+    add_test(NAME test_setting_bluez_retry_rockchip COMMAND test_setting_bluez --retry-rockchip)
+    set_tests_properties(test_setting_bluez test_setting_bluez_audio test_setting_bluez_rockchip test_setting_bluez_retry test_setting_bluez_retry_rockchip
+        PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../..")
     set_tests_properties(test_setting_bluetooth test_setting_audio test_setting_microphone PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
     set_tests_properties(test_setting_apps test_setting_battery test_setting_system test_setting_clock test_setting_usb_control test_pgs_paths
         PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../..")

@@ -59,12 +59,14 @@ void bt_name_show(void)
     lv_obj_center(edit);
     lv_obj_set_style_pad_top(edit, 9, 0);
     lv_textarea_set_max_length(edit, BT_NAME_MAX + 1);
-    lv_textarea_set_text(edit, s->name);
+    const char * draft = setting_ui.model.bt.name_draft;
+    lv_textarea_set_text(edit, *draft ? draft : s->name);
     setting_ui.replace_text = true;
     lv_obj_add_event_cb(edit, field_event, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(edit, field_event, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_t * btn = ui_box(setting_ui.body, 122, 134, 402, 37, 9, 0x202128);
     ui_center(btn, "保存", base_font_16, WHITE, 0, 0);
     ui_clickable(btn, ui_click_key, NAV_ENTER);
-    feedback(false);
+    feedback(s->failure != NULL);
+    if(s->pending) lv_obj_add_state(edit, LV_STATE_DISABLED);
 }
