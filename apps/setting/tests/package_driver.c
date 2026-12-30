@@ -74,7 +74,7 @@ static void install(void)
 {
     /* "-" is an ordinary install. Empty is the first backup, otherwise the old release. */
     bool backup       = strcmp(previous, "-") != 0;
-    bool catalog_path = mode("catalog") || mode("stale-offer") || mode("download");
+    bool catalog_path = mode("catalog") || mode("stale-offer") || mode("race-source") || mode("download");
     if(catalog_path) {
         assert(run(PKG_REFRESH) > 0);
         load();
@@ -103,6 +103,7 @@ static void install(void)
         assert(offer && !strcmp(offer->version, target) && !offer->current && !offer->unsafe);
         assert(offer->backup_only == backup && !strcmp(offer->backup_current, backup ? previous : ""));
         assert(!offer->older && offer->update == (backup && *previous));
+        assert(run(PKG_INSTALL_PLAN) > 0);
         assert(run(PKG_INVENTORY) > 0 && run(PKG_DOWNLOAD) > 0);
         if(mode("download")) return;
         if(mode("stale-offer")) {
@@ -111,9 +112,19 @@ static void install(void)
             assert(!backend->start(&catalog, PKG_INSTALL, 0) && catalog.error == PKG_ERR_CHANGED);
             return;
         }
-    }
+    } else
+        assert(run(PKG_LOCAL_PLAN) > 0);
+    assert(strlen(catalog.plan.token) == 64 && catalog.plan.backup_only == backup);
     assert(run(PKG_INVENTORY) > 0);
-    assert(run(catalog_path ? PKG_INSTALL : PKG_LOCAL_INSTALL) > 0);
+    package_job_t job = catalog_path ? PKG_INSTALL : PKG_LOCAL_INSTALL;
+    if(mode("race-local") || mode("race-source")) {
+        interleave();
+        assert(run(job) < 0 && catalog.error == PKG_ERR_CHANGED);
+        assert(!*catalog.plan.token && !backend->start(&catalog, job, 0));
+        return;
+    }
+    assert(run(job) > 0);
+    assert(!*catalog.plan.token && !backend->start(&catalog, job, 0));
     readback(backup ? "0.9.0-dev" : target, "lab", backup);
 }
 
@@ -188,8 +199,9 @@ int main(int argc, char ** argv)
     target   = argv[3];
     previous = argv[4];
     load();
-    if(mode("local") || mode("catalog") || mode("stale-offer") || mode("download") || mode("downgrade") ||
-       mode("invalid") || mode("no-lib") || mode("conflict"))
+    if(mode("race-local") || mode("race-source") || mode("local") || mode("catalog") || mode("stale-offer") ||
+       mode("race-source") || mode("download") || mode("downgrade") || mode("invalid") || mode("no-lib") ||
+       mode("conflict"))
         install();
     else
         deploy();

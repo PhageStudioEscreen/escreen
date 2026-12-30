@@ -9,6 +9,8 @@ typedef enum {
     PKG_REFRESH,
     PKG_TOGGLE,
     PKG_DOWNLOAD,
+    PKG_INSTALL_PLAN,
+    PKG_LOCAL_PLAN,
     PKG_INSTALL,
     PKG_INVENTORY,
     PKG_LIST,
@@ -39,6 +41,7 @@ typedef enum {
     PKG_ERR_NETWORK,
     PKG_ERR_TIMEOUT,
     PKG_ERR_SIGNATURE,
+    PKG_ERR_UNTRUSTED,
     PKG_ERR_CATALOG,
     PKG_ERR_IO
 } package_error_t;
@@ -49,6 +52,8 @@ typedef struct
     app_action_t action;
     char id[101], pick[128], token[65], current[33], version[33], source[65], digest[65], accept[512];
     bool exit_app, system, unofficial, downgrade;
+    bool backup_only, replace_previous, install_runtime;
+    char backup_current[33], backup_source[65], active_source[65];
 } package_plan_t;
 
 typedef enum { LOCAL_INVALID, LOCAL_READY, LOCAL_OLD, LOCAL_MISSING_LIB } local_status_t;

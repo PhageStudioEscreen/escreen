@@ -179,21 +179,24 @@ static const char * deploy_review(const settings_apps_t * s, const app_record_t 
 
 static const char * install_review(const settings_apps_t * s, const app_record_t * app, lv_obj_t * panel)
 {
-    const local_app_t * local = s->screen == APPS_LOCAL_CONFIRM ? &s->catalog.local[s->local_index] : NULL;
-    const app_offer_t * offer = local ? NULL : app->offer;
-    const char * source       = local ? local->source : offer->source;
-    const char * version      = local ? local->version : offer->version;
-    const char * current      = local ? local->installed : app->available ? "" : app->version;
-    const char * saved        = local ? local->backup_current : offer->backup_current;
-    bool backup               = local ? local->backup_only : offer->backup_only;
-    bool older                = local ? local->older : offer->older;
-    bool other                = strcmp(source, "official") != 0;
-    const char * action       = backup          ? (*saved ? "更新正式版备份" : "保存正式版备份")
-                                : !*current     ? "安装"
-                                : older         ? "降级"
-                                : local         ? "更换版本"
-                                : offer->update ? "更新"
-                                                : "切换来源";
+    const local_app_t * local   = s->screen == APPS_LOCAL_CONFIRM ? &s->catalog.local[s->local_index] : NULL;
+    const app_offer_t * offer   = local ? NULL : app->offer;
+    const package_plan_t * plan = &s->catalog.plan;
+    const char * source         = plan->source;
+    const char * version        = plan->version;
+    const char * current        = plan->current;
+    const char * saved          = plan->backup_current;
+    bool backup                 = plan->backup_only;
+    bool older                  = plan->downgrade;
+    bool other                  = strcmp(source, "official") != 0;
+    bool iteration              = !strcmp(current, version) && strstr(version, "-dev");
+    const char * action         = backup          ? (*saved ? "更新正式版备份" : "保存正式版备份")
+                                  : !*current     ? "安装"
+                                  : older         ? "降级"
+                                  : iteration     ? "更换开发版"
+                                  : local         ? "更换版本"
+                                  : offer->update ? "更新"
+                                                  : "切换来源";
     lv_label_set_text_fmt(setting_ui.title, "%s  /  %s", local ? "本地" : "应用", action);
     if(local) {
         lv_obj_set_style_max_width(setting_ui.status, 272, 0);
@@ -208,11 +211,15 @@ static const char * install_review(const settings_apps_t * s, const app_record_t
                           local ? local->id : app->id);
     lv_obj_t * change = centered(panel, "", -13, WHITE, base_font_16);
     const char * from = backup ? saved : current;
-    if(*from)
-        lv_label_set_text_fmt(change, "%s v%s  至  v%s", backup ? "正式版备份" : "版本", from, version);
+    if(iteration)
+        lv_label_set_text_fmt(change, "同版本不同内容  ·  v%s", version);
+    else if(*from)
+        lv_label_set_text_fmt(change, "%s %s v%s  至  v%s", backup ? "原备份" : "当前",
+                              backup ? plan->backup_source : plan->active_source, from, version);
     else
         lv_label_set_text_fmt(change, "%s v%s", backup ? "首次备份" : "安装", version);
-    provenance(panel, source, local ? local->digest : offer->digest, other);
+    provenance(panel, source, plan->digest, other);
+    if(plan->install_runtime) lv_label_set_text(setting_ui.status, "将同时安装配套运行库");
     if(backup) {
         const char * warning = older ? "将降级并替换原备份" : *saved ? "原备份将被替换" : "不切换应用";
         lv_label_set_text_fmt(centered(panel, "", 40, *saved ? 0xff928f : MUTED, base_font_14), "%s，仍使用开发版 v%s",
@@ -220,11 +227,17 @@ static const char * install_review(const settings_apps_t * s, const app_record_t
         return older ? "确认降级备份" : *saved ? "确认替换备份" : "确认保存备份";
     }
     centered(panel,
-             older   ? "降级可能导致数据不兼容，请先备份"
+             plan->replace_previous
+                 ? (older ? "降级并覆盖回滚副本，请先备份数据" : "将覆盖上一次回滚副本，保留个人数据")
+             : older ? "降级可能导致数据不兼容，请先备份"
              : other ? "请确认信任此发布者后再安装"
                      : "安装后下次启动生效，保留用户配置",
-             40, other || older ? 0xff928f : MUTED, base_font_14);
-    return !*current ? "确认安装" : older ? "确认降级" : local ? "确认更换" : offer->update ? "确认更新" : "确认换源";
+             40, other || older || plan->replace_previous ? 0xff928f : MUTED, base_font_14);
+    return !*current            ? "确认安装"
+           : older              ? "确认降级"
+           : local || iteration ? "确认更换"
+           : offer->update      ? "确认更新"
+                                : "确认换源";
 }
 
 void apps_package_confirm(const settings_apps_t * s, const app_record_t * app)

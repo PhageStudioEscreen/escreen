@@ -298,28 +298,6 @@ bool packages_load(app_catalog_t * catalog, const char * share)
     return ok;
 }
 
-static bool still_current(app_catalog_t * catalog, const char * id, const char * installed, bool backup,
-                          const char * previous)
-{
-    if(!catalog->inventory_ok) {
-        catalog->error = PKG_ERR_UNSUPPORTED;
-        return false;
-    }
-    for(int i = 0; i < catalog->count; i++) {
-        const app_record_t * app = &catalog->items[i];
-        if(app->available || strcmp(app->id, id)) continue;
-        if(app->inventoried && !app->original_error && !strcmp(app->version, installed) &&
-           (!backup || !strcmp(app->original_version, previous)))
-            return true;
-        catalog->error = app->original_error ? PKG_ERR_BACKUP : PKG_ERR_CHANGED;
-        return false;
-    }
-    if(!*installed && catalog->inventory_complete && !strcmp(catalog->probe_id, id) && !catalog->probe_found)
-        return true;
-    catalog->error = PKG_ERR_CHANGED;
-    return false;
-}
-
 void packages_release(app_catalog_t * catalog)
 {
     deploy_release(catalog);
@@ -331,7 +309,8 @@ bool packages_start(app_catalog_t * catalog, package_job_t job, int index)
     if(!catalog->root || catalog->log || catalog->deploy) return false;
     catalog->error  = PKG_ERR_NONE;
     catalog->worker = job;
-    if(job == PKG_INVENTORY || job == PKG_LIST || job == PKG_PLAN || job == PKG_APPLY)
+    if(job == PKG_INVENTORY || job == PKG_LIST || job == PKG_PLAN || job == PKG_APPLY || job == PKG_INSTALL_PLAN ||
+       job == PKG_LOCAL_PLAN || job == PKG_INSTALL || job == PKG_LOCAL_INSTALL)
         return deploy_start(catalog, job, index);
     char * tool = "/usr/bin/pgs-pkg";
     if(*catalog->root) {
@@ -383,34 +362,11 @@ bool packages_start(app_catalog_t * catalog, package_job_t job, int index)
         argv[n++] = catalog->project;
     } else if(job == PKG_LOCAL_SCAN) {
         argv[n++] = "scan-local";
-    } else if(job == PKG_LOCAL_INSTALL) {
-        if(index < 0 || index >= catalog->local_count || catalog->local[index].status != LOCAL_READY) return false;
-        local_app_t * app = &catalog->local[index];
-        if(app->unsafe || app->conflict) {
-            catalog->error = app->unsafe ? PKG_ERR_UNSUPPORTED : PKG_ERR_CHANGED;
-            return false;
-        }
-        if(!still_current(catalog, app->id, app->installed, app->backup_only, app->backup_current)) return false;
-        argv[n++] = "install-local";
-        argv[n++] = "--inbox";
-        if(strcmp(app->source, "official")) argv[n++] = "--allow-unofficial";
-        if(app->older) argv[n++] = "--allow-downgrade";
-        argv[n++] = "--expect";
-        argv[n++] = app->digest;
-        argv[n++] = "--";
-        argv[n++] = app->file;
-    } else {
+    } else if(job == PKG_DOWNLOAD) {
         if(index < 0 || index >= catalog->count) return false;
         app_record_t * app = &catalog->items[index];
-        if((job != PKG_INSTALL && job != PKG_DOWNLOAD) || !app->offer || app->offer->current) return false;
-        if(app->offer->unsafe || app->offer->conflict) {
-            catalog->error = app->offer->unsafe ? PKG_ERR_UNSUPPORTED : PKG_ERR_CHANGED;
-            return false;
-        }
-        if(job == PKG_INSTALL && !still_current(catalog, app->id, app->available ? "" : app->version,
-                                                app->offer->backup_only, app->offer->backup_current))
-            return false;
-        argv[n++] = job == PKG_DOWNLOAD ? "download" : app->available ? "install" : "upgrade";
+        if(!app->offer || app->offer->current || app->offer->unsafe || app->offer->conflict) return false;
+        argv[n++] = "download";
         argv[n++] = app->id;
         argv[n++] = "--source";
         argv[n++] = app->offer->source;
@@ -418,12 +374,8 @@ bool packages_start(app_catalog_t * catalog, package_job_t job, int index)
         argv[n++] = app->offer->digest;
         argv[n++] = "--version";
         argv[n++] = app->offer->version;
-        if(job == PKG_INSTALL) {
-            argv[n++] = "--offline";
-            if(strcmp(app->offer->source, "official")) argv[n++] = "--allow-unofficial";
-            if(app->offer->older) argv[n++] = "--allow-downgrade";
-        }
-    }
+    } else
+        return false;
     bool writing = job != PKG_REFRESH && job != PKG_DOWNLOAD && job != PKG_GITHUB_CHECK && job != PKG_LOCAL_SCAN &&
                    job != PKG_CACHE_SCAN;
     catalog->log = package_run(argv, NULL, writing);
@@ -436,10 +388,9 @@ bool packages_start(app_catalog_t * catalog, package_job_t job, int index)
  * only; neither stdout nor stderr can prove that a write succeeded. */
 static package_error_t failure(package_job_t job, int result, const char * text)
 {
-    bool install = job == PKG_INSTALL || job == PKG_LOCAL_INSTALL;
     if(result == -3) return PKG_ERR_UNSUPPORTED;
-    if(result == -2) return install ? PKG_ERR_UNKNOWN : PKG_ERR_TIMEOUT;
-    if(result == -4 || !text || !*text) return install ? PKG_ERR_UNKNOWN : PKG_ERR_IO;
+    if(result == -2) return PKG_ERR_TIMEOUT;
+    if(result == -4 || !text || !*text) return PKG_ERR_IO;
     if(strstr(text, "timed out") || strstr(text, "timeout")) return PKG_ERR_TIMEOUT;
     if(strstr(text, "publisher key") || strstr(text, "source ID changed") || strstr(text, "signature") ||
        strstr(text, "pkeyutl") || strstr(text, "mismatch") || strstr(text, "signed index") || strstr(text, "digest"))
@@ -453,7 +404,7 @@ static package_error_t failure(package_job_t job, int result, const char * text)
     if(strstr(text, "Connection") || strstr(text, "Network") || strstr(text, "urlopen")) return PKG_ERR_NETWORK;
     if(job == PKG_REFRESH || strstr(text, "refresh") || strstr(text, "catalog")) return PKG_ERR_CATALOG;
     if(job == PKG_GITHUB_CHECK || job == PKG_GITHUB_ADD || job == PKG_DOWNLOAD) return PKG_ERR_BAD_PACKAGE;
-    return install ? PKG_ERR_UNKNOWN : PKG_ERR_IO;
+    return PKG_ERR_IO;
 }
 
 int packages_poll(app_catalog_t * catalog, bool cancel)

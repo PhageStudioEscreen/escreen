@@ -183,6 +183,20 @@ class PackageFlow(unittest.TestCase):
         active, = deployment.execute(self.dev.root, dict(action="inventory"))["items"]
         self.assertEqual((active["version"], active["original"]["version"]), ("0.9.0-dev", "0.1.0"))
 
+    def test_writers_between_last_inventory_and_install_lock(self):
+        self.board_install("0.8.0-dev")
+        self.board_install("0.9.0-dev")
+        before = deployment.tree_id(self.app), deployment.tree_id(self.previous), self.service.lstat().st_ino
+        shutil.copyfile(self.send("0.1.3"), self.local)
+        self.interleave("race-local", "0.1.3", "", "0.1.0", "backed_up")
+        self.assertEqual(self.dev.plan("restore:clock")["version"], "0.1.0")
+        self.publish("0.1.4")
+        self.interleave("race-source", "0.1.4", "0.1.0", "0.1.2", "backed_up")
+        self.assertEqual(self.dev.plan("restore:clock")["version"], "0.1.2")
+        self.assertEqual((deployment.tree_id(self.app), deployment.tree_id(self.previous),
+                          self.service.lstat().st_ino), before)
+        self.assertEqual(self.save.read_text(), '{"keep":true}')
+
     def test_local_first_backup_and_protected_slot(self):
         self.board_install("0.9.0-dev")
         shutil.copyfile(self.send("0.1.0"), self.local)

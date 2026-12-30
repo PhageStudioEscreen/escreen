@@ -301,8 +301,8 @@ static void local_input(settings_model_t * m, settings_key_t key)
         }
         switch(app->status) {
             case LOCAL_READY:
-                s->screen  = APPS_LOCAL_CONFIRM;
-                s->confirm = APP_CANCEL;
+                s->action = APP_UPDATE;
+                apps_start_job(m, PKG_LOCAL_PLAN, s->local_index);
                 break;
             case LOCAL_OLD: s->source_notice = app->backup_only ? "已备份此版本" : "已安装此版本"; break;
             case LOCAL_MISSING_LIB: s->source_notice = "请将配套 .pgslib 放在同一目录"; break;
@@ -316,6 +316,7 @@ static void provider_confirm(settings_model_t * m, settings_key_t key)
     settings_apps_t * s = &m->apps;
     bool local          = s->screen == APPS_LOCAL_CONFIRM;
     if(key == NAV_BACK || (key == NAV_ENTER && s->confirm == APP_CANCEL)) {
+        if(local) s->catalog.plan = (package_plan_t){0};
         s->screen = local ? APPS_LOCAL : APPS_GITHUB;
     } else if(key == NAV_ENTER) {
         s->screen = local ? APPS_LOCAL : APPS_SOURCES;
@@ -388,8 +389,7 @@ static bool input(settings_model_t * m, settings_key_t key)
                 }
                 s->action     = APP_UPDATE;
                 s->installing = app->available;
-                s->screen     = APPS_CONFIRM;
-                s->confirm    = APP_CANCEL;
+                apps_start_job(m, PKG_INSTALL_PLAN, s->selected);
             } else
                 s->version_index =
                     settings_cycle(s->version_index, app->offer_count, key == NAV_UP || key == NAV_LEFT ? -1 : 1);
