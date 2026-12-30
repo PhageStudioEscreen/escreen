@@ -3,6 +3,7 @@
 #include "backend/display_config.h"
 #include "backend/playback.h"
 #include "backend/clock_info.h"
+#include "backend/clock_backend.h"
 #include "backend/proxy_backend.h"
 #include "backend/usb_control.h"
 #include "core/mic_config.h"
@@ -170,6 +171,7 @@ typedef struct
     bool (*prepare_action)(settings_data_t * data, setting_id_t action);
     /* Optional: publish device changes (e.g. battery) without blocking. */
     bool (*poll)(settings_data_t * data, uint32_t elapsed_ms);
+    const clock_backend_t * clock;
     const proxy_backend_t * proxy;
     const wifi_backend_t * wifi;
     const bt_backend_t * bluetooth;

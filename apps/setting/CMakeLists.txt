@@ -26,11 +26,12 @@ endif()
 if(backend STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/src/backend/device" OR
    backend STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/src/backend/mock")
     file(GLOB setting_common CONFIGURE_DEPENDS "src/backend/common/*.c")
+    list(REMOVE_ITEM setting_common "${CMAKE_CURRENT_SOURCE_DIR}/src/backend/common/clock_job.c")
     list(APPEND setting_provider ${setting_common} ../../utils/pgs_mount.c)
 endif()
 file(GLOB_RECURSE setting_pages CONFIGURE_DEPENDS
     "src/menus/page.c" "src/menus/controller.c")
-set(setting_model src/settings_model.c src/core/catalog.c src/core/ipv4.c ${setting_pages})
+set(setting_model src/backend/common/clock_job.c src/settings_model.c src/core/catalog.c src/core/ipv4.c ${setting_pages})
 
 # The simulator shares just the canonical validator; it never links a bus client.
 if(PGS_SETTING_TESTS_ONLY OR backend STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/src/backend/mock")
@@ -67,6 +68,7 @@ if(PGS_SETTING_TESTS_ONLY AND NOT DEFINED PGS_CONFIG_INCLUDED)
     add_executable(test_setting_proxy tests/test_proxy.c ${setting_model} ${setting_provider})
     add_executable(test_setting_clock tests/test_clock.c src/backend/device/clock_info.c
         ${setting_model} ${setting_provider})
+    target_compile_definitions(test_setting_clock PRIVATE PC_SIM=1)
     target_link_libraries(test_setting_clock PRIVATE PkgConfig::GLIB)
     add_executable(test_setting_capture tests/test_capture.c src/backend/device/capture.c
         ${setting_model} ${setting_provider})
@@ -86,6 +88,7 @@ if(PGS_SETTING_TESTS_ONLY AND NOT DEFINED PGS_CONFIG_INCLUDED)
     add_executable(test_pgs_paths ../../sim/tools/test_pgs_paths.c)
     # Intentionally link a second implementation, without any mock objects.
     add_executable(test_setting_backend ../../sim/tools/test_setting_backend.c ${setting_model})
+    target_link_libraries(test_setting_backend PRIVATE pthread)
     foreach(test IN ITEMS test_setting test_setting_wlan test_setting_system test_setting_bluetooth test_setting_usb
                           test_setting_backend test_setting_usb_info test_setting_usb_control test_setting_proxy test_setting_clock test_setting_capture test_setting_feedback
                           test_setting_playback test_setting_audio test_setting_microphone test_setting_battery
@@ -99,7 +102,7 @@ if(PGS_SETTING_TESTS_ONLY AND NOT DEFINED PGS_CONFIG_INCLUDED)
         add_test(NAME ${test} COMMAND ${test})
     endforeach()
     set_tests_properties(test_setting_bluetooth test_setting_audio test_setting_microphone PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
-    set_tests_properties(test_setting_apps test_setting_battery test_setting_system test_setting_usb_control test_pgs_paths
+    set_tests_properties(test_setting_apps test_setting_battery test_setting_system test_setting_clock test_setting_usb_control test_pgs_paths
         PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../..")
     return()
 endif()

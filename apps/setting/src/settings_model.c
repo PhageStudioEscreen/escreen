@@ -41,6 +41,7 @@ void settings_flush(settings_model_t * m)
 void settings_refresh(settings_model_t * m)
 {
     if(m->backend->refresh) m->backend->refresh(&m->data);
+    if(m->page == PAGE_LANGUAGE && m->data.clock.mode && !m->clock.detail && !m->clock.edit) clock_reload(m);
 }
 
 static bool supported(const settings_model_t * m, settings_page_t page)
@@ -269,6 +270,7 @@ static void open_page(settings_model_t * m, settings_page_t page)
 static void leave_page(settings_model_t * m)
 {
     if(m->page == PAGE_MORE || m->page == PAGE_PROXY) proxy_close(m);
+    if(m->page == PAGE_LANGUAGE) clock_close(m);
     settings_flush(m);
     settings_page_t category = settings_home[m->home];
     if(m->page == category)
@@ -365,6 +367,7 @@ static navigation_t navigation(const settings_model_t * m)
         case PAGE_LANGUAGE:
             n.panel  = m->clock.detail;
             n.action = m->clock.twelve;
+            n.focus  = m->clock.zone;
             break;
         case PAGE_KEYBOARD_DETAILS: n.panel = m->keyboard.page; break;
         case PAGE_WLAN:
