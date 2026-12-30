@@ -73,7 +73,7 @@ cJSON * config_json(const char * text)
     return NULL;
 }
 
-static bool number(const cJSON * item, uint32_t * out)
+bool config_number(const cJSON * item, uint32_t * out)
 {
     if(!cJSON_IsNumber(item) || !(item->valuedouble >= 0 && item->valuedouble <= UINT32_MAX)) return false;
     *out = (uint32_t)item->valuedouble;
@@ -82,7 +82,7 @@ static bool number(const cJSON * item, uint32_t * out)
 
 static bool read_field(const cJSON * item, int i, uint32_t * out)
 {
-    if(!pref_fields[i].boolean) return number(item, out);
+    if(!pref_fields[i].boolean) return config_number(item, out);
     if(!cJSON_IsBool(item)) return false;
     *out = cJSON_IsTrue(item);
     return true;
@@ -107,9 +107,9 @@ static file_status_t decode(const cJSON * root, bool factory, preferences_t * ou
     cJSON_ArrayForEach(node, root)
     {
         if(!strcmp(node->string, "schema_version")) {
-            if(number(node, &schema) && schema != PREF_SCHEMA) return UNSUPPORTED;
+            if(config_number(node, &schema) && schema != PREF_SCHEMA) return UNSUPPORTED;
         } else if(!factory && !strcmp(node->string, "revision")) {
-            if(!number(node, &out->revision)) ok = false;
+            if(!config_number(node, &out->revision)) ok = false;
         } else {
             if(strcmp(node->string, "display") && strcmp(node->string, "sound") && strcmp(node->string, "battery"))
                 return UNSUPPORTED;
