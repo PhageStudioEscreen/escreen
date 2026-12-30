@@ -11,6 +11,8 @@ static const char * summary(const settings_model_t * m, char scratch[SETTINGS_SU
     if(!s->count) return "暂无应用";
     if(s->available)
         snprintf(scratch, SETTINGS_SUMMARY_SIZE, "%d 已安装 · %d 可安装", s->count - s->available, s->available);
+    else if(s->backups)
+        snprintf(scratch, SETTINGS_SUMMARY_SIZE, "%d 个应用 · %d 个可备份", s->count, s->backups);
     else if(s->updates)
         snprintf(scratch, SETTINGS_SUMMARY_SIZE, "%d 个应用 · %d 个可更新", s->count, s->updates);
     else
@@ -72,7 +74,7 @@ void apps_open_list(settings_apps_t * s, bool available)
 
 void apps_scroll(settings_apps_t * s, int rows)
 {
-    if(s->screen != APPS_LIST || apps_list_count(s) <= APPS_VISIBLE || !rows) return;
+    if(s->job != PKG_IDLE || s->screen != APPS_LIST || apps_list_count(s) <= APPS_VISIBLE || !rows) return;
     if(!apps_matches(s, s->selected)) {
         apps_open_list(s, s->browsing_new);
         return;
@@ -92,15 +94,17 @@ void apps_scroll(settings_apps_t * s, int rows)
 
 void apps_recount(settings_apps_t * s)
 {
-    s->count = s->updates = s->available = 0;
+    s->count = s->updates = s->backups = s->available = 0;
     for(int i = 0; i < s->catalog.count; i++) {
         const app_record_t * app = &s->catalog.items[i];
         if(app->removed) continue;
         s->count++;
         if(app->available)
             s->available++;
-        else if(app->update_version)
-            s->updates++;
+        else {
+            if(app->update_version) s->updates++;
+            if(app->backup_available) s->backups++;
+        }
     }
 }
 
@@ -140,13 +144,14 @@ bool apps_reload(settings_model_t * m)
         return false;
     }
     const app_record_t * old = apps_selected(s);
-    int selected             = fresh->count ? 0 : -1;
+    int selected             = -1;
     for(int i = 0; old && i < fresh->count; i++)
         if(!strcmp(old->id, fresh->items[i].id)) selected = i;
     backend->release(&s->catalog);
     s->catalog = *fresh;
     free(fresh);
-    s->selected = selected;
+    s->selected    = selected;
+    s->local_index = 0;
     if(s->source_index > s->catalog.source_count) s->source_index = s->catalog.source_count;
     apps_recount(s);
     follow_focus(s);
@@ -162,8 +167,12 @@ bool apps_action_enabled(const settings_model_t * m, int action)
         case APP_UPDATE: return app->offer_count > 0 || app->update_version != NULL;
         case APP_ROLLBACK:
             return *app->rollback_version &&
-                   (!m->apps.catalog.root || (m->backend->apps->start && m->backend->apps->poll));
-        case APP_UNINSTALL: return true;
+                   (!m->apps.catalog.root || (app->inventoried && !app->original_error && *app->rollback_pick));
+        case APP_RESTORE:
+            return app->inventoried && !app->original_error && *app->restore_pick && *app->original_version;
+        case APP_UNINSTALL:
+            return app->inventoried && !app->original_error && !*app->original_version && *app->uninstall_pick &&
+                   strcmp(app->id, "menu") && strcmp(app->id, "setting");
         case APP_CLEAR_DATA: return app->can_clear_config;
         default: return false;
     }
@@ -192,7 +201,7 @@ void apps_return(settings_model_t * m)
         s->selected = i;
         apps_open_list(s, s->browsing_new);
     } else {
-        if(s->screen == APPS_DONE && s->action == APP_ROLLBACK) s->action = APP_UPDATE;
+        if(s->screen == APPS_DONE && (s->action == APP_ROLLBACK || s->action == APP_RESTORE)) s->action = APP_UPDATE;
         s->screen = APPS_DETAIL;
         if(!apps_action_enabled(m, s->action)) move_action(m, 1);
     }
@@ -268,10 +277,11 @@ void apps_start_job(settings_model_t * m, package_job_t job, int index)
 {
     settings_apps_t * s = &m->apps;
     s->source_notice    = NULL;
-    if(m->backend->apps->start(&s->catalog, job, index))
+    if(s->job != PKG_IDLE) return;
+    if(m->backend->apps->start && m->backend->apps->poll && m->backend->apps->start(&s->catalog, job, index))
         s->job = job;
     else
-        s->source_notice = "无法启动软件包服务";
+        s->source_notice = apps_error(s->catalog.error);
 }
 
 static void local_input(settings_model_t * m, settings_key_t key)
@@ -285,12 +295,16 @@ static void local_input(settings_model_t * m, settings_key_t key)
         s->local_index = settings_cycle(s->local_index, count, key == NAV_UP ? -1 : 1);
     else if(count && key == NAV_ENTER) {
         const local_app_t * app = &s->catalog.local[s->local_index];
+        if(app->unsafe || app->conflict) {
+            s->source_notice = app->unsafe ? apps_error(PKG_ERR_UNSUPPORTED) : "同版本内容冲突，不能覆盖";
+            return;
+        }
         switch(app->status) {
             case LOCAL_READY:
                 s->screen  = APPS_LOCAL_CONFIRM;
                 s->confirm = APP_CANCEL;
                 break;
-            case LOCAL_OLD: s->source_notice = "已安装此版本"; break;
+            case LOCAL_OLD: s->source_notice = app->backup_only ? "已备份此版本" : "已安装此版本"; break;
             case LOCAL_MISSING_LIB: s->source_notice = "请将配套 .pgslib 放在同一目录"; break;
             default: s->source_notice = "请检查签名、软件源或配套清单"; break;
         }
@@ -305,7 +319,10 @@ static void provider_confirm(settings_model_t * m, settings_key_t key)
         s->screen = local ? APPS_LOCAL : APPS_GITHUB;
     } else if(key == NAV_ENTER) {
         s->screen = local ? APPS_LOCAL : APPS_SOURCES;
-        apps_start_job(m, local ? PKG_LOCAL_INSTALL : PKG_GITHUB_ADD, s->local_index);
+        if(local)
+            apps_install(m, true);
+        else
+            apps_start_job(m, PKG_GITHUB_ADD, 0);
     } else
         s->confirm = (key == NAV_LEFT || key == NAV_UP) ? APP_CANCEL : APP_PROCEED;
 }
@@ -315,9 +332,7 @@ static bool input(settings_model_t * m, settings_key_t key)
     settings_apps_t * s = &m->apps;
     s->local_installed  = false;
     if(s->job != PKG_IDLE) {
-        if(key == NAV_BACK &&
-           (s->job == PKG_DOWNLOAD || s->job == PKG_REFRESH || s->job == PKG_LOCAL_SCAN || s->job == PKG_GITHUB_CHECK))
-            s->cancelling = true;
+        if(key == NAV_BACK && apps_job_cancellable(s)) s->cancelling = true;
         return true;
     }
     if(key == NAV_SCAN) {
@@ -364,8 +379,11 @@ static bool input(settings_model_t * m, settings_key_t key)
                 s->screen = app->available ? APPS_LIST : APPS_DETAIL;
             else if(key == NAV_ENTER) {
                 app->offer = &app->offers[s->version_index];
-                if(app->offer->current) {
-                    s->source_notice = "已安装此版本";
+                if(app->offer->unsafe || app->offer->conflict || app->offer->current) {
+                    s->source_notice = app->offer->unsafe        ? apps_error(PKG_ERR_UNSUPPORTED)
+                                       : app->offer->conflict    ? "同版本内容冲突，不能覆盖"
+                                       : app->offer->backup_only ? "已备份此版本"
+                                                                 : "已安装此版本";
                     break;
                 }
                 s->action     = APP_UPDATE;
@@ -397,18 +415,11 @@ static bool input(settings_model_t * m, settings_key_t key)
                 } while(!apps_matches(s, s->selected));
                 follow_focus(s);
             } else if(key == NAV_ENTER || key == NAV_RIGHT) {
-                if(selected->available) {
-                    s->version_index = 0;
-                    s->screen        = APPS_VERSIONS;
-                    break;
-                }
-                if(m->backend->apps->measure) m->backend->apps->measure(&s->catalog.items[s->selected]);
-                s->installing = false;
-                s->action     = APP_UPDATE;
-                apps_return(m);
+                apps_inspect(m);
             }
             break;
         case APPS_DETAIL:
+            s->source_notice = NULL;
             if(key == NAV_BACK)
                 s->screen = APPS_LIST;
             else if(key == NAV_ENTER) {
@@ -417,7 +428,9 @@ static bool input(settings_model_t * m, settings_key_t key)
                     if(s->action == APP_UPDATE && app->offer_count) {
                         s->version_index = 0;
                         for(int i = 0; i < app->offer_count; i++)
-                            if(app->offers[i].update) {
+                            if(!app->offers[i].unsafe && !app->offers[i].conflict && !app->offers[i].current &&
+                               (app->offers[i].update ||
+                                (app->offers[i].backup_only && !*app->offers[i].backup_current))) {
                                 s->version_index = i;
                                 break;
                             }
@@ -425,39 +438,36 @@ static bool input(settings_model_t * m, settings_key_t key)
                         s->source_notice = NULL;
                         break;
                     }
-                    s->installing   = app->available;
-                    s->released_kib = s->action == APP_UNINSTALL ? app->size_kib + app->data_kib : 0;
-                    s->screen       = APPS_CONFIRM;
-                    s->confirm      = APP_CANCEL;
+                    s->installing = app->available;
+                    if(s->catalog.root && s->action != APP_CLEAR_DATA) {
+                        s->catalog.plan = (package_plan_t){.action = s->action};
+                        apps_start_job(m, PKG_PLAN, s->selected);
+                    } else {
+                        s->screen  = APPS_CONFIRM;
+                        s->confirm = APP_CANCEL;
+                    }
                 }
             } else
                 move_action(m, key == NAV_LEFT || key == NAV_UP ? -1 : 1);
             break;
         case APPS_CONFIRM:
-            if(key == NAV_BACK || (key == NAV_ENTER && s->confirm == APP_CANCEL))
-                s->screen = s->action == APP_UPDATE && selected->offer ? APPS_VERSIONS : APPS_DETAIL;
-            else if(key == NAV_ENTER) {
+            if(key == NAV_BACK || (key == NAV_ENTER && s->confirm == APP_CANCEL)) {
+                s->catalog.plan = (package_plan_t){0};
+                s->screen       = s->action == APP_UPDATE && selected->offer ? APPS_VERSIONS : APPS_DETAIL;
+            } else if(key == NAV_ENTER) {
                 if(!apps_action_enabled(m, s->action)) {
                     apps_return(m);
                     break;
                 }
-                if(s->action == APP_ROLLBACK && s->catalog.root) {
-                    if(!m->backend->apps->start(&s->catalog, PKG_ROLLBACK, s->selected)) {
-                        apps_reload(m);
-                        apps_open_list(s, false);
-                        s->source_notice = "回滚未启动，请重新检查版本";
-                        break;
-                    }
-                    s->job = PKG_ROLLBACK;
-                } else if(s->action == APP_UPDATE && selected->offer) {
+                s->backup_saved = false;
+                if(s->action == APP_UPDATE && selected->offer) {
                     s->download_only = s->confirm == APP_DOWNLOAD_ONLY;
-                    if(!m->backend->apps->start(&s->catalog, PKG_DOWNLOAD, s->selected)) {
-                        s->screen        = APPS_VERSIONS;
-                        s->source_notice = "无法启动下载服务";
-                        s->download_only = false;
-                        break;
-                    }
-                    s->job = PKG_DOWNLOAD;
+                    apps_install(m, false);
+                    break;
+                }
+                if(s->catalog.root && s->action != APP_CLEAR_DATA) {
+                    apps_execute(m);
+                    break;
                 }
                 s->stage = s->elapsed_ms = 0;
                 s->screen                = APPS_RUNNING;

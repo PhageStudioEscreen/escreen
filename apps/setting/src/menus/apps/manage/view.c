@@ -47,9 +47,11 @@ static void dashboard(const settings_apps_t * s)
     for(int i = 0; i < 3; i++) {
         lv_obj_t * line = row(i, i * 43, 40, s->home_index == i);
         ui_text_at(line, labels[i], base_font_16, WHITE, LV_ALIGN_LEFT_MID, 16, 0);
-        lv_obj_t * status =
-            ui_text_at(line, "", base_font_14, i == 0 && s->updates ? CONNECTED : MUTED, LV_ALIGN_RIGHT_MID, -38, 0);
-        if(!i && s->updates)
+        lv_obj_t * status = ui_text_at(line, "", base_font_14, i == 0 && (s->updates || s->backups) ? CONNECTED : MUTED,
+                                       LV_ALIGN_RIGHT_MID, -38, 0);
+        if(!i && s->backups)
+            lv_label_set_text_fmt(status, "%d 个 · %d 个可备份", s->count - s->available, s->backups);
+        else if(!i && s->updates)
             lv_label_set_text_fmt(status, "%d 个 · %d 个有更新", s->count - s->available, s->updates);
         else if(i < 2)
             lv_label_set_text_fmt(status, "%d 个", i ? s->available : s->count - s->available);
@@ -143,36 +145,101 @@ void apps_manage_show(const settings_apps_t * s)
         confirm_management(s);
 }
 
-void apps_version_confirm(const settings_apps_t * s, const app_record_t * app)
+/* Use the signed source ID, not a user-defined alias. The entire digest stays
+ * pinned for the worker; the prefix helps distinguish same-version builds. */
+static void provenance(lv_obj_t * panel, const char * source, const char * digest, bool unofficial)
 {
-    const app_offer_t * o = app->offer;
-    bool other            = strcmp(o->source, "official") != 0;
-    const char * action   = app->available ? "安装" : o->older ? "降级" : o->update ? "更新" : "切换来源";
-    lv_label_set_text_fmt(setting_ui.title, "应用  /  %s", action);
-    lv_label_set_text(setting_ui.status, o->cached ? "已下载" : "");
-    lv_obj_t * panel = ui_box(setting_ui.body, 12, 0, 512, 124, 12, PANEL);
-    lv_label_set_text_fmt(centered(panel, "", -40, WHITE, base_font_18), "%s   v%s", app->name, o->version);
-    const char * display = apps_source_name(&s->catalog, o->source);
-    bool show_id         = other && strcmp(display, o->source);
-    lv_label_set_text_fmt(centered(panel, "", -10, CONNECTED, base_font_14), "来源：%s%s%s", display,
-                          show_id ? "  ·  " : "", show_id ? o->source : "");
-    const char * warning =
-        other      ? (o->older ? "非官方源，降级可能导致数据不兼容" : "非官方源，请确认信任此发布者后再安装")
-        : o->older ? "降级可能导致数据不兼容，请先备份"
-                   : "安装后下次启动生效，保留用户配置";
-    centered(panel, warning, 17, other || o->older ? 0xff928f : MUTED, base_font_14);
-    char size[24];
-    apps_size_text(size, o->download_kib);
-    lv_label_set_text_fmt(centered(panel, "", 42, MUTED, base_font_14), "安装包共 %s", size);
-    button(setting_ui.body, APP_CANCEL, 12, 166, "取消", s->confirm == APP_CANCEL, WHITE);
-    button(setting_ui.body, APP_DOWNLOAD_ONLY, 185, 166, o->cached ? "校验缓存" : "仅下载",
-           s->confirm == APP_DOWNLOAD_ONLY, WHITE);
-    button(setting_ui.body, APP_PROCEED, 358, 166,
-           o->older         ? "确认降级"
-           : app->available ? "确认安装"
-           : o->update      ? "确认更新"
-                            : "确认换源",
-           s->confirm == APP_PROCEED, other || o->older ? 0xff928f : CONNECTED);
+    char text[160];
+    snprintf(text, sizeof(text), "%s来源：%s  ·  SHA-256  %.12s…", unofficial ? "非官方" : "", source, digest);
+    centered(panel, text, 13, unofficial ? 0xff928f : CONNECTED, base_font_14);
+}
+
+static const char * deploy_review(const settings_apps_t * s, const app_record_t * app, lv_obj_t * panel)
+{
+    const package_plan_t * plan = &s->catalog.plan;
+    bool remove                 = s->action == APP_UNINSTALL;
+    lv_label_set_text_fmt(setting_ui.title, "应用  /  %s", app_operations[s->action].name);
+    lv_label_set_text(setting_ui.status,
+                      plan->exit_app ? "将退出前台应用，未保存的进度可能丢失" : "本机操作 · 无需联网");
+    if(plan->exit_app) lv_obj_set_style_text_color(setting_ui.status, lv_color_hex(0xff928f), 0);
+    lv_label_set_text_fmt(centered(panel, "", -43, WHITE, base_font_18), "%s  ·  %s", app->name, plan->id);
+    lv_obj_t * change = centered(panel, "", -13, WHITE, base_font_16);
+    if(remove)
+        lv_label_set_text_fmt(change, "移除%s v%s 和回滚副本", plan->system ? "系统应用" : "应用", plan->current);
+    else if(!strcmp(plan->current, plan->version))
+        lv_label_set_text_fmt(change, "切换至另一份 v%s", plan->version);
+    else
+        lv_label_set_text_fmt(change, "%s v%s  至  v%s", plan->downgrade ? "降级" : "切换", plan->current,
+                              plan->version);
+    provenance(panel, plan->source, plan->digest, plan->unofficial);
+    centered(panel, remove ? "保留个人数据和共享运行库" : "保留个人数据，旧版可能无法读取新版存档", 40,
+             remove || plan->downgrade ? 0xff928f : MUTED, base_font_14);
+    return remove ? "确认卸载" : s->action == APP_RESTORE ? "确认恢复正式版" : "确认回滚";
+}
+
+static const char * install_review(const settings_apps_t * s, const app_record_t * app, lv_obj_t * panel)
+{
+    const local_app_t * local = s->screen == APPS_LOCAL_CONFIRM ? &s->catalog.local[s->local_index] : NULL;
+    const app_offer_t * offer = local ? NULL : app->offer;
+    const char * source       = local ? local->source : offer->source;
+    const char * version      = local ? local->version : offer->version;
+    const char * current      = local ? local->installed : app->available ? "" : app->version;
+    const char * saved        = local ? local->backup_current : offer->backup_current;
+    bool backup               = local ? local->backup_only : offer->backup_only;
+    bool older                = local ? local->older : offer->older;
+    bool other                = strcmp(source, "official") != 0;
+    const char * action       = backup          ? (*saved ? "更新正式版备份" : "保存正式版备份")
+                                : !*current     ? "安装"
+                                : older         ? "降级"
+                                : local         ? "更换版本"
+                                : offer->update ? "更新"
+                                                : "切换来源";
+    lv_label_set_text_fmt(setting_ui.title, "%s  /  %s", local ? "本地" : "应用", action);
+    if(local) {
+        lv_obj_set_style_max_width(setting_ui.status, 272, 0);
+        lv_label_set_text(setting_ui.status, local->file);
+    } else {
+        char size[24];
+        apps_size_text(size, offer->download_kib);
+        lv_label_set_text_fmt(setting_ui.status, "%s · %s", offer->cached ? "已下载" : "安装包", size);
+    }
+
+    lv_label_set_text_fmt(centered(panel, "", -43, WHITE, base_font_18), "%s  ·  %s", local ? local->name : app->name,
+                          local ? local->id : app->id);
+    lv_obj_t * change = centered(panel, "", -13, WHITE, base_font_16);
+    const char * from = backup ? saved : current;
+    if(*from)
+        lv_label_set_text_fmt(change, "%s v%s  至  v%s", backup ? "正式版备份" : "版本", from, version);
+    else
+        lv_label_set_text_fmt(change, "%s v%s", backup ? "首次备份" : "安装", version);
+    provenance(panel, source, local ? local->digest : offer->digest, other);
+    if(backup) {
+        const char * warning = older ? "将降级并替换原备份" : *saved ? "原备份将被替换" : "不切换应用";
+        lv_label_set_text_fmt(centered(panel, "", 40, *saved ? 0xff928f : MUTED, base_font_14), "%s，仍使用开发版 v%s",
+                              warning, current);
+        return older ? "确认降级备份" : *saved ? "确认替换备份" : "确认保存备份";
+    }
+    centered(panel,
+             older   ? "降级可能导致数据不兼容，请先备份"
+             : other ? "请确认信任此发布者后再安装"
+                     : "安装后下次启动生效，保留用户配置",
+             40, other || older ? 0xff928f : MUTED, base_font_14);
+    return !*current ? "确认安装" : older ? "确认降级" : local ? "确认更换" : offer->update ? "确认更新" : "确认换源";
+}
+
+void apps_package_confirm(const settings_apps_t * s, const app_record_t * app)
+{
+    bool local          = s->screen == APPS_LOCAL_CONFIRM;
+    bool download       = !local && s->action == APP_UPDATE;
+    lv_obj_t * panel    = ui_box(setting_ui.body, 12, 0, 512, 124, 12, PANEL);
+    const char * action = local || download ? install_review(s, app, panel) : deploy_review(s, app, panel);
+    int width           = download ? 166 : 253;
+    button(setting_ui.body, APP_CANCEL, 12, width, "取消", s->confirm == APP_CANCEL, WHITE);
+    if(download)
+        button(setting_ui.body, APP_DOWNLOAD_ONLY, 185, 166, app->offer->cached ? "校验缓存" : "仅下载",
+               s->confirm == APP_DOWNLOAD_ONLY, WHITE);
+    button(setting_ui.body, APP_PROCEED, 524 - width, width, action, s->confirm == APP_PROCEED,
+           !local && s->action == APP_UNINSTALL ? 0xff928f : CONNECTED);
     lv_label_set_text(setting_ui.hint_enter, "确认");
     lv_label_set_text(setting_ui.hint_back, "取消");
 }

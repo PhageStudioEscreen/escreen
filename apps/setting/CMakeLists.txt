@@ -85,6 +85,25 @@ if(PGS_SETTING_TESTS_ONLY AND NOT DEFINED PGS_CONFIG_INCLUDED)
     target_compile_definitions(setting_test_support PRIVATE PC_SIM=1)
     target_include_directories(setting_test_support PUBLIC ../../modules/cjson ../../utils)
     add_executable(test_setting_apps ../../sim/tools/test_setting_apps.c ${setting_model} ${setting_provider})
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_executable(setting_package_driver tests/package_driver.c
+        src/backend/common/apps.c src/backend/common/storage.c src/backend/common/packages.c
+        src/backend/common/deploy.c src/backend/common/package_run.c ../../utils/pgs_mount.c)
+    target_include_directories(setting_package_driver PRIVATE src ../../modules/settings_client)
+    target_compile_definitions(setting_package_driver PRIVATE PC_SIM=1)
+    target_compile_options(setting_package_driver PRIVATE -std=gnu99 -Wall -Wextra -Werror -UNDEBUG)
+    target_link_libraries(setting_package_driver PRIVATE setting_test_support m pthread)
+    add_test(NAME test_setting_package_flow COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_package_flow.py" $<TARGET_FILE:setting_package_driver>)
+    set_tests_properties(test_setting_package_flow PROPERTIES SKIP_RETURN_CODE 77
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../.." TIMEOUT 180)
+    add_executable(setting_package_ui tests/package_ui.c ${setting_model} ${setting_provider})
+    target_compile_definitions(setting_package_ui PRIVATE PC_SIM=1)
+    target_include_directories(setting_package_ui PRIVATE src)
+    target_compile_options(setting_package_ui PRIVATE -std=gnu99 -Wall -Wextra -Werror -UNDEBUG)
+    target_link_libraries(setting_package_ui PRIVATE setting_test_support setting_proxy_validation m pthread)
+    add_test(NAME test_setting_package_ui COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_package_ui.py" $<TARGET_FILE:setting_package_ui>)
     add_executable(test_pgs_paths ../../sim/tools/test_pgs_paths.c)
     # Intentionally link a second implementation, without any mock objects.
     add_executable(test_setting_backend ../../sim/tools/test_setting_backend.c ${setting_model})

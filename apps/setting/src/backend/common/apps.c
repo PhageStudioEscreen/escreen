@@ -42,6 +42,7 @@ static void release_record(app_record_t * app)
 
 static void release(app_catalog_t * catalog)
 {
+    packages_release(catalog);
     for(int i = 0; i < catalog->count; i++) release_record(&catalog->items[i]);
     free(catalog->root);
     free(catalog->local);
@@ -94,6 +95,8 @@ static bool append(app_catalog_t * catalog, const char * share, const char * id,
         const cJSON * publisher = cJSON_GetObjectItemCaseSensitive(receipt, "source");
         const cJSON * label     = cJSON_GetObjectItemCaseSensitive(receipt, "label");
         const cJSON * method    = cJSON_GetObjectItemCaseSensitive(receipt, "method");
+        const cJSON * digest    = cJSON_GetObjectItemCaseSensitive(receipt, "sha256");
+        if(nonempty(digest) && strlen(digest->valuestring) == 64) strcpy(app->origin_digest, digest->valuestring);
         if(nonempty(publisher) && strlen(publisher->valuestring) < sizeof(app->origin))
             strcpy(app->origin, publisher->valuestring);
         if(nonempty(label) && strlen(label->valuestring) < sizeof(app->origin_label))
@@ -156,7 +159,9 @@ static bool apply(app_record_t * app, app_action_t action)
     if(action == APP_UPDATE || action == APP_ROLLBACK) {
         /* Only unmanaged previews use apply() for version changes. */
         const char * target = action == APP_UPDATE ? app->update_version : app->rollback_version;
-        if(!target || !*target || app->offer || strlen(app->version) >= sizeof(app->rollback_version)) return false;
+        if(!target || !*target || app->inventoried || app->offer ||
+           strlen(app->version) >= sizeof(app->rollback_version))
+            return false;
         char * version = strdup(target);
         if(!version) return false;
         if(action == APP_UPDATE)
@@ -168,10 +173,6 @@ static bool apply(app_record_t * app, app_action_t action)
         app->update_version = preview_update(app);
     } else if(action == APP_CLEAR_DATA && app->can_clear_config) {
         return platform_apps_clear_config(app);
-    } else if(action == APP_UNINSTALL) {
-        app->removed  = true;
-        app->size_kib = app->data_kib = 0;
-        app->update_version           = NULL;
     } else
         return false;
     return true;
