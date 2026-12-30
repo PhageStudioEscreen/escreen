@@ -26,7 +26,7 @@
 | D11 | 键盘查询、共享电池缓存及应用接入 | [第三阶段实测](../setting-device/phase3/verification.md#实板记录)：1.91 增量部署；充电切换、实体重插和 Monitor 唤醒与收键[仍待补测](../setting-device/phase3/README.md#现场补测清单)。 |
 | D12 | 设置静态分析、无屏测试、私有总线及 sanitizer 回归 | [工作流](../../.github/workflows/cibuild.yml) · [服务测试](../../services/settingsd/tests/)。不替代真实外设验证。 |
 | D13 | 实板分阶段设计、验证方法与回退顺序 | [阶段索引](../setting-device/README.md) · [模块契约](../setting-device/contracts.md)。第 4–8 阶段为设计，未接通实板控制。 |
-| D14 | [应用网络代理后端](../setting-device/proxy.md) | HTTP、SOCKS5、Mixed 配置与桌面环境同步。私有总线、ARM 交叉构建和 1.91 实板临时端口验证通过；实际代理、USB ICS 切换和完整固件待验收。 |
+| D14 | [应用网络代理后端](../setting-device/proxy.md) | HTTP、SOCKS5、Mixed 与桌面环境同步。1.91 实板已验证已保存的 Mixed 代理和 Google 统一延迟；USB ICS 切换和完整固件待验收。 |
 | D15 | [时区与时制后端](../setting-device/phase8/clock.md) | 独立偏好、恢复及失败处理；1.91 实板回读北京 / 上海、24 小时。设置页保存、实板切换及断电恢复待验收。 |
 | D16 | [独立发布清单与预检](../ci.md#发布清单与首发演练)及[个人发布工具](../../tools/pgs_publish.py) | 五项稳定应用和一个 ARM 运行库本地演练；[回环 HTTPS 测试](../../sim/tools/test_pgs_publish.py)覆盖首次安装、更新与离线回滚。未发布线上应用。 |
 

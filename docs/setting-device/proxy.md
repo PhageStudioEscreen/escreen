@@ -78,7 +78,7 @@ if (job && pgs_proxy_poll(job, &event)) {
   不拦截自建 socket、不接管所有流量、不修改系统 DNS、路由、NTP 或 SSH。
   使用可信代理；HTTP 明文内容及 CONNECT/SOCKS 目标对代理可见，HTTPS 保持端到端系统验证。
 - [Python 适配](../../services/settingsd/proxy/pgs_proxy.py)与[启动钩子](../../services/settingsd/proxy/pgs_proxy.pth)
-  需由配套 Buildroot 的 pgs-escreen 包安装到目标 Python site-packages，缺少该模块时探测会返回 ProbeFailed。只在桌面 SOCKS5 模式为 urllib 的
+  由配套 Buildroot 的 pgs-escreen 包安装到目标 Python site-packages。只在桌面 SOCKS5 模式为 urllib 的
   socks5h 请求适配连接，不更换全局 socket、不修改 SSLContext。不加载 site 的 Python 启动方式不适用。
   更换 Python 版本需复测 urllib 的连接工厂。仅更新 setting 应用不会安装系统支持。
 - 回退：优先关闭代理，重新打开联网应用。固件回退时配套恢复系统服务、总线策略及 Python 组件；
@@ -86,7 +86,7 @@ if (job && pgs_proxy_poll(job, &event)) {
 
 ## 验证
 
-在已安装 GLib 开发包、D-Bus 工具、OpenSSL、python3-dbus 和 python3-gi 的 Linux 主机运行：
+主机隔离回归需要 Linux、GLib 开发包、D-Bus 工具、OpenSSL、python3-dbus 和 python3-gi。
 
 ```sh
 tmp=$(mktemp -d)
@@ -101,7 +101,7 @@ ctest --test-dir "$tmp" --output-on-failure
 ARM 交叉构建服务和客户端；使用 Buildroot 安装钩子临时暂存并编译 Python 模块，
 QEMU 中的目标 Python 3.11、curl 和探测器经临时测试端口访问可信站点，三种配置均返回 HTTP 200，
 SOCKS5 下 Python 与 curl 均拒绝主机名不匹配的证书。Mixed 按 HTTP 路径验证，并非真实双协议服务器验收。
-以上为隔离环境验证，不代表实板或实际业务验收。
+这组结果仅覆盖隔离环境。实板验证见下方，完整固件、USB ICS 切换、断电重启及目标业务仍需单独验收。
 
 ### 2026-12-30 · EScreen 1.91 实板更新（首次部署，原测速目标）
 
@@ -115,7 +115,7 @@ SOCKS5 下 Python 与 curl 均拒绝主机名不匹配的证书。Mixed 按 HTTP
 WLAN 联网后 ntpd 自动校时；GetProxy 返回关闭且可写，桌面获得会话环境。实机 TestProxy
 经仅在回环监听的临时测试端口，HTTP、SOCKS5、Mixed（HTTP 路径）到 www.python.org 均返回 200，
 HTTP 407 返回 AuthRequired，测试前后配置一致。curl 直连 auth.openai.com 的证书校验通过，HTTP 403 不代表业务登录。
-未修改用户代理、应用、配对和签名信任。尚未验证用户实际代理、应用登录、USB ICS 切换、断电重启或完整固件发布。
+未修改用户代理、应用、配对和签名信任。首次部署时未验证用户实际代理、应用登录、USB ICS 切换、断电重启或完整固件发布。
 
 ### 2026-12-30 · Google 统一延迟
 
