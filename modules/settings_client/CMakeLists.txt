@@ -1,4 +1,4 @@
-add_library(pgs_settings_wire STATIC preferences.c wire.c keyboard_wire.c)
+add_library(pgs_settings_wire STATIC preferences.c wire.c keyboard_wire.c proxy_wire.c)
 target_include_directories(pgs_settings_wire PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 if(STAGING_DIR)
     target_include_directories(pgs_settings_wire SYSTEM PUBLIC
@@ -13,6 +13,6 @@ else()
 endif()
 target_compile_options(pgs_settings_wire PRIVATE -Wall -Wextra -Werror)
 
-add_library(pgs_settings STATIC client.c keyboard_stream.c)
+add_library(pgs_settings STATIC client.c keyboard_stream.c proxy_client.c)
 target_link_libraries(pgs_settings PUBLIC pgs_settings_wire)
 target_compile_options(pgs_settings PRIVATE -Wall -Wextra -Werror)
