@@ -1,4 +1,4 @@
-/* Real package manifests, isolated user data. Updates and removals stay simulated. */
+/* Real package manifests, isolated user data. Only source-preview version changes are simulated. */
 #include "settings_model.h"
 #include "pgs_paths.h"
 
@@ -167,8 +167,8 @@ static void check_cancellation(void)
 {
     const app_record_t * app = apps_selected(s);
     for(int i = 0; i < APP_ACTION_COUNT; i++) {
-        if(i == APP_ROLLBACK) {
-            assert(!settings_select(&m, i)); /* No previous version yet. */
+        if(i == APP_ROLLBACK || i == APP_RESTORE || i == APP_UNINSTALL) {
+            assert(!settings_select(&m, i)); /* No protected slots or real uninstall on a source tree. */
             continue;
         }
         confirm(i);
@@ -250,54 +250,16 @@ static void check_update_and_clear(void)
     key(NAV_BACK);
 }
 
-static void uninstall_selected(void)
+static void check_preview_protection(void)
 {
-    const app_record_t * app = apps_selected(s);
-    int removed = s->selected, count = s->count, updates = s->updates - (app->update_version != NULL);
-    unsigned before = commits;
-    key(NAV_RIGHT);
-    assert(!app->size_unknown && !app->data_unknown && app->size_kib);
-    uint64_t total = app->size_kib + app->data_kib;
-    start(APP_UNINSTALL);
-    assert(settings_tick(&m, 1200) && s->stage == 1 && !app->removed);
-    assert(settings_tick(&m, 900) && s->screen == APPS_DONE && app->removed);
-    assert(apps_selected(s) == app && s->released_kib == total && commits == before + 1);
-    key(NAV_BACK);
-    assert(s->screen == APPS_LIST && s->count == count - 1 && s->updates == updates);
-    assert(!settings_select(&m, APP_ROW_BASE + removed));
-}
-
-static void check_uninstall(void)
-{
-    int removed = s->selected;
-    uninstall_selected();
-    assert(s->selected == removed + 1);
-    key(NAV_UP);
-    assert(s->selected == removed - 1);
-    apps_scroll(s, 1);
-    assert(s->selected == removed + 1);
-    apps_scroll(s, -1);
-    assert(s->selected == removed - 1);
-    assert(settings_select(&m, APP_ROW_BASE + s->catalog.count - 1));
-    uninstall_selected();
-    assert(s->selected == s->catalog.count - 2 && s->top == s->count - APPS_VISIBLE);
+    int count = s->count;
     for(int i = 0; i < s->catalog.count; i++) {
-        if(!s->catalog.items[i].update_version) continue;
-        assert(settings_select(&m, APP_ROW_BASE + i));
-        uninstall_selected();
+        click(APP_ROW_BASE + i);
+        assert(!settings_select(&m, APP_UNINSTALL) && !settings_select(&m, APP_RESTORE));
+        assert(!settings_default_backend.apps->apply(&s->catalog.items[i], APP_UNINSTALL));
+        assert(!s->catalog.items[i].removed && count == s->count);
+        key(NAV_BACK);
     }
-    assert(!s->updates && s->count);
-    char text[SETTINGS_SUMMARY_SIZE], expected[SETTINGS_SUMMARY_SIZE];
-    snprintf(expected, sizeof(expected), "%d 个应用", s->count);
-    assert(!strcmp(settings_summary(&m, text), expected));
-    while(s->count) {
-        assert(apps_selected(s) && !apps_selected(s)->removed);
-        uninstall_selected();
-    }
-    assert(!apps_selected(s) && !s->updates && !s->top);
-    assert(!strcmp(settings_summary(&m, text), "暂无应用"));
-    key(NAV_ENTER);
-    assert(s->screen == APPS_LIST);
     key(NAV_BACK);
     key(NAV_BACK);
 }
@@ -328,7 +290,7 @@ int main(void)
     check_storage();
     check_cancellation();
     check_update_and_clear();
-    check_uninstall();
+    check_preview_protection();
     assert(apps_load(&m, ".")); /* Simulated changes never touch installed files. */
     app_record_t * app = &s->catalog.items[slot("helloworld")];
     apps.measure(app);

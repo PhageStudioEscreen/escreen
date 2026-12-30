@@ -38,11 +38,26 @@ typedef struct
     app_stage_t stages[3];
 } app_operation_t;
 
+/* Retain the exact approved target across downloads and catalog replacement. */
+typedef struct
+{
+    char id[101], current[33], version[33], source[65], digest[65], backup_current[33];
+    char active_digest[65], active_source[65];
+    int previous_index;
+    bool backup_only, local;
+} app_target_t;
+
+typedef enum { CHECK_DETAIL, CHECK_INSTALL, CHECK_RESULT } app_check_t;
+
 typedef struct
 {
     app_catalog_t catalog;
+    app_target_t target;
+    app_check_t check;
+    package_error_t write_error;
+    bool backup_saved;
     apps_screen_t screen;
-    int selected, top, count, updates, available, source_index, local_index;
+    int selected, top, count, updates, backups, available, source_index, local_index;
     bool local_installed, browsing_new, download_only, toggle_source;
     int home_index, version_index, source_action, cache_index;
     char previous_id[2][101];
@@ -54,7 +69,6 @@ typedef struct
     int confirm;
     unsigned stage;
     uint32_t elapsed_ms;
-    uint64_t released_kib;
 } settings_apps_t;
 
 enum { HOME_INSTALLED, HOME_AVAILABLE, HOME_CACHE, HOME_LOCAL, HOME_SOURCES, APP_HOME_COUNT };
@@ -65,6 +79,12 @@ bool apps_matches(const settings_apps_t * s, int i);
 void apps_open_list(settings_apps_t * s, bool available);
 const char * apps_record_source(const app_catalog_t * catalog, const app_record_t * app);
 const char * apps_source_name(const app_catalog_t * catalog, const char * id);
+bool apps_job_cancellable(const settings_apps_t * s);
+const char * apps_error(package_error_t error);
+void apps_package_result(settings_model_t * m, package_job_t job, int result, bool cancelled);
+void apps_inspect(settings_model_t * m);
+void apps_install(settings_model_t * m, bool local);
+void apps_execute(settings_model_t * m);
 void apps_start_job(settings_model_t * m, package_job_t job, int index);
 bool apps_manage_input(settings_model_t * m, settings_key_t key);
 extern const app_operation_t app_operations[APP_ACTION_COUNT];

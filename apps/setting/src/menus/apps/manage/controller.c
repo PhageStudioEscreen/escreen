@@ -5,7 +5,7 @@
 
 const char * apps_source_name(const app_catalog_t * catalog, const char * id)
 {
-    if(!id || !*id) return "系统内置";
+    if(!id || !*id || !strcmp(id, "builtin")) return "系统内置";
     if(!strcmp(id, "official")) return "官方软件源";
     for(int i = 0; i < catalog->source_count; i++) {
         const app_source_t * src = &catalog->sources[i];
@@ -50,6 +50,8 @@ static void home_input(settings_model_t * m, settings_key_t key)
         }
         if(pos <= HOME_AVAILABLE) {
             apps_open_list(s, pos == HOME_AVAILABLE);
+            if(pos == HOME_AVAILABLE && s->catalog.root && !s->available)
+                s->source_notice = s->catalog.has_catalog ? "没有可安装的应用" : "暂无软件目录，请先刷新软件源";
         } else if(!s->catalog.root)
             s->source_notice = "请连接包管理测试根";
         else if(pos == HOME_CACHE) {

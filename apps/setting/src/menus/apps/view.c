@@ -4,6 +4,7 @@
 #include <string.h>
 
 static lv_obj_t *version_label, *source_button;
+static bool progress_rendered;
 
 static void destroy(lv_event_t * event)
 {
@@ -100,16 +101,25 @@ static void list_row(lv_obj_t * panel, int index, int y, bool divider)
     lv_obj_add_event_cb(line, swipe, LV_EVENT_RELEASED, NULL);
     const char * origin = apps_record_source(&s->catalog, app);
     lv_obj_t * name     = ui_text_at(line, app->name, base_font_16, WHITE, LV_ALIGN_LEFT_MID, 12, 0);
-    fit(name, app->name, base_font_16, 120, selected);
-    lv_obj_t * release = ui_text_at(line, "", base_font_14, MUTED, LV_ALIGN_LEFT_MID, 141, 0);
+    fit(name, app->name, base_font_16, 103, selected);
+    lv_obj_t * release = ui_text_at(line, "", base_font_14, MUTED, LV_ALIGN_LEFT_MID, 123, 0);
     lv_label_set_text_fmt(release, "v%s", app->version);
-    fit(release, lv_label_get_text(release), base_font_14, 72, selected);
+    fit(release, lv_label_get_text(release), base_font_14, 90, selected);
     lv_obj_t * src = ui_text_at(line, origin, base_font_14, MUTED, LV_ALIGN_LEFT_MID, 221, 0);
-    bool badge     = app->available || app->update_version;
+    bool badge     = app->available || app->update_version || app->backup_available;
     fit(src, origin, base_font_14, badge ? 87 : 150, selected);
     if(badge) {
-        lv_obj_t * pill = ui_box(line, 313, 6, 61, 22, 7, 0x442635);
-        ui_center(pill, app->available ? "可安装" : "有更新", base_font_14, CONNECTED, 0, 0);
+        lv_obj_t * pill     = ui_box(line, 313, 6, 61, 22, 7, 0x442635);
+        const char * action = app->available ? "可安装" : !s->catalog.root ? "模拟" : "有更新";
+        for(int i = 0; i < app->offer_count; i++) {
+            const app_offer_t * o = &app->offers[i];
+            if(app->backup_available && o->backup_only && !o->unsafe && !o->conflict && !o->current &&
+               (o->update || !*o->backup_current)) {
+                action = *o->backup_current ? "备份更新" : "可备份";
+                break;
+            }
+        }
+        ui_center(pill, action, base_font_14, CONNECTED, 0, 0);
     }
     ui_text_at(line, LV_SYMBOL_RIGHT, &lv_font_montserrat_12, selected ? WHITE : MUTED, LV_ALIGN_RIGHT_MID, -10, 0);
 }
@@ -121,18 +131,22 @@ static void list_show(void)
     const int count            = apps_list_count(s);
     lv_label_set_text(setting_ui.title, s->browsing_new ? "应用  /  未安装应用" : "应用  /  已安装应用");
     if(s->source_notice) {
-        lv_obj_set_style_text_color(setting_ui.status, lv_color_hex(0xff928f), 0);
+        lv_obj_set_style_text_color(setting_ui.status, lv_color_hex(m->write_failed ? 0xff928f : WHITE), 0);
         lv_label_set_text(setting_ui.status, s->source_notice);
-    } else if(!s->browsing_new && s->updates)
+    } else if(!s->browsing_new && s->backups)
+        lv_label_set_text_fmt(setting_ui.status, "%d 个应用 · %d 个可备份", count, s->backups);
+    else if(!s->browsing_new && s->updates)
         lv_label_set_text_fmt(setting_ui.status, "%d 个应用 · %d 个可更新", count, s->updates);
     else
         lv_label_set_text_fmt(setting_ui.status, "%d 个应用", count);
     if(!count) {
         ui_footer(false, true);
         ui_icon(setting_ui.body, m->home, 63, BODY_H / 2, RADIO_ICON);
-        lv_obj_t * panel = ui_box(setting_ui.body, 122, 0, 402, BODY_H, 12, PANEL);
-        ui_center(panel, s->browsing_new ? "暂无未安装应用" : "暂无已安装应用", base_font_18, WHITE, 0,
-                  s->browsing_new ? -14 : 0);
+        lv_obj_t * panel   = ui_box(setting_ui.body, 122, 0, 402, BODY_H, 12, PANEL);
+        const char * empty = !s->browsing_new                             ? "暂无已安装应用"
+                             : s->catalog.root && !s->catalog.has_catalog ? "软件源目录不可用"
+                                                                          : "暂无可安装版本";
+        ui_center(panel, empty, base_font_18, WHITE, 0, s->browsing_new ? -14 : 0);
         if(s->browsing_new) ui_center(panel, "按 R 管理软件源并刷新清单", base_font_14, MUTED, 0, 17);
         return;
     }
@@ -158,9 +172,17 @@ static void list_show(void)
     }
 }
 
+static const char * backup_state(bool current, bool older, const char * saved)
+{
+    if(current) return "已备份";
+    if(older) return "降级备份";
+    return *saved ? "更新备份" : "保存备份";
+}
+
 static void versions_show(const settings_apps_t * s, const app_record_t * app)
 {
     lv_label_set_text(setting_ui.title, "应用  /  选择来源和版本");
+    lv_obj_set_style_max_width(setting_ui.status, 272, 0);
     if(app->available) lv_label_set_text_fmt(version_label, "v%s", app->offers[s->version_index].version);
     const app_offer_t * selected = &app->offers[s->version_index];
     if(s->source_notice)
@@ -184,17 +206,21 @@ static void versions_show(const settings_apps_t * s, const app_record_t * app)
         lv_obj_t * version = ui_text_at(line, "", base_font_14, WHITE, LV_ALIGN_LEFT_MID, 166, 0);
         lv_label_set_text_fmt(version, "v%s", o->version);
         fit(version, lv_label_get_text(version), base_font_14, 103, focus);
-        const char * state = o->current       ? "当前版本"
+        const char * state = o->unsafe        ? "需升级工具"
+                             : o->conflict    ? "版本冲突"
+                             : o->backup_only ? backup_state(o->current, o->older, o->backup_current)
+                             : o->current     ? "当前版本"
                              : o->older       ? "降级"
                              : o->update      ? "更新"
                              : app->available ? "安装"
                                               : "换源";
         lv_obj_t * status  = ui_text_at(line, "", base_font_14,
-                                       o->older     ? 0xff928f
-                                        : o->current ? MUTED
-                                                     : CONNECTED,
+                                       o->unsafe || o->conflict || o->older ? 0xff928f
+                                        : o->current                         ? MUTED
+                                                                             : CONNECTED,
                                         LV_ALIGN_RIGHT_MID, -12, 0);
-        lv_label_set_text_fmt(status, "%s%s", o->cached && !o->current ? "已下载 · " : "", state);
+        bool cached        = o->cached && !o->current && !o->unsafe && !o->conflict;
+        lv_label_set_text_fmt(status, "%s%s", cached ? "缓存 · " : "", state);
         ui_clickable(line, ui_click_item, idx);
         lv_obj_add_flag(line, LV_OBJ_FLAG_PRESS_LOCK);
         lv_obj_add_event_cb(line, swipe, LV_EVENT_PRESSED, NULL);
@@ -253,8 +279,20 @@ static void operation_show(const settings_apps_t * s)
 {
     const char * title   = "应用  /  软件源";
     const char * message = "正在保存软件源设置";
-    bool cancel          = false;
+    bool cancel          = apps_job_cancellable(s);
     switch(s->job) {
+        case PKG_INVENTORY:
+            title   = "应用  /  核对状态";
+            message = s->check == CHECK_RESULT ? "正在核对写入结果" : "正在读取本机应用清单";
+            break;
+        case PKG_LIST:
+            title   = "应用  /  详情";
+            message = "正在检查可回滚版本";
+            break;
+        case PKG_PLAN:
+            title   = "应用  /  操作预检";
+            message = "正在核对版本、来源和运行库";
+            break;
         case PKG_CLEAN:
             title   = "应用  /  下载缓存";
             message = "正在清理下载缓存";
@@ -266,21 +304,14 @@ static void operation_show(const settings_apps_t * s)
         case PKG_LOCAL_SCAN:
             title   = "应用  /  本地安装";
             message = "正在检查本地安装包";
-            cancel  = true;
             break;
         case PKG_LOCAL_INSTALL:
-            title   = "应用  /  本地安装";
-            message = "正在校验并安装，请勿关机";
+            title = "应用  /  本地安装";
+            message = s->target.backup_only ? "正在校验并保存正式版备份" : "正在校验并安装，请勿关机";
             break;
-        case PKG_GITHUB_CHECK:
-            message = "正在检查 GitHub 发布信息";
-            cancel  = true;
-            break;
+        case PKG_GITHUB_CHECK: message = "正在检查 GitHub 发布信息"; break;
         case PKG_GITHUB_ADD: message = "正在验证并添加软件源"; break;
-        case PKG_REFRESH:
-            message = "正在刷新应用清单";
-            cancel  = true;
-            break;
+        case PKG_REFRESH: message = "正在刷新应用清单"; break;
         default: break;
     }
     lv_label_set_text(setting_ui.title, title);
@@ -293,7 +324,7 @@ static void operation_show(const settings_apps_t * s)
     ui_icon(setting_ui.body, setting_ui.model.home, 63, BODY_H / 2, RADIO_ICON);
     lv_obj_t * panel = ui_box(setting_ui.body, 122, 0, 402, BODY_H, 12, PANEL);
     lv_obj_align(ui_radio_spinner_create(panel, 22), LV_ALIGN_CENTER, 0, -21);
-    ui_center(panel, message, base_font_16, WHITE, 0, 18);
+    ui_center(panel, s->cancelling ? "正在取消" : message, base_font_16, WHITE, 0, 18);
 }
 
 static void local_show(const settings_apps_t * s)
@@ -301,6 +332,7 @@ static void local_show(const settings_apps_t * s)
     lv_label_set_text(setting_ui.title, "应用  /  本地安装");
     lv_obj_remove_flag(source_button, LV_OBJ_FLAG_HIDDEN);
 
+    lv_obj_set_style_max_width(setting_ui.status, 250, 0);
     lv_obj_align(setting_ui.status, LV_ALIGN_RIGHT_MID, -99, 0);
     int count = s->catalog.local_count;
     if(s->source_notice)
@@ -337,14 +369,20 @@ static void local_show(const settings_apps_t * s)
             lv_label_set_text_fmt(ver, "v%s", app->version);
             fit(ver, lv_label_get_text(ver), base_font_14, 85, idx == s->local_index);
         }
-        const char * state = app->status == LOCAL_READY         ? (app->older     ? "可降级"
+        const char * state = app->unsafe     ? "需升级工具"
+                             : app->conflict ? "版本冲突"
+                             : app->backup_only && (app->status == LOCAL_READY || app->status == LOCAL_OLD)
+                                 ? backup_state(app->status == LOCAL_OLD, app->older, app->backup_current)
+                             : app->status == LOCAL_READY       ? (app->older     ? "可降级"
                                                                    : app->upgrade ? "可更换"
                                                                                   : "可安装")
                              : app->status == LOCAL_OLD         ? "无需安装"
                              : app->status == LOCAL_MISSING_LIB ? "缺少共享库"
                                                                 : "验证失败";
-        ui_text_at(line, state, base_font_14, app->status == LOCAL_READY ? CONNECTED : MUTED, LV_ALIGN_RIGHT_MID, -14,
-                   0);
+        uint32_t color     = app->unsafe || app->conflict || app->older ? 0xff928f
+                             : app->status == LOCAL_READY               ? CONNECTED
+                                                                        : MUTED;
+        ui_text_at(line, state, base_font_14, color, LV_ALIGN_RIGHT_MID, -14, 0);
         ui_clickable(line, ui_click_item, idx);
         lv_obj_add_flag(line, LV_OBJ_FLAG_PRESS_LOCK);
         lv_obj_add_event_cb(line, swipe, LV_EVENT_PRESSED, NULL);
@@ -353,8 +391,16 @@ static void local_show(const settings_apps_t * s)
     lv_label_set_text(setting_ui.hint_enter, "查看");
 }
 
+static bool refresh(void)
+{
+    /* A readback spinner and the progress panel can both have APPS_RUNNING.
+     * Never reuse step widgets or an identity label after a full rebuild. */
+    return progress_rendered && apps_progress_update();
+}
+
 static void reset(void)
 {
+    progress_rendered = false;
     lv_obj_add_flag(source_button, LV_OBJ_FLAG_HIDDEN);
 
     lv_obj_set_style_max_width(setting_ui.status, 310, 0);
@@ -365,7 +411,7 @@ static void show(void)
 {
     const settings_apps_t * s = &setting_ui.model.apps;
     const app_record_t * app  = apps_selected(s);
-    if(s->job != PKG_IDLE && s->job != PKG_INSTALL && s->job != PKG_DOWNLOAD && s->job != PKG_ROLLBACK) {
+    if(s->job != PKG_IDLE && s->job != PKG_INSTALL && s->job != PKG_DOWNLOAD && s->job != PKG_APPLY) {
         operation_show(s);
         return;
     }
@@ -374,16 +420,16 @@ static void show(void)
         apps_manage_show(s);
         return;
     }
-    if(s->screen == APPS_CONFIRM && s->action == APP_UPDATE && app && app->offer) {
-        apps_version_confirm(s, app);
+    if(s->screen == APPS_LOCAL_CONFIRM ||
+       (s->screen == APPS_CONFIRM && s->catalog.root && s->action != APP_CLEAR_DATA)) {
+        apps_package_confirm(s, app);
         return;
     }
     if(s->screen == APPS_LOCAL) {
         local_show(s);
         return;
     }
-    if(s->screen == APPS_GITHUB || s->screen == APPS_RENAME || s->screen == APPS_TRUST ||
-       s->screen == APPS_LOCAL_CONFIRM) {
+    if(s->screen == APPS_GITHUB || s->screen == APPS_RENAME || s->screen == APPS_TRUST) {
         apps_import_show(s);
         return;
     }
@@ -396,20 +442,18 @@ static void show(void)
         versions_show(s, app);
     else if(s->screen == APPS_LIST)
         list_show();
-    else if(s->screen == APPS_RUNNING || s->screen == APPS_DONE)
+    else if(s->screen == APPS_RUNNING || s->screen == APPS_DONE) {
+        progress_rendered = true;
         apps_progress_show();
-    else
+    } else
         apps_detail_show();
 }
 
 static bool input(settings_key_t key)
 {
     const settings_apps_t * s = &setting_ui.model.apps;
-    if(s->job == PKG_CLEAN || s->job == PKG_CACHE_SCAN || s->job == PKG_RENAME || s->job == PKG_REMOVE ||
-       s->job == PKG_INSTALL || s->job == PKG_ROLLBACK || s->job == PKG_TOGGLE || s->job == PKG_LOCAL_INSTALL ||
-       s->job == PKG_GITHUB_ADD)
-        return true;
-    if(s->job != PKG_IDLE || s->screen == APPS_RUNNING) return key != NAV_BACK;
+    if(s->job != PKG_IDLE) return key != NAV_BACK || !apps_job_cancellable(s);
+    if(s->screen == APPS_RUNNING) return key != NAV_BACK;
     if((s->screen == APPS_GITHUB || s->screen == APPS_RENAME) && key == NAV_ENTER && setting_ui.text_input) {
         const char * value = lv_textarea_get_text(setting_ui.text_input);
         char * dest =
@@ -424,6 +468,7 @@ static bool input(settings_key_t key)
 static bool text_key(uint32_t key)
 {
     settings_apps_t * s = &setting_ui.model.apps;
+    if(s->job != PKG_IDLE) return false;
     if(s->screen == APPS_GITHUB || s->screen == APPS_RENAME) return ui_radio_text_key(key, false);
     if((key == 'l' || key == 'L') && (s->screen == APPS_HOME || s->screen == APPS_LIST) && s->catalog.root) {
         s->home_index = HOME_LOCAL;
@@ -435,9 +480,5 @@ static bool text_key(uint32_t key)
     return false;
 }
 
-const settings_view_t apps_view = {.create   = create,
-                                   .reset    = reset,
-                                   .input    = input,
-                                   .text_key = text_key,
-                                   .show     = show,
-                                   .refresh  = apps_progress_update};
+const settings_view_t apps_view = {
+    .create = create, .reset = reset, .input = input, .text_key = text_key, .show = show, .refresh = refresh};

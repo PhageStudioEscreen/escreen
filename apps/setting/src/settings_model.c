@@ -377,10 +377,22 @@ static navigation_t navigation(const settings_model_t * m)
             n.subpanel = m->wifi.local.open;
             break;
         case PAGE_APPS:
-            n.focus    = m->apps.selected;
-            n.action   = m->apps.home_index;
-            n.panel    = m->apps.screen;
-            n.subpanel = m->apps.version_index;
+            n.focus  = m->apps.selected;
+            n.panel  = m->apps.screen;
+            n.action = m->apps.screen == APPS_DETAIL ? (int)m->apps.action : m->apps.home_index;
+            switch(m->apps.screen) {
+                case APPS_VERSIONS: n.subpanel = m->apps.version_index; break;
+                case APPS_LOCAL: n.subpanel = m->apps.local_index; break;
+                case APPS_CACHE: n.subpanel = m->apps.cache_index; break;
+                case APPS_SOURCES: n.subpanel = m->apps.source_index; break;
+                case APPS_SOURCE_DETAIL: n.subpanel = m->apps.source_action; break;
+                case APPS_CONFIRM:
+                case APPS_LOCAL_CONFIRM:
+                case APPS_TRUST:
+                case APPS_CLEAN:
+                case APPS_REMOVE: n.subpanel = m->apps.confirm; break;
+                default: break;
+            }
             break;
         case PAGE_USB:
             n.focus    = m->usb.focus;

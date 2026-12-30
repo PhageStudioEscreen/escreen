@@ -27,25 +27,6 @@ void apps_import_show(const settings_apps_t * s)
     const app_catalog_t * catalog = &s->catalog;
     lv_obj_t * panel              = ui_box(setting_ui.body, 12, 0, 512, 126, 12, PANEL);
     lv_label_set_text(setting_ui.status, "");
-    if(s->screen == APPS_LOCAL_CONFIRM) {
-        const local_app_t * app = &catalog->local[s->local_index];
-        lv_label_set_text(setting_ui.title, "应用  /  本地安装");
-        bool other = strcmp(app->source, "official") != 0;
-        lv_label_set_text(setting_ui.status, other ? "非官方源 · 签名已验证" : "官方签名已验证");
-        if(other) lv_obj_set_style_text_color(setting_ui.status, lv_color_hex(0xff928f), 0);
-        lv_obj_t * title = line(panel, "", base_font_18, WHITE, -32);
-        lv_label_set_text_fmt(title, "%s   v%s", app->name, app->version);
-        line(panel, app->file, base_font_14, MUTED, -5);
-        const char * display = apps_source_name(catalog, app->source);
-        bool show_id         = other && strcmp(display, app->source);
-        lv_label_set_text_fmt(line(panel, "", base_font_14, CONNECTED, 19), "来源：%s%s%s", display,
-                              show_id ? " · " : "", show_id ? app->source : "");
-        if(other || app->older)
-            line(panel, app->older ? "降级可能导致数据不兼容，请确认已备份" : "非官方源，请确认信任此发布者后再安装",
-                 base_font_14, 0xff928f, 44);
-        confirm(s, app->older ? "确认降级" : app->upgrade ? "确认更换" : "确认安装");
-        return;
-    }
     bool rename = s->screen == APPS_RENAME;
     lv_label_set_text(setting_ui.title, rename              ? "软件源  /  重命名"
                                         : *catalog->replace ? "软件源  /  修改仓库地址"
@@ -54,13 +35,13 @@ void apps_import_show(const settings_apps_t * s)
         lv_label_set_text(setting_ui.status, "请独立核对公钥指纹");
         lv_label_set_text_fmt(line(panel, "", base_font_16, WHITE, -43), "%s  ·  %s", catalog->publisher,
                               catalog->project);
-        line(panel, "仅在 SHA-256 指纹与发布者提供的一致时信任", base_font_14, MUTED, -15);
+        line(panel, "请通过其他渠道向发布者核对以下完整 SHA-256 指纹", base_font_14, MUTED, -15);
         char first[33];
         lv_memcpy(first, catalog->fingerprint, 32);
         first[32] = 0;
         line(panel, first, base_font_16, WHITE, 13);
         line(panel, catalog->fingerprint + 32, base_font_16, WHITE, 39);
-        confirm(s, *catalog->replace ? "信任并修改" : "信任并添加");
+        confirm(s, *catalog->replace ? "已核对，信任并修改" : "已核对，信任并添加");
         return;
     }
     ui_footer(true, false);

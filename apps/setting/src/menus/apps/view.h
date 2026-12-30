@@ -8,4 +8,4 @@ bool apps_progress_update(void);
 void apps_version_show(const app_record_t * app);
 void apps_import_show(const settings_apps_t * s);
 void apps_manage_show(const settings_apps_t * s);
-void apps_version_confirm(const settings_apps_t * s, const app_record_t * app);
+void apps_package_confirm(const settings_apps_t * s, const app_record_t * app);
