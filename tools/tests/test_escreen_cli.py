@@ -210,6 +210,22 @@ class HostCommands(unittest.TestCase):
         self.configure(scope="deploy", deployment=dict(row, plan=dict(plan, pick="rollback:clock"), verified="installed"))
         self.run_cli(*args, error="BAD_REPLY")
 
+    def test_release_backup_receipt_never_claims_installation(self):
+        args = ["device", "deploy-receipt", *TARGET, "--request-id", "test-01"]
+        plan = dict(pick="install:"+"b"*64, app="clock", name="Clock", version="1.1.0", current="2.0.0-dev",
+                    source="official", token="a"*64, sha256="b"*64, publisher="f"*64, required=120,
+                    core="libpgs_core_0123456789abcdef.so.0.1.1", install_runtime=False,
+                    risks=["replace_release"], backup_only=True, backup_current="1.0.0")
+        row = dict(plan=plan, job_id="c"*32, request_id="test-01", state="succeeded", verified="backed_up",
+                   expires=1234, project="")
+        self.configure(scope="deploy", deployment=row)
+        self.assertEqual(self.run_cli(*args)["result"]["deployment"], row)
+        for change in (dict(verified="installed"), dict(plan=dict(plan, risks=["exit_app","replace_release"])),
+                       dict(plan=dict(plan, backup_current="1.0.0-dev")), dict(plan=dict(plan, backup_only=False)),
+                       dict(plan=dict(plan, current="2.0.0")), dict(plan=dict(plan, risks=[]))):
+            self.configure(scope="deploy", deployment=dict(row, **change))
+            self.run_cli(*args, error="BAD_REPLY")
+
     def test_deployment_list_filters_internal_fields_and_checks_each_item(self):
         item = dict(pick="launch:clock", app="clock", name="Clock", version="1.0.0", source="builtin")
         self.configure(scope="deploy", deployment=dict(items=[dict(item, app="other")], skipped=0))

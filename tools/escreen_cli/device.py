@@ -15,14 +15,15 @@ from .project import host_env, snapshot
 
 HINTS = {
     "NO_ORIGINAL": "设备上没有此应用的非开发版备份",
-    "BAD_ORIGINAL": "原版备份或所需运行库无法核验，未替换应用",
-    "HAS_ORIGINAL": "此应用有原版备份，请使用恢复原版",
+    "BAD_ORIGINAL": "正式版备份或所需运行库无法核验，未替换应用",
+    "HAS_ORIGINAL": "此应用有正式版备份，请使用恢复正式版",
     "PKG_UNAVAILABLE": "请核对板端 pgs-pkg 是否提供 deploy，不回退到 Shell",
     "UNTRUSTED_SOURCE": "请在设备上独立核对来源和指纹，不自动信任公钥",
     "BAD_PACKAGE": "核对设备上的包签名、目标平台及内容",
     "MISSING_RUNTIME": "请先备齐签名清单指定的精确版本运行库",
     "NO_SPACE": "设备安装空间不足",
-    "ALREADY_INSTALLED": "设备已经安装相同的软件包",
+    "ALREADY_INSTALLED": "设备已经安装或备份了相同的软件包",
+    "UPGRADE_REQUIRED": "请先更新屏幕包管理器，以保护开发版和正式版备份",
     "VERSION_CONFLICT": "同版本内容或来源不一致，请更改版本并重新打包",
     "MENU_REQUIRED": "无法安全交接前台，请核对设备桌面和 pgs-pkg 版本",
     "APP_RUNNING": "该应用进程已经在运行，未发起第二次启动",
@@ -118,7 +119,7 @@ def deployment_result(row, operation, args):
         formats.core_key(dict(soname=plan["core"], version=plan["core"].split(".so.")[-1]))
         protocol(type(plan["install_runtime"]) is bool and type(plan["required"]) is int and plan["required"] >= 0
                  and isinstance(plan["risks"], list) and len(set(plan["risks"])) == len(plan["risks"])
-                 and set(plan["risks"]) <= {"unofficial", "downgrade", "replace_previous", "switch_app",
+                 and set(plan["risks"]) <= {"unofficial", "downgrade", "replace_previous", "replace_release", "switch_app",
                                             "exit_app", "remove_app", "remove_system"}
                  and ("switch_app" not in plan["risks"] or plan["pick"].startswith("launch:"))
                  and ("exit_app" not in plan["risks"] or plan["pick"].startswith(("install:", "uninstall:", "rollback:", "restore:")))
@@ -128,6 +129,17 @@ def deployment_result(row, operation, args):
         if plan["pick"].startswith("restore:"):
             protocol(plan["current"].endswith("-dev") and not plan["version"].endswith("-dev")
                      and not plan["install_runtime"] and not plan["required"])
+        if (plan["pick"].startswith("install:") and plan["current"].endswith("-dev")
+                and not plan["version"].endswith("-dev")):
+            saved = plan["backup_current"]
+            if saved != "":
+                formats.version(saved)
+            protocol(plan.get("backup_only") is True and not saved.endswith("-dev") and saved != plan["version"]
+                     and bool(saved) == ("replace_release" in plan["risks"])
+                     and not {"replace_previous", "exit_app"}.intersection(plan["risks"]))
+            result.update(backup_only=True, backup_current=saved)
+        else:
+            protocol("backup_only" not in plan and "backup_current" not in plan and "replace_release" not in plan["risks"])
         result.update({k: plan[k] for k in ("current", "sha256", "token", "publisher", "core", "install_runtime",
                                             "required", "risks")})
         if operation == "plan":
@@ -138,7 +150,8 @@ def deployment_result(row, operation, args):
                  and type(row["expires"]) in (int, float) and math.isfinite(row["expires"])
                  and re.fullmatch(r"[\w.-]{0,48}", row["project"]))
         if row["state"] == "succeeded":
-            expected = {"launch":"running", "uninstall":"removed", "restore":"restored"}.get(plan["pick"].partition(":")[0], "installed")
+            expected = {"launch":"running", "uninstall":"removed", "restore":"restored"}.get(
+                plan["pick"].partition(":")[0], "backed_up" if result.get("backup_only") else "installed")
             protocol(row.get("verified") == expected and "code" not in row)
         else:
             protocol("verified" not in row)
