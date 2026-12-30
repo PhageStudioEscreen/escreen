@@ -48,7 +48,7 @@ static bool supported(const settings_model_t * m, settings_page_t page)
     if(page == PAGE_WLAN) return m->wifi.backend != NULL;
     if(!m->backend->stage) return true;
     if(page == PAGE_LANGUAGE) return m->data.clock.mode != CLOCK_LEGACY;
-    return page != PAGE_USB;
+    return page != PAGE_USB || m->data.usb_info.mode != USB_DEMO;
 }
 
 uint8_t settings_number(const settings_model_t * m, setting_id_t key)
@@ -89,6 +89,7 @@ void settings_readonly(settings_item_t * item, const char * text)
 static const settings_controller_t * page_controller(const settings_model_t * m)
 {
     if(m->page == PAGE_HOME) return NULL;
+    if(m->page == PAGE_USB && m->data.usb_info.mode != USB_DEMO) return &usb_info_controller;
     if(m->page == PAGE_LANGUAGE && m->data.clock.mode != CLOCK_LEGACY) return &clock_controller;
     return settings_pages[m->page]->controller;
 }
@@ -199,8 +200,19 @@ bool settings_tick(settings_model_t * m, uint32_t elapsed_ms)
     m->data.audio_watched   = !m->data.audio_suspended && (visible == PAGE_SOUND || visible == PAGE_MICROPHONE);
     m->data.audio_changed   = false;
     m->data.clock_watched   = m->page == PAGE_MORE || m->page == PAGE_LANGUAGE;
-    m->data.info_watched =
-        m->page == PAGE_MORE || m->page == PAGE_ABOUT || m->page == PAGE_STORAGE || m->page == PAGE_LANGUAGE;
+    bool watch_usb          = visible == PAGE_USB && !m->data.audio_suspended && m->data.usb_info.mode != USB_DEMO;
+    if(watch_usb != m->data.usb_watched) {
+        m->data.usb_watched = watch_usb;
+        m->data.usb_session++;
+        m->data.usb_refresh = false;
+        m->usb.refresh_ms   = 0;
+        if(watch_usb) {
+            if(m->backend->stage && m->data.preferences.context) m->data.usb_info = (usb_info_t){.mode = USB_READING};
+            m->data.request_info = true;
+        }
+    }
+    m->data.info_watched = watch_usb || m->page == PAGE_MORE || m->page == PAGE_ABOUT || m->page == PAGE_STORAGE ||
+                           m->page == PAGE_LANGUAGE;
     m->data.keyboard_watched = m->page == PAGE_KEYBOARD_DETAILS;
     m->data.battery_watched  = m->page == PAGE_BATTERY;
     m->data.battery_visible =
@@ -348,7 +360,12 @@ static navigation_t navigation(const settings_model_t * m)
             n.panel    = m->apps.screen;
             n.subpanel = m->apps.version_index;
             break;
-        case PAGE_USB: n.focus = m->usb.focus; break;
+        case PAGE_USB:
+            n.focus    = m->usb.focus;
+            n.panel    = m->usb.detail;
+            n.action   = m->usb.prompt ? m->usb.prompt : m->usb.confirm;
+            n.subpanel = m->usb.editing || m->usb.keep || m->usb.toggle_focus;
+            break;
         case PAGE_SYSTEM: n.action = m->system.confirm; break;
         default: break;
     }

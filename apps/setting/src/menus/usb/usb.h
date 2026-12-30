@@ -19,6 +19,9 @@ enum {
     USB_TEST
 };
 
+/* Confirmation targets must not alias the controls under the dialog. */
+enum { USB_TOGGLE = 40, USB_ASK_CANCEL, USB_ASK_START, USB_RESTORE, USB_ACCEPT, USB_DISMISS };
+
 typedef enum { USB_STOP, USB_ENUMERATE, USB_CONNECT, USB_APPLY, USB_CHECK, USB_STEP_COUNT } usb_step_t;
 
 typedef struct
@@ -32,7 +35,10 @@ typedef struct
 typedef struct
 {
     int focus, return_focus, confirm;
-    bool editing, timed_out;
+    bool editing, timed_out, detail;
+    bool toggle_focus, keep, invalid_input;
+    int prompt;
+    unsigned refresh_ms;
     const char * error;
     usb_network_t draft;
     usb_flow_t flow;
@@ -43,6 +49,16 @@ static inline bool usb_configuring(const settings_usb_t * u)
     return u->focus >= USB_WINDOWS;
 }
 
+extern const settings_controller_t usb_info_controller;
+const char * usb_link_label(const usb_info_t * info);
+const char * usb_protocol_label(const usb_info_t * info);
+bool usb_managed(const settings_model_t * m);
+bool usb_manage_select(settings_model_t * m, int index);
+bool usb_manage_input(settings_model_t * m, settings_key_t key);
+void usb_manage_apply(settings_model_t * m);
+void usb_manage_test(settings_model_t * m);
+bool usb_config_action(const settings_model_t * m, int id);
+const char * usb_toggle_label(const settings_model_t * m);
 bool usb_enabled(const settings_model_t * m);
 bool usb_network_enabled(const settings_model_t * m);
 bool usb_can_configure(const settings_model_t * m);

@@ -51,6 +51,10 @@ if(PGS_SETTING_TESTS_ONLY AND NOT DEFINED PGS_CONFIG_INCLUDED)
     target_include_directories(test_uart_hid PRIVATE ../../utils)
     add_executable(test_setting_bluetooth ../../sim/tools/test_setting_bluetooth.c ${setting_model} ${setting_provider})
     add_executable(test_setting_usb ../../sim/tools/test_setting_usb.c ${setting_model} ${setting_provider})
+    add_executable(test_setting_usb_info tests/test_usb_info.c src/backend/device/usb_info.c ${setting_model} ${setting_provider})
+    target_link_libraries(test_setting_usb_info PRIVATE PkgConfig::GLIB)
+    add_executable(test_setting_usb_control tests/test_usb_control.c ${setting_model} ${setting_provider})
+    target_compile_definitions(test_setting_usb_control PRIVATE PC_SIM=1)
     add_executable(test_setting_clock tests/test_clock.c src/backend/device/clock_info.c
         ${setting_model} ${setting_provider})
     target_link_libraries(test_setting_clock PRIVATE PkgConfig::GLIB)
@@ -73,7 +77,7 @@ if(PGS_SETTING_TESTS_ONLY AND NOT DEFINED PGS_CONFIG_INCLUDED)
     # Intentionally link a second implementation, without any mock objects.
     add_executable(test_setting_backend ../../sim/tools/test_setting_backend.c ${setting_model})
     foreach(test IN ITEMS test_setting test_setting_wlan test_setting_system test_setting_bluetooth test_setting_usb
-                          test_setting_backend test_setting_clock test_setting_capture test_setting_feedback
+                          test_setting_backend test_setting_usb_info test_setting_usb_control test_setting_clock test_setting_capture test_setting_feedback
                           test_setting_playback test_setting_audio test_setting_microphone test_setting_battery
                           test_uart_hid test_setting_apps test_pgs_paths)
         if(NOT test STREQUAL "test_setting_backend")
@@ -84,7 +88,7 @@ if(PGS_SETTING_TESTS_ONLY AND NOT DEFINED PGS_CONFIG_INCLUDED)
         add_test(NAME ${test} COMMAND ${test})
     endforeach()
     set_tests_properties(test_setting_bluetooth test_setting_audio test_setting_microphone PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
-    set_tests_properties(test_setting_apps test_setting_battery test_setting_system test_pgs_paths
+    set_tests_properties(test_setting_apps test_setting_battery test_setting_system test_setting_usb_control test_pgs_paths
         PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../..")
     return()
 endif()
