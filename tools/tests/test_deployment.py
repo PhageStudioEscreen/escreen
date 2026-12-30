@@ -81,6 +81,87 @@ class Deployment(unittest.TestCase):
         return deployment.execute(self.root, dict(action="apply", pick=plan["pick"], token=plan["token"],
                                                  accept=plan["risks"] if accept is None else accept))
 
+    def official_fixture(self):
+        # Disposable test root and publisher only, no firmware key or external network.
+        self.package("1.1.0")
+        folder = self.work/"clock"
+        info = formats.load(folder/"info.json")
+        asset = archive(self.work/"clock.pgsapp", members(folder, info), "",
+                        offline=dict(info=info, source="official", library=self.lib, key=self.key))
+        lib = dict(self.lib, asset=dict(self.lib["asset"], url="https://release.invalid/core.pgslib"))
+        index = dict(format=formats.FORMAT, target=formats.TARGET, source="official", revision=1,
+                     apps=[dict(manifest=info, asset=asset)], libraries=[lib])
+        formats.sign(index, self.key)
+        self.index = self.work/"index.json"
+        self.index.write_text(json.dumps(index))
+        self.source = dict(id="official", enabled=True, priority=200, apps=[], url=str(self.index),
+                           public_key=formats.openssl("pkey", "-in", self.key, "-pubout").decode())
+        patcher = patch("pgs_pkg.client.official", side_effect=lambda: self.source.copy())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return "install:"+asset["sha256"]
+
+    def test_official_catalog_download_and_backup(self):
+        self.apply(self.plan(self.package("3.0.0-dev")))
+        before = deployment.tree_id(self.apps)
+        pick = self.official_fixture()
+        def run(action, **fields):
+            return deployment.execute(self.root, dict(action="official-"+action, **fields))
+        row, = run("list")["items"]
+        self.assertEqual((row["app"], row["version"], row["current"], row["backup_current"]),
+                         ("clock", "1.1.0", "3.0.0-dev", ""))
+        self.assertTrue(row["backup_only"])
+        plan = run("prepare", pick=pick)
+        self.assertEqual(deployment.tree_id(self.apps), before)
+        self.assertTrue(plan["backup_only"])
+        self.assertEqual(plan["source"], "official")
+        with self.assertRaisesRegex(deployment.Refused, "PLAN_CHANGED"):
+            run("apply", pick=pick, token="0"*64, accept=[])
+        self.index.unlink()
+        with patch("pgs_pkg.client.fetch", side_effect=AssertionError("apply must be offline")):
+            result = run("apply", pick=pick, token=plan["token"], accept=plan["risks"])
+        self.assertEqual(result["verified"], "backed_up")
+        self.assertEqual(self.plan("restore:clock")["version"], "1.1.0")
+        self.assertEqual(self.apply(self.plan("restore:clock"))["verified"], "restored")
+
+    def test_official_first_install_rechecks_catalog_and_cached_bytes(self):
+        pick = self.official_fixture()
+        deployment.execute(self.root, dict(action="official-list"))
+        request = dict(action="official-prepare", pick=pick)
+        from pgs_pkg.client import fetch
+        def download(url, asset, output):
+            if asset["file"] == "core.pgslib":
+                output.write(self.runtime.read_bytes())
+            else:
+                fetch(url, asset, output)
+        with patch("pgs_pkg.client.fetch", side_effect=download):
+            plan = deployment.execute(self.root, request)
+        self.assertTrue(plan["install_runtime"])
+        commit = dict(action="official-apply", pick=pick, token=plan["token"], accept=plan["risks"])
+        cache = self.root/"userdata/pgs/cache"
+        (cache/"packages"/(pick[8:]+".pgsapp")).write_bytes(b"damaged")
+        with self.assertRaisesRegex(deployment.Refused, "PLAN_CHANGED"):
+            deployment.execute(self.root, commit)
+        self.assertFalse((self.apps/"clock").exists())
+        self.assertEqual(deployment.execute(self.root, request), plan)
+        cfg = formats.load(self.config)
+        self.config.write_text(json.dumps(dict(cfg, official_enabled=False)))
+        with self.assertRaisesRegex(deployment.Refused, "SOURCE_DISABLED"):
+            deployment.execute(self.root, commit)
+        self.config.write_text(json.dumps(cfg))
+        self.assertEqual(deployment.execute(self.root, commit)["verified"], "installed")
+        self.assertEqual(deployment.execute(self.root, dict(action="inventory"))["items"][0]["source"], "official")
+
+    def test_official_rejects_untrusted_catalog_and_arbitrary_input(self):
+        self.official_fixture()
+        self.index.write_text(self.index.read_text().replace("1.1.0", "1.2.0"))
+        with self.assertRaisesRegex(deployment.Refused, "BAD_CATALOG"):
+            deployment.execute(self.root, dict(action="official-list"))
+        for fields in (dict(action="official-list", url="https://other.invalid"),
+                       dict(action="official-prepare", pick="uninstall:clock")):
+            with self.assertRaisesRegex(deployment.Refused, "BAD_SELECTION"):
+                deployment.execute(self.root, fields)
+
     def test_release_survives_development_iterations_and_restores_offline(self):
         self.apply(self.plan(self.package("2.0.0")))
         live = self.apps/"clock"

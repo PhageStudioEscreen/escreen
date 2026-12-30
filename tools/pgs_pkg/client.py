@@ -360,13 +360,14 @@ class Client:
         if downgrade:
             require(args.allow_downgrade, "older version; confirm with --allow-downgrade")
 
-    def cached(self, src, asset, offline):
+    def cached(self, src, asset, offline, *, quiet=False):
         dest = self.objects / (asset["sha256"] + Path(asset["file"]).suffix)
         if dest.is_file() and not dest.is_symlink() and dest.stat().st_size == asset["bytes"] and sha256(dest) == asset["sha256"]:
             return dest
         require(not offline, f"{asset['file']}: missing or corrupt cached file")
         require(shutil.disk_usage(self.objects).free > asset["bytes"] + (1 << 20), "insufficient cache space")
-        print("Downloading", asset["file"], flush=True)
+        if not quiet:
+            print("Downloading", asset["file"], flush=True)
         with tempfile.NamedTemporaryFile(dir=self.objects, suffix=".part", delete=False) as fp:
             tmp = Path(fp.name)
             try:

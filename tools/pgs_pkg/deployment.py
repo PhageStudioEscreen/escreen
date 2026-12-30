@@ -1,4 +1,4 @@
-"""Offline, device-owned application plans. Never accept a path, key or executable."""
+"""Device-owned application plans. Never accept a path, key or executable."""
 import hashlib
 import json
 import os
@@ -161,8 +161,9 @@ def choices(client):
     return dict(items=picks, skipped=skipped, installed_complete=installed["installed_complete"])
 
 
-def plan(client, pick):
+def plan(client, pick, *, catalog=False, download=False):
     kind, key = selection(pick)
+    need(not catalog or kind == "install", "BAD_SELECTION")
     pkg = client.packages
     size = 0
     extra_runtime = False
@@ -172,7 +173,11 @@ def plan(client, pick):
     original = original_slot = None
     backup_only = False
     if kind == "install":
-        summary, entry, lib, runtime, path = staged(client, key)
+        if catalog:
+            from .official_store import package
+            summary, entry, lib, runtime, path = package(client, key, download=download)
+        else:
+            summary, entry, lib, runtime, path = staged(client, key)
         info = entry["manifest"]
         app, source = info["id"], summary["source"]
         backup_only = summary.get("backup_only", False)
@@ -205,7 +210,7 @@ def plan(client, pick):
                 install.preflight(runtime, lib["asset"], core=lib)
             except errors as exc:
                 raise Refused("MISSING_RUNTIME") from exc
-        payload = (entry, path, lib, runtime, dict(source=source, label=label(src), method="offline"))
+        payload = (entry, path, lib, runtime, dict(source=source, label=label(src), method="repository" if catalog else "offline"))
         sha = key
     else:
         app = key
@@ -286,6 +291,8 @@ def plan(client, pick):
 
     binding = dict(plan=result, live=slot_digest(live), previous=slot_digest(previous) if kind in ("install", "uninstall", "restore") else "",
                    runtime="" if extra_runtime else formats.sha256(pkg.runtime(core)))
+    if catalog:
+        binding["catalog"] = "official"
     if original:
         binding["original"] = original
     if outgoing:
@@ -301,17 +308,25 @@ def execute(root, req):
     action = req["action"]
     fields = {"list": {"action"}, "inventory": {"action"}, "plan": {"action", "pick"},
               "apply": {"action", "pick", "token", "accept"}}
+    fields.update({"official-list": {"action"}, "official-prepare": fields["plan"], "official-apply": fields["apply"].copy()})
     if action == "apply" and req.get("consume") is True and req.get("pick", "").startswith("install:"):
         fields["apply"].add("consume")
     need(action in fields and set(req) == fields[action], "BAD_SELECTION")
-    client = Client(root, read_only=action != "apply")
+    client = Client(root, read_only=action in ("inventory", "list", "plan"))
     with client.locked():
         if action == "inventory":
             return installed_apps(client, details=True)
         if action == "list":
             return choices(client)
-        summary, (payload, outgoing) = plan(client, req["pick"])
-        if action == "plan":
+        from .official_store import CatalogError, listing
+        try:
+            if action == "official-list":
+                return listing(client)
+            summary, (payload, outgoing) = plan(client, req["pick"], catalog=action.startswith("official-"),
+                                                download=action == "official-prepare")
+        except CatalogError as exc:
+            raise Refused(str(exc)) from exc
+        if action in ("plan", "official-prepare"):
             return summary
         need(req["token"] == summary["token"] and req["accept"] == summary["risks"], "PLAN_CHANGED")
         kind, _ = selection(summary["pick"])
