@@ -111,6 +111,7 @@ class Deployment(unittest.TestCase):
         self.assertEqual((row["app"], row["version"], row["current"], row["backup_current"]),
                          ("clock", "1.1.0", "3.0.0-dev", ""))
         self.assertTrue(row["backup_only"])
+        self.assertFalse(row["update"] or row["older"])
         plan = run("prepare", pick=pick)
         self.assertEqual(deployment.tree_id(self.apps), before)
         self.assertTrue(plan["backup_only"])
@@ -123,6 +124,20 @@ class Deployment(unittest.TestCase):
         self.assertEqual(result["verified"], "backed_up")
         self.assertEqual(self.plan("restore:clock")["version"], "1.1.0")
         self.assertEqual(self.apply(self.plan("restore:clock"))["verified"], "restored")
+
+    def test_official_update_compares_release_and_handles_missing_catalog(self):
+        from urllib.error import HTTPError
+        self.apply(self.plan(self.package("1.0.0")))
+        self.apply(self.plan(self.package("9.0.0-dev")))
+        self.official_fixture()
+        query = dict(action="official-list")
+        row, = deployment.execute(self.root, query)["items"]
+        self.assertEqual((row["backup_current"], row["update"], row["older"]), ("1.0.0", True, False))
+        for error, code in [(HTTPError("https://example.invalid", 404, "", {}, None), "NO_CATALOG"),
+                            (TimeoutError(), "CATALOG_NETWORK")]:
+            with patch("pgs_pkg.client.fetch", side_effect=error), self.assertRaisesRegex(deployment.Refused, code):
+                deployment.execute(self.root, query)
+        self.assertEqual(self.plan("restore:clock")["version"], "1.0.0")
 
     def test_official_first_install_rechecks_catalog_and_cached_bytes(self):
         pick = self.official_fixture()

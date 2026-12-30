@@ -43,10 +43,13 @@ def listing(client):
     for name, (entry, lib) in sorted(chosen.items()):
         info, asset = entry["manifest"], entry["asset"]
         target = client.packages.install_target(name, info["version"])
+        release = formats.version(info["version"])
+        compared = formats.version(target.version) if target.version else None
         size = asset["bytes"] + (0 if client.packages.has_runtime(lib) else lib["asset"]["bytes"])
         items.append(dict(app=name, name=info["name"]["zh-cn"], version=info["version"],
                           sha256=asset["sha256"], current=target.active or "", size=size,
-                          **target.backup_fields()))
+                          update=compared is not None and release > compared,
+                          older=compared is not None and release < compared, **target.backup_fields()))
     return dict(items=items, publisher=fingerprint(src["public_key"]))
 
 
