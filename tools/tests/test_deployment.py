@@ -154,12 +154,81 @@ class Deployment(unittest.TestCase):
         with self.assertRaisesRegex(deployment.Refused, "NO_ORIGINAL"):
             self.plan("restore:clock")
         self.assertEqual(self.plan("uninstall:clock")["version"], "0.1.1-dev")
-        for label in ("1.0.0", "1.1.0-dev", "1.1.1-dev", "1.2.0"):
-            self.apply(self.plan(self.package(label)))
-        self.assertEqual(self.plan("rollback:clock")["version"], "1.0.0")
-        self.assertFalse((self.apps/".original-clock").exists())
-        self.apply(self.plan(self.package("1.3.0-dev")))
+        first = self.plan(self.package("1.0.0"))
+        self.assertEqual((first["backup_only"], first["backup_current"], first["risks"]), (True, "", ["unofficial"]))
+        self.assertEqual(self.apply(first)["verified"], "backed_up")
+        self.assertEqual(self.plan("rollback:clock")["version"], "0.1.0-dev")
+        self.apply(self.plan("rollback:clock"))
+        self.assertEqual(self.plan("restore:clock")["version"], "1.0.0")
+        self.apply(self.plan(self.package("1.1.0-dev")))
+        self.apply(self.plan(self.package("1.2.0")))
+        self.assertEqual(self.plan("rollback:clock")["version"], "0.1.0-dev")
         self.assertEqual(self.plan("restore:clock")["version"], "1.2.0")
+
+    def test_release_updates_do_not_replace_foreground_or_dev_history(self):
+        self.apply(self.plan(self.package("1.0.0")))
+        self.apply(self.plan(self.package("9.0.0-dev")))
+        live = self.apps/"clock"
+        previous = self.apps/".previous-clock"
+        link = self.root/"usr/share/dbus-1/services/com.pgsapp.clock.service"
+        data = self.root/"userdata/preferences"
+        data.write_text("unchanged")
+        before = (deployment.tree_id(live), live.stat().st_ino, link.lstat().st_ino)
+        stale = self.plan("restore:clock")
+        pick = self.package("1.1.0")
+        with patch.object(launch, "processes", side_effect=AssertionError("must not probe foreground")), \
+                patch.object(launch, "return_to_menu", side_effect=AssertionError("must not stop app")):
+            plan = self.plan(pick)
+            self.assertEqual((plan["current"], plan["backup_current"]), ("9.0.0-dev", "1.0.0"))
+            self.assertEqual(plan["risks"], ["unofficial", "replace_release"])
+            self.assertEqual(self.apply(plan), dict(token=plan["token"], version="1.1.0", verified="backed_up"))
+        self.assertEqual((deployment.tree_id(live), live.stat().st_ino, link.lstat().st_ino), before)
+        self.assertEqual(json.loads((previous/"info.json").read_text())["version"], "1.1.0")
+        with self.assertRaisesRegex(deployment.Refused, "PLAN_CHANGED"):
+            self.apply(stale)
+        with self.assertRaisesRegex(deployment.Refused, "ALREADY_INSTALLED"):
+            self.plan(pick)
+        with self.assertRaisesRegex(deployment.Refused, "VERSION_CONFLICT"):
+            self.plan(self.package("1.1.0", b"other"))
+        self.assertIn("downgrade", self.plan(self.package("1.0.1"))["risks"])
+        # Once .previous holds a developer iteration the release lives independently.
+        self.apply(self.plan(self.package("9.1.0-dev")))
+        old_dev = deployment.tree_id(previous)
+        stale = self.plan(self.package("1.3.0"))
+        self.apply(self.plan(self.package("1.2.0")))
+        with self.assertRaisesRegex(deployment.Refused, "PLAN_CHANGED"):
+            self.apply(stale)
+        self.assertEqual(deployment.tree_id(previous), old_dev)
+        self.apply(self.plan("rollback:clock"))
+        row, = deployment.execute(self.root, dict(action="inventory"))["items"]
+        self.assertEqual((row["version"], row["original"]["version"]), ("9.0.0-dev", "1.2.0"))
+        self.apply(self.plan(self.package("9.2.0-dev")))
+        self.config.unlink()
+        shutil.rmtree(self.inbox)
+        self.assertEqual(self.apply(self.plan("restore:clock"))["version"], "1.2.0")
+        self.assertEqual(self.plan("rollback:clock")["version"], "9.2.0-dev")
+        self.assertEqual(data.read_text(), "unchanged")
+
+    def test_saved_release_failure_and_tampering_preserve_other_slots(self):
+        self.apply(self.plan(self.package("1.0.0")))
+        self.apply(self.plan(self.package("1.0.0-dev")))
+        plan = self.plan(self.package("1.1.0"))
+        before = deployment.tree_id(self.apps)
+        for failure in (patch.object(deployment.install, "exchange", side_effect=OSError("no space")),
+                        patch.object(deployment.install, "release_pin", side_effect=["a"*64, "b"*64])):
+            with failure, self.assertRaisesRegex(deployment.Refused, "RESULT_UNKNOWN"):
+                self.apply(plan)
+            self.assertEqual(deployment.tree_id(self.apps), before)
+        self.apply(plan)
+        file = self.apps/".previous-clock/resources/defaults.json"
+        file.chmod(0o644)
+        file.write_text('{"modified":true}')
+        file.chmod(0o444)
+        before = deployment.tree_id(self.apps)
+        for pick in ("restore:clock", "rollback:clock", self.package("1.2.0"), self.package("1.2.0-dev")):
+            with self.assertRaisesRegex(deployment.Refused, "BAD_ORIGINAL"):
+                self.plan(pick)
+        self.assertEqual(deployment.tree_id(self.apps), before)
 
     def test_failure_promoting_original_keeps_live_and_backup(self):
         self.apply(self.plan(self.package("1.0.0")))

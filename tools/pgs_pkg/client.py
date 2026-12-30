@@ -327,8 +327,7 @@ class Client:
             info = entry["manifest"]
             name = info["id"]
             try:
-                installed = self.packages.installed(name)
-                origin = self.packages.origin(name) if installed else {}
+                target = self.packages.install_target(name, info["version"])
             except (ValueError, KeyError, OSError, TypeError) as exc:
                 print(f"{name}: unreadable installation: {exc}", file=sys.stderr)
                 continue
@@ -338,12 +337,12 @@ class Client:
             if not self.packages.runtime(lib).is_file():
                 total += lib["asset"]["bytes"]
                 cached = cached and self.present(lib["asset"])
-            current = installed["version"] if installed else None
+            current = target.version
             result["offers"].append({
                 "id": name, "name": info["name"]["zh-cn"], "version": info["version"], "source": src["id"],
-                "sha256": asset["sha256"], "installed": current, "cached": cached,
-                "current": current == info["version"] and origin.get("source") == src["id"]
-                           and origin.get("sha256") == asset["sha256"],
+                "sha256": asset["sha256"], "installed": target.active, "cached": cached,
+                **target.backup_fields(),
+                "current": target.matches(info["version"], src["id"], asset["sha256"]),
                 "update": bool(current and version(info["version"]) > version(current)),
                 "older": bool(current and version(info["version"]) < version(current)),
                 "size": asset["unpacked_bytes"], "bytes": total,
@@ -406,12 +405,13 @@ class Client:
             for src, entry, _ in entries:
                 name = entry["manifest"]["id"]
                 info = entry["manifest"]
-                installed = self.packages.installed(name)
-                current = installed["version"] if installed else None
+                target = self.packages.install_target(name, info["version"])
+                current = target.version
                 update = bool(current and version(info["version"]) > version(current))
                 if args.updates and not update:
                     continue
-                records.append({"id": name, "name": info["name"], "source": src["id"], "installed": current,
+                records.append({"id": name, "name": info["name"], "source": src["id"], "installed": target.active,
+                                **target.backup_fields(),
                                 "source_name": label(src), "installed_source": self.packages.origin(name).get("source"),
                                 "available": info["version"], "update": update, "cached": self.present(entry["asset"]),
                                 "bytes": entry["asset"]["bytes"]})
@@ -422,16 +422,15 @@ class Client:
         src, entry, lib = chosen[name]
         require(not args.expect or entry["asset"]["sha256"] == args.expect, "selection changed; refresh and reconfirm")
         info = entry["manifest"]
-        installed = self.packages.installed(name)
+        target = self.packages.install_target(name, info["version"])
         if args.command == "upgrade":
-            require(installed, "not installed")
+            require(target.active, "not installed")
         if args.command != "download":
-            older = installed and version(info["version"]) < version(installed["version"])
+            older = target.version and version(info["version"]) < version(target.version)
             self.authorize(src["id"], args, older)
-            if installed and version(info["version"]) <= version(installed["version"]):
+            if target.version and version(info["version"]) <= version(target.version):
                 require(args.version and args.source, "choose --source and --version for a switch or downgrade")
-                origin = self.packages.origin(name)
-                require(older or origin.get("source") != src["id"] or origin.get("sha256") != entry["asset"]["sha256"],
+                require(not target.matches(info["version"], src["id"], entry["asset"]["sha256"]),
                         "already installed")
         runtime = None
         if not self.packages.has_runtime(lib):
@@ -447,7 +446,7 @@ class Client:
         if src["url"].startswith("https://github.com/"):
             origin["url"] = src["url"].split("?", 1)[0]
         self.packages.install(entry, archive, lib, runtime, origin)
-        print("Installed", name, info["version"])
+        print("Saved release backup" if target.backup_only else "Installed", name, info["version"])
         self.after_commit()
 
     def after_commit(self):

@@ -222,6 +222,40 @@ class Grants(unittest.TestCase):
         self.assertEqual(self.plan("rollback:template")["version"], "0.1.1-dev")
         self.assertEqual(self.plan("restore:template")["version"], "0.1.1")
 
+    def test_local_and_catalog_updates_compare_with_release_not_live_dev(self):
+        first = self.build("template", "1.0.0")
+        self.grant(first, "--allow-new")
+        shutil.copy(next(first.glob("*.pgslib")), self.inbox)
+        self.install(self.stage(first))
+        self.install(self.stage(self.build("template", "9.0.0-dev")))
+        before = deployment.tree_id(self.apps/"template")
+        local = self.build("template", "1.1.0")
+        package = next(local.glob("*.pgsapp"))
+        self.assertIn("Saved release backup", self.pkg("install-local", package, "--allow-unofficial"))
+        self.assertIn("not_newer", self.pkg("install-local", package, "--allow-unofficial", ok=False))
+        self.assertIn("allow-downgrade", self.pkg("install-local", next(first.glob("*.pgsapp")),
+                                                "--allow-unofficial", ok=False))
+        # This developer's local, signed index exercises the repository path without network access.
+        update = self.build("template", "1.2.0")
+        cache = self.root/"userdata/pgs/cache"
+        source = formats.load(update/"index.json")["source"]
+        shutil.copy(update/"index.json", cache/f"indexes/{source}.json")
+        shutil.copy(next(update.glob("*.pgsapp")), first)
+        item, = json.loads(self.pkg("list", "--updates"))
+        self.assertEqual((item["installed"], item["backup_current"], item["available"]), ("9.0.0-dev","1.1.0","1.2.0"))
+        self.assertIn("Saved release backup", self.pkg("upgrade", "template", "--allow-unofficial"))
+        self.assertEqual(json.loads(self.pkg("list", "--updates")), [])
+        offer, = formats.load(cache/"updates.json")["offers"]
+        self.assertTrue(offer["backup_only"] and offer["current"] and not offer["older"])
+        self.assertEqual((offer["installed"], offer["backup_current"]), ("9.0.0-dev","1.2.0"))
+        self.assertEqual(json.loads(self.pkg("cache"))["installed"]["count"], 1)
+        self.pkg("clean")
+        self.assertEqual(deployment.tree_id(self.apps/"template"), before)
+        self.assertEqual(self.plan("restore:template")["version"], "1.2.0")
+        other = self.build("pomodoro")
+        self.install(self.stage(other))
+        self.assertEqual(deployment.tree_id(self.apps/"template"), before)
+
     def test_scoped_grant_extend_disable_and_narrow(self):
         first = self.build("pomodoro")
         other = self.build("template")
