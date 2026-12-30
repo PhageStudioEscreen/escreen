@@ -1,10 +1,7 @@
 #include <stdio.h>
-#include <ctype.h>
-#include <time.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/time.h>
-#include <dirent.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include "pgs_modules.h"
 #include "pgs_utils.h"
@@ -14,140 +11,135 @@
 #include "pgs_app_keyboard.h"
 #include "keycode_params.h"
 #include "keycap_colors.h"
+#include "theme_picker.h"
 
-static lv_obj_t * ui_container;
-static lv_group_t * ui_group;
-static void (*ui_key_cb)(uint32_t keycode);
 char keyboard_path_buffer[PATH_MAX];
 
 struct pgs_app_keyboard keyboard_inst;
 
+static lv_obj_t * theme_root;
 static keyboard_needs_t needs;
 static bool subscribed;
 
 static void reset_widgets(void);
 
-static void key_event_cb(lv_event_t * event)
+static void input_cb(lv_event_t * event)
 {
-    lv_event_code_t code = lv_event_get_code(event);
-
-    if(code == LV_EVENT_KEY) {
-        if(ui_key_cb) {
-            ui_key_cb(lv_indev_get_key(lv_indev_active()));
-        }
-    } else if(code == LV_EVENT_CLICKED) {
-    }
+    lv_indev_t * input = lv_indev_active();
+    if(lv_event_get_code(event) == LV_EVENT_KEY) {
+        uint32_t key = lv_event_get_key(event);
+        /* Like Settings, confirm on CLICKED, not on both press and release. */
+        if(key == LV_KEY_ENTER) return;
+        if(key != LV_KEY_ESC && key != LV_KEY_UP && key != LV_KEY_DOWN && key != LV_KEY_LEFT && key != LV_KEY_RIGHT)
+            return;
+        if(input) lv_indev_wait_release(input);
+        theme_picker_key(key);
+    } else if(input && lv_indev_get_type(input) == LV_INDEV_TYPE_POINTER)
+        theme_picker_open();
+    else
+        theme_picker_key(LV_KEY_ENTER);
 }
 
-static void theme_event_cb(lv_event_t * event)
+static bool available(const char * base, const char * relative)
 {
-    lv_obj_t * target    = lv_event_get_current_target(event);
-    lv_event_code_t code = lv_event_get_code(event);
-
-    if(code == LV_EVENT_CLICKED && target && lv_obj_get_user_data(target)) {
-        if(!pgs_save_selection(lv_obj_get_user_data(target))) return;
-
-        lv_obj_t * button = lv_button_create(lv_screen_active());
-        lv_obj_remove_style_all(button);
-        lv_obj_set_size(button, 240, 60);
-        lv_obj_set_style_bg_opa(button, LV_OPA_0, LV_PART_MAIN);
-        lv_obj_align(button, LV_ALIGN_CENTER, 0, 0);
-
-        lv_obj_set_style_radius(button, 6, LV_PART_MAIN | LV_STATE_FOCUS_KEY | LV_STATE_FOCUSED);
-        lv_obj_set_style_bg_color(button, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_FOCUS_KEY | LV_STATE_FOCUSED);
-        lv_obj_set_style_bg_opa(button, 255, LV_PART_MAIN | LV_STATE_FOCUS_KEY | LV_STATE_FOCUSED);
-        lv_obj_set_style_outline_color(button, lv_color_hex(0x505050),
-                                       LV_PART_MAIN | LV_STATE_FOCUS_KEY | LV_STATE_FOCUSED);
-        lv_obj_set_style_outline_opa(button, 255, LV_PART_MAIN | LV_STATE_FOCUS_KEY | LV_STATE_FOCUSED);
-        lv_obj_set_style_outline_width(button, 1, LV_PART_MAIN | LV_STATE_FOCUS_KEY | LV_STATE_FOCUSED);
-        lv_obj_set_style_outline_pad(button, 0, LV_PART_MAIN | LV_STATE_FOCUS_KEY | LV_STATE_FOCUSED);
-
-        lv_obj_t * text = lv_label_create(button);
-        lv_obj_set_width(text, LV_SIZE_CONTENT);
-        lv_obj_set_height(text, LV_SIZE_CONTENT);
-        lv_obj_set_x(text, 20);
-        lv_obj_set_y(text, 5);
-        lv_obj_align(text, LV_ALIGN_CENTER, 0, 0);
-        lv_label_set_text(text, "Exit to apply new theme");
-        lv_obj_set_style_text_color(text, lv_color_hex(0xF0F0F0), LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_obj_set_style_text_opa(text, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_obj_set_style_text_font(text, base_font_16, LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_label_set_long_mode(text, LV_LABEL_LONG_SCROLL_CIRCULAR);
-        keyboard_feed_stop();
-        pgs_cleanup_reboot();
-        return;
-    }
-}
-
-static char full_path[PATH_MAX];
-
-static void theme_find(const char * dir_path)
-{
-    static uint16_t count = 0;
-    DIR * dir;
-    struct dirent * entry;
-    struct stat statbuf;
-
-    LV_IMG_DECLARE(icon_theme);
-
-    dir = opendir(dir_path);
-    if(dir == NULL) {
-        return;
-    }
-
-    while((entry = readdir(dir)) != NULL) {
-        pgs_startup_step();
-        if(strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
-            continue;
-        }
-
-        lv_snprintf(full_path, sizeof(full_path), "%s/%s/config.json", dir_path, entry->d_name);
-
-        if(stat(full_path, &statbuf) == 0 && S_ISREG(statbuf.st_mode)) {
-            const char * name = lv_malloc(32);
-            if(name == NULL) {
-                continue;
-            }
-            count++;
-            lv_snprintf(name, 32, "%3d %s", count, entry->d_name);
-            pgs_backlist_add_item(name, &icon_theme, theme_event_cb, strdup(full_path));
-        }
-    }
-
-    closedir(dir);
-}
-
-lv_obj_t * pgs_app_keyboard_init(lv_obj_t * obj, lv_group_t * group, void (*key_cb)(uint32_t keycode))
-{
-    ui_group  = group;
-    ui_key_cb = key_cb;
-
-    ui_container = lv_obj_create(lv_screen_active());
-    lv_obj_remove_style_all(ui_container);
-    lv_obj_set_width(ui_container, lv_pct(100));
-    lv_obj_set_height(ui_container, lv_pct(100));
-    lv_obj_set_align(ui_container, LV_ALIGN_TOP_LEFT);
-    lv_group_add_obj(ui_group, ui_container);
-    lv_obj_add_event_cb(ui_container, key_event_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_event_cb(ui_container, key_event_cb, LV_EVENT_KEY, NULL);
-    lv_obj_clear_flag(ui_container, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-
     char path[PGS_PATH_MAX];
-    if(pgs_path_join(path, pgs_paths()->dir, "resources/themes")) theme_find(path);
-    if(pgs_path_join(path, pgs_paths()->data, "themes")) theme_find(path);
-    theme_find("/userdata/themes"); /* Existing external imports, never written or cleared. */
-
-    const char * config_json        = pgs_load_selection(full_path);
-    struct keyboard_params * params = keyboard_params_parse(config_json);
-    if(!params) {
-        lv_obj_t * label = lv_label_create(ui_container);
-        lv_label_set_text_fmt(label, "Unable to parse config file\n%s", config_json);
-        lv_obj_set_style_text_font(label, base_font_24, LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_obj_set_align(ui_container, LV_ALIGN_CENTER);
-        lv_obj_set_style_text_color(lv_screen_active(), lv_color_hex(0xffffff), LV_PART_MAIN);
-        lv_obj_set_style_bg_color(lv_screen_active(), lv_color_hex(0x000000), LV_PART_MAIN);
-        return ui_container;
+    if(base && relative[0] != '/') {
+        if(!pgs_path_join(path, base, relative)) return false;
+        relative = path;
     }
+    struct stat st;
+    return !lstat(relative, &st) && S_ISREG(st.st_mode) && st.st_size > 0 && !access(relative, R_OK);
+}
+
+struct keyboard_params * keyboard_theme_load(const char * config)
+{
+    if(!config || !*config || !available(NULL, config)) return NULL;
+    struct keyboard_params * p = keyboard_params_parse(config);
+    if(!p) return NULL;
+    /* Do not commit a broken selection. Validate only enabled resources
+     * used at startup; optional per-key animations may be sparse. */
+    bool visible = (p->keyroll && p->keyroll->enable) || (p->keyanim && p->keyanim->enable) ||
+                   (p->wpmlabel && p->wpmlabel->enable);
+    for(unsigned i = 0; i < p->states_count; ++i) visible |= p->states[i].enable;
+    for(unsigned i = 0; i < p->labels_count; ++i) visible |= p->labels[i].enable;
+    for(unsigned i = 0; i < p->images_count; ++i) {
+        if(!p->images[i].enable) continue;
+        if(!available(p->base, p->images[i].path)) goto invalid;
+        visible = true;
+    }
+    for(unsigned i = 0; i < p->videos_count; ++i) {
+        if(!p->videos[i].enable) continue;
+        if(!available(p->base, p->videos[i].paths[0])) goto invalid;
+        visible = true;
+    }
+    for(unsigned i = 0; i < p->gifs_count; ++i) {
+        if(!p->gifs[i].enable) continue;
+        if(!available(p->base, p->gifs[i].path)) goto invalid;
+        visible = true;
+    }
+    if(p->keyanim && p->keyanim->enable) {
+        for(unsigned i = 0; i < p->keyanim->waitcount; ++i) {
+            const struct pgs_widgets_params_waitanim * w = &p->keyanim->waitanims[i];
+            if(w->enable && !available(p->base, w->path)) goto invalid;
+        }
+    }
+    if(visible) return p;
+invalid:
+    keyboard_params_delete(p);
+    return NULL;
+}
+
+static bool selected_file_missing(void)
+{
+    char * value = pgs_read_config(pgs_paths());
+    if(!value) return false;
+    value[strcspn(value, "\r\n")] = 0;
+    char file[PGS_PATH_MAX];
+    bool valid = false;
+    if(!strncmp(value, "app:", 4))
+        valid = pgs_path_join(file, pgs_paths()->dir, value + 4);
+    else if(!strncmp(value, "data:", 5))
+        valid = pgs_path_join(file, pgs_paths()->data, value + 5);
+    else if(!strncmp(value, "/userdata/", 10))
+        valid = pgs_path_join(file, "/userdata", value + 10);
+    free(value);
+    struct stat st;
+    return !valid || lstat(file, &st) || !S_ISREG(st.st_mode) || access(file, R_OK);
+}
+
+void pgs_app_keyboard_init(lv_obj_t * obj, lv_group_t * group)
+{
+    char current[PGS_PATH_MAX];
+    const char * warning = selected_file_missing() ? "找不到上次的主题，已临时使用默认主题" : NULL;
+    struct keyboard_params * params = keyboard_theme_load(pgs_load_selection(current));
+    if(!params) {
+        warning = "主题配置或素材异常，已临时使用默认主题";
+        if(pgs_path_join(current, pgs_paths()->dir, "resources/themes/default/config.json"))
+            params = keyboard_theme_load(current);
+    }
+    if(params)
+        keyboard_theme_create(obj, params, false);
+    else {
+        current[0] = 0;
+        warning    = "主题无法加载，请选择其他主题";
+    }
+    lv_obj_t * surface = lv_obj_create(obj);
+    lv_obj_remove_style_all(surface);
+    lv_obj_set_size(surface, lv_pct(100), lv_pct(100));
+    lv_obj_remove_flag(surface, LV_OBJ_FLAG_SCROLLABLE);
+    lv_group_add_obj(group, surface);
+    lv_obj_add_event_cb(surface, input_cb, LV_EVENT_KEY, NULL);
+    lv_obj_add_event_cb(surface, input_cb, LV_EVENT_CLICKED, NULL);
+    theme_picker_init(current, warning);
+}
+
+void keyboard_theme_create(lv_obj_t * parent, struct keyboard_params * params, bool preview)
+{
+    lv_obj_t * ui_container = lv_obj_create(parent);
+    theme_root              = ui_container;
+    lv_obj_remove_style_all(ui_container);
+    lv_obj_set_size(ui_container, lv_pct(100), lv_pct(100));
+    lv_obj_remove_flag(ui_container, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 
     keyboard_inst.videos = pgs_widgets_videos_create(ui_container, params->base, params->videos, params->videos_count);
     pgs_startup_step();
@@ -202,6 +194,20 @@ lv_obj_t * pgs_app_keyboard_init(lv_obj_t * obj, lv_group_t * group, void (*key_
         pgs_widgets_bat_create(ui_container, params->base, keyboard_params_state_get(params, PGS_WIDGETS_TYPE_BAT));
 
     reset_widgets();
+    if(preview) {
+        /* Illustrative keycaps only. Never use live keystrokes in a cache. */
+        pgs_widgets_bat_set_state(keyboard_inst.bat, PGS_WIDGETS_BAT_STATE_IDLE, 80);
+        pgs_widgets_layer_set_current(keyboard_inst.layer, 0);
+        pgs_widgets_wpmlabel_set_wpm(keyboard_inst.wpmlabel, 0);
+        if(keyboard_inst.keyroll) {
+            pgs_widgets_keyroll_push(keyboard_inst.keyroll, KC_A, 1);
+            lv_timer_handler();
+            lv_tick_inc(240);
+            lv_timer_handler();
+            pgs_widgets_keyroll_push(keyboard_inst.keyroll, KC_B, 2);
+        }
+        return;
+    }
     const struct pgs_app_keyboard * w = &keyboard_inst;
     needs                             = (keyboard_needs_t){.battery = w->bat != NULL, .keys = w->keyroll || w->keyanim};
     if(w->macro) needs.indicators |= KEYBOARD_MACRO;
@@ -209,7 +215,6 @@ lv_obj_t * pgs_app_keyboard_init(lv_obj_t * obj, lv_group_t * group, void (*key_
     if(w->capslock || w->numlock) needs.indicators |= KEYBOARD_LOCKS;
     if(w->usb || w->scr || w->ble1 || w->ble2 || w->ble3 || w->g24) needs.indicators |= KEYBOARD_OUTPUT;
     if(w->wpmlabel) needs.indicators |= KEYBOARD_WPM;
-    return ui_container;
 }
 
 static void reset_live_widgets(void)
@@ -242,11 +247,47 @@ static void reset_widgets(void)
     reset_live_widgets();
 }
 
+/* The opaque picker does not need a second live video pipeline underneath
+ * it. Pause in place; we still never unload/rebuild a running theme. */
+static void pause_theme(bool paused)
+{
+    if(!theme_root || lv_obj_has_flag(theme_root, LV_OBJ_FLAG_HIDDEN) == paused) return;
+    if(paused)
+        lv_obj_add_flag(theme_root, LV_OBJ_FLAG_HIDDEN);
+    else
+        lv_obj_remove_flag(theme_root, LV_OBJ_FLAG_HIDDEN);
+    lv_ffmpeg_player_cmd_t cmd         = paused ? LV_FFMPEG_PLAYER_CMD_PAUSE : LV_FFMPEG_PLAYER_CMD_RESUME;
+    struct pgs_widgets_videos * videos = keyboard_inst.videos;
+    if(videos) {
+        for(unsigned i = 0; i < videos->count; ++i)
+            if(videos->videos[i] && lv_image_get_src(videos->videos[i]))
+                lv_ffmpeg_player_set_cmd(videos->videos[i], cmd);
+    }
+    struct pgs_widgets_keyanim * anim = keyboard_inst.keyanim;
+    if(anim && anim->waitanims) {
+        for(unsigned i = 0; i < anim->waitcount; ++i)
+            if(anim->waitanims[i] && lv_image_get_src(anim->waitanims[i]))
+                lv_ffmpeg_player_set_cmd(anim->waitanims[i], cmd);
+    }
+    struct pgs_widgets_gifs * gifs = keyboard_inst.gifs;
+    if(gifs) {
+        for(unsigned i = 0; i < gifs->count; ++i) {
+            if(!gifs->gifs[i] || !lv_gif_is_loaded(gifs->gifs[i])) continue;
+            if(paused)
+                lv_gif_pause(gifs->gifs[i]);
+            else
+                lv_gif_resume(gifs->gifs[i]);
+        }
+    }
+}
+
 void pgs_app_keyboard_update(void)
 {
+    bool suspended = theme_picker_tick() || !pgs_get_lvgl_foreground();
+    pause_theme(suspended);
     /* Subscribe only after startup, and retire private input before a
      * background theme can accumulate events for the next foreground. */
-    if(!pgs_get_lvgl_foreground()) {
+    if(suspended) {
         if(subscribed) {
             keyboard_feed_stop();
             reset_widgets();

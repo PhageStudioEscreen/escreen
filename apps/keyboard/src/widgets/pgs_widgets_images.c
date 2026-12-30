@@ -6,7 +6,7 @@ struct pgs_widgets_images * pgs_widgets_images_create(lv_obj_t * obj, const char
     if(!base) {
         return NULL;
     }
-    if(!images || !images->enable) {
+    if(!images || !count) {
         return NULL;
     }
 
@@ -38,7 +38,6 @@ struct pgs_widgets_images * pgs_widgets_images_create(lv_obj_t * obj, const char
             lv_snprintf(keyboard_path_buffer, sizeof(keyboard_path_buffer), "%s/%s", base, images[i].path);
         }
 
-        lv_snprintf(keyboard_path_buffer, sizeof(keyboard_path_buffer), "%s/%s", base, images[i].path);
         target->images[i]          = lv_image_create(obj);
         const lv_image_dsc_t * png = pgs_libpng_decode(keyboard_path_buffer);
         if(png) {

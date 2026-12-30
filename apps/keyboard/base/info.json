@@ -10,7 +10,7 @@
   },
   "index": 1,
   "author": "Egahp",
-  "version": "0.2.0",
+  "version": "0.2.0-dev",
   "package": "com.pgsapp.keyboard.service",
   "dependencies": {
     "pgs_core": {

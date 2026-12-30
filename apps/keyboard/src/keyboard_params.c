@@ -1146,7 +1146,7 @@ struct pgs_widgets_params_state * keyboard_params_state_get(struct keyboard_para
 {
     struct pgs_widgets_params_state * state = NULL;
 
-    for(uint8_t i = 0; i < params->states_count; i++) {
+    for(uint32_t i = 0; i < params->states_count; i++) {
         if(params->states[i].type == type) {
             state = &params->states[i];
             break;
