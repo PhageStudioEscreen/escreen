@@ -1,6 +1,9 @@
 #include "backend/device/wlan.h"
 #include "backend/device/wlan_station.h"
 #include "backend/device/wlan_link.h"
+#include "backend/device/wlan_background.h"
+#include <fcntl.h>
+#include <sys/file.h>
 #include <openssl/crypto.h>
 
 #include <arpa/inet.h>
@@ -541,7 +544,46 @@ static gpointer worker(gpointer context)
 {
     observer_t * o = context;
     memset(&o->pending, 0, sizeof(o->pending));
+#ifndef PGS_WLAN_FIXTURE
+    /* Hold across association, rollback and address assignment. A manual
+     * operation must not race the background lease worker on another SSID. */
+    int guard = -1;
+    if(o->running.op != WIFI_IDLE && o->running.op != WIFI_TEST && access("/run/pgs-radio/control", F_OK) == 0) {
+        guard      = open(WLAN_RADIO_LOCK, O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+        gint64 end = g_get_monotonic_time() + 2 * G_USEC_PER_SEC;
+        while(guard >= 0 && flock(guard, LOCK_EX | LOCK_NB)) {
+            if(errno != EWOULDBLOCK || g_get_monotonic_time() >= end || g_atomic_int_get(&o->stop_action)) {
+                close(guard);
+                guard = -1;
+                break;
+            }
+            g_usleep(20000);
+        }
+        if(guard < 0) {
+            o->error   = "无线服务忙，请重试";
+            o->pending = o->last;
+            OPENSSL_cleanse(o->running.password, sizeof(o->running.password));
+            g_atomic_int_set(&o->ready, 1);
+            return NULL;
+        }
+        futimens(guard, NULL);
+    }
+#endif
     probe(o, &o->pending);
+#ifndef PGS_WLAN_FIXTURE
+    if(guard >= 0) {
+        if(!o->error && (o->running.op == WIFI_LEAVING || o->running.op == WIFI_DISABLING)) {
+            int marker = open(WLAN_RADIO_HOLD, O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+            if(marker >= 0)
+                close(marker);
+            else
+                o->error = "后台暂停状态未确认";
+        } else if(!o->error && (o->running.op == WIFI_JOINING || o->running.op == WIFI_ENABLING)) {
+            if(unlink(WLAN_RADIO_HOLD) && errno != ENOENT) o->error = "后台恢复状态未确认";
+        }
+        close(guard);
+    }
+#endif
     OPENSSL_cleanse(o->running.password, sizeof(o->running.password));
     if(o->running.op != WIFI_IDLE && !o->pending.info.managed && !o->error) o->error = "无线状态待确认，请重新检测";
     g_atomic_int_set(&o->ready, 1);

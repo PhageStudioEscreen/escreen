@@ -48,7 +48,9 @@ void bt_device_row(lv_obj_t * group, int row, int id)
     }
     if(subpage || battery || offline) {
         char detail[16];
-        if(subpage)
+        if(subpage && !d->rssi)
+            snprintf(detail, sizeof(detail), "--");
+        else if(subpage)
             snprintf(detail, sizeof(detail), "%d dBm", d->rssi);
         else if(battery)
             snprintf(detail, sizeof(detail), "%d%%", d->battery);
@@ -88,7 +90,8 @@ void bt_list_show(void)
         lv_label_set_text(setting_ui.status, b->state.name);
         lv_obj_t * off = ui_box(setting_ui.body, 122, 0, 402, BODY_H, 12, PANEL);
         ui_center(off, "蓝牙已关闭", base_font_18, WHITE, 0, -13);
-        ui_center(off, "开启后可连接附近的设备", base_font_14, MUTED, 0, 14);
+        ui_center(off, b->state.status == BT_READY ? "开启后可查看附近的设备" : "开启后可连接附近的设备", base_font_14,
+                  MUTED, 0, 14);
         return;
     }
     bt_scan_show();

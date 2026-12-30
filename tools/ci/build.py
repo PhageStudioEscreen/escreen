@@ -57,7 +57,7 @@ def configure(selected):
     apps = [t for t in targets if t["type"] == "EXECUTABLE" and t["name"].startswith("pgs_")]
     if not apps:
         sys.exit("CMake did not configure any default apps")
-    required = {"pgs-settingsd", "pgs-session"}
+    required = {"pgs-settingsd", "pgs-session", "pgs-radio"}
     services = [t for t in targets if t["name"] in required and t["type"] == "EXECUTABLE"]
     missing = required - {t["name"] for t in services}
     if missing:
@@ -128,7 +128,7 @@ def main():
         check_stage(stage, selected)
     daemons = [stage / "usr/sbin" / t["name"] for t in services]
     for path in ("etc/pgs/defaults.json", "etc/pgs/hardware.json", "etc/dbus-1/system.d/com.pgs.Settings1.conf",
-                 "etc/init.d/S31pgs-settingsd"):
+                 "etc/init.d/S31pgs-settingsd", "etc/init.d/S41pgs-radio"):
         if not (stage / path).is_file():
             sys.exit(f"Missing settings component: {path}")
     binaries = list(daemons)

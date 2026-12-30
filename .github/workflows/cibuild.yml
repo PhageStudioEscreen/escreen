@@ -87,7 +87,12 @@ jobs:
         with:
           persist-credentials: false
       - name: Install settings analysis and private D-Bus test dependencies
-        run: sudo apt-get update && sudo apt-get install -y libglib2.0-dev libglib2.0-bin dbus-daemon dbus-bin libasound2-dev
+        run: sudo apt-get update && sudo apt-get install -y libglib2.0-dev libglib2.0-bin dbus-daemon dbus-bin libasound2-dev python3-dbus python3-gi openssl
+      - name: Check background reconnect with isolated peers and temporary storage
+        run: |
+          cmake -S services/radio -B "$RUNNER_TEMP/radio-tests"
+          cmake --build "$RUNNER_TEMP/radio-tests" --parallel 4
+          ctest --test-dir "$RUNNER_TEMP/radio-tests" --output-on-failure --no-tests=error
       - name: Analyze settings models and device backends without running them
         working-directory: apps/setting
         run: |
@@ -105,7 +110,6 @@ jobs:
 
       - name: Check settings service, client and device backend on a private bus
         run: |
-          sudo apt-get install -y python3-dbus python3-gi openssl
           cmake -S services/settingsd -B "$RUNNER_TEMP/settingsd" \
             -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer" \
             -DCMAKE_EXE_LINKER_FLAGS="-no-pie"

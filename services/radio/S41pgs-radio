@@ -1,0 +1,39 @@
+#!/bin/sh
+# Independent of the desktop bus and the settings application.
+set -e
+dir=/run/pgs-radio
+if [ ! -d "$dir" ]; then mkdir -m 0700 "$dir" || exit 1; fi
+[ ! -L "$dir" ] && ls -ldn "$dir" | awk '$1 == "drwx------" && $3 == 0 { ok=1 } END { exit !ok }' || exit 1
+daemon=/usr/sbin/pgs-radio
+pidfile=$dir/pid
+exec 9>$dir/init.lock
+flock 9
+
+running() {
+    [ -s "$pidfile" ] && read -r pid < "$pidfile" || return 1
+    case "$pid" in ''|*[!0-9]*|0|1) return 1 ;; esac
+    [ "/proc/$pid/exe" -ef "$daemon" ]
+}
+start() {
+    running && return 0
+    start-stop-daemon -S -q -b -m -p "$pidfile" -x "$daemon" 9>&-
+}
+stop() {
+    if running; then
+        start-stop-daemon -K -q -p "$pidfile" -x "$daemon"
+        count=0
+        while running; do
+            count=$((count + 1))
+            [ "$count" -le 50 ] || return 1
+            sleep 0.1
+        done
+    fi
+    rm -f "$pidfile"
+}
+case "$1" in
+    start) start ;;
+    stop) stop ;;
+    status) running && [ -S $dir/control ] ;;
+    restart|reload) stop; start ;;
+    *) echo "Usage: $0 {start|stop|restart|status}" >&2; exit 1 ;;
+esac

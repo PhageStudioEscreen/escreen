@@ -45,6 +45,7 @@ static void check_exit(void)
     clock_close(m);
     feedback_close();
     pgs_transition_fade_out(PGS_TRANSITION_MS);
+    if(m->bt.backend && m->bt.backend->close) m->bt.backend->close(&m->bt.state);
     if(m->wifi.backend && m->wifi.backend->close) m->wifi.backend->close(&m->wifi.state);
     if(m->backend->close) m->backend->close(&m->data);
     pgs_cleanup();
@@ -97,6 +98,16 @@ int main(void)
             if(setting_ui.model.page == PAGE_SOUND || setting_ui.model.page == PAGE_MICROPHONE) setting_ui.dirty = true;
         }
         if(active && !foreground) settings_refresh(&setting_ui.model);
+        settings_bt_t * bt = &setting_ui.model.bt;
+        if(bt->backend && bt->backend->foreground) bt->backend->foreground(&bt->state, active != 0);
+        if(!active && bt->backend && bt->state.status != BT_INTERACTIVE) {
+            bt->scan_on_ready = false;
+            if(bt->confirm) {
+                bt->confirm = bt->accept = false;
+                setting_ui.dirty         = true;
+            }
+            if(bt->state.flow.op == BT_SCANNING || bt->state.flow.count) bt->backend->cancel(&bt->state);
+        }
         foreground = active;
         if(setting_ui.model.page != PAGE_HOME) {
             exiting     = false;

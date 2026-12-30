@@ -1,5 +1,5 @@
 #define _GNU_SOURCE
-#include "backend/device/wlan_link.h"
+#include "backend/device/wlan_background.h"
 #include "core/ipv4.h"
 
 #include <arpa/inet.h>
@@ -73,10 +73,13 @@ static int owner(const char * name)
         if(!matched) continue;
         /* The new image tags both boot and interactive leases. A developer's
          * manually started client on the same link must not be signalled. */
-        if(!strcmp(name, "udhcpc") && access("/usr/libexec/pgs/dhcp", X_OK) == 0 &&
-           !same_argument(cmd, size, "/run/pgs-wlan0-dhcp.pid") &&
-           !same_argument(cmd, size, "/run/pgs-wlan0-setting.pid"))
-            return -1;
+        if(!strcmp(name, "udhcpc") && !same_argument(cmd, size, "/run/pgs-wlan0-dhcp.pid") &&
+           !same_argument(cmd, size, "/run/pgs-wlan0-setting.pid")) {
+            /* The old board started exactly this untagged client. Never
+             * adopt a different command line or a client on another NIC. */
+            static const char legacy[] = "udhcpc\0-i\0wlan0\0-b";
+            if(!access("/usr/libexec/pgs/dhcp", X_OK) || size != sizeof(legacy) || memcmp(cmd, legacy, size)) return -1;
+        }
         g_autofree char * exe      = g_build_filename("/proc", entry, "exe", NULL);
         g_autofree char * expected = g_build_filename("/sbin", name, NULL);
         struct stat actual, binary;
@@ -88,6 +91,19 @@ static int owner(const char * name)
     }
     return found;
 }
+
+#ifdef PGS_RADIO_DAEMON
+int wlan_lease_owner(void)
+{
+    return owner("udhcpc");
+}
+
+bool wlan_background_dhcp(const wlan_link_t * link)
+{
+    if(wlan_lease_owner() != 0) return false;
+    return run(link, (char *[]){"/sbin/udhcpc", "-f", "-i", "wlan0", "-p", "/run/pgs-wlan0-dhcp.pid", NULL}, true);
+}
+#endif
 
 static bool stop_lease(void)
 {
