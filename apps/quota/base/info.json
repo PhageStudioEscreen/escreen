@@ -1,0 +1,25 @@
+{
+  "id": "quota",
+  "name": {
+    "en": "Quota",
+    "zh-cn": "额度表"
+  },
+  "description": {
+    "en": "Monitor Codex limits for a ChatGPT account.",
+    "zh-cn": "查看 ChatGPT 账号的 Codex 剩余额度与重置时间。"
+  },
+  "index": 7,
+  "author": "Egahp",
+  "version": "0.1.0-dev",
+  "package": "com.pgsapp.quota.service",
+  "dependencies": {
+    "pgs_core": {
+      "version": "0.1.1"
+    }
+  },
+  "paths": {
+    "executable": "pgs_quota",
+    "config": "config.json",
+    "defaults": "resources/defaults.json"
+  }
+}
