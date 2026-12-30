@@ -16,6 +16,7 @@ from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parents[2] / "tools"
 sys.path.insert(0, str(TOOLS))
+from pgs_pkg import deployment
 from pgs_pkg.formats import openssl, sha256
 from pgs_pkg.sources import fingerprint, github_assets, official
 
@@ -147,6 +148,7 @@ runpy.run_path({str(TOOLS/'pgs-pkg')!r}, run_name="__main__")
     shutil.copytree(installed, tmp / "next/usr/lib/pgs/apps/setting")
     info = tmp / "next/usr/lib/pgs/apps/setting/info.json"
     manifest = json.loads(info.read_text())
+    initial = manifest["version"]
     manifest["version"] = "0.2.0"
     info.write_text(json.dumps(manifest))
     subprocess.run([sys.executable, TOOLS / "pgs_pack.py", "--root", tmp / "next", "--runtime-root", root,
@@ -154,11 +156,22 @@ runpy.run_path({str(TOOLS/'pgs-pkg')!r}, run_name="__main__")
     newer = tmp / "update.pgsapp"
     shutil.copy(next((tmp / "upgrade").glob("*.pgsapp")), newer)
     pkg("install", newer, "--key", TOOLS / "pgs_pkg/official.pub", good=False)
-    pkg("install", newer, "--key", release / "lab.pub", "--allow-unofficial")
+    outcome = pkg("install", newer, "--key", release / "lab.pub", "--allow-unofficial")
+    if initial.endswith("-dev"):
+        # A development fixture must stay active until an explicit restore.
+        assert "Saved release backup" in outcome
+        assert json.loads((installed / "info.json").read_text())["version"] == initial
+        plan = deployment.execute(target, dict(action="plan", pick="restore:setting"))
+        assert plan["current"] == initial and plan["version"] == "0.2.0"
+        restored = deployment.execute(target, dict(action="apply", pick=plan["pick"], token=plan["token"],
+                                                   accept=plan["risks"]))
+        assert restored["verified"] == "restored"
+    else:
+        assert "Installed" in outcome
     assert json.loads((installed / "info.json").read_text())["version"] == "0.2.0"
     pkg("rollback", "setting")
     assert config.read_text() == '{"keep":1}'
-    assert json.loads((installed / "info.json").read_text())["version"] != "0.2.0"
+    assert json.loads((installed / "info.json").read_text())["version"] == initial
     print("PASS: single-file upgrade using explicit key, existing runtime, rollback and user data")
 
 
