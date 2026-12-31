@@ -218,6 +218,38 @@ class Applications(unittest.TestCase):
         self.assertEqual(len(self.replies),3)
         self.assertEqual(self.head,original)
 
+    def test_lagging_pr_head_retries_only_the_read(self):
+        self.event()
+        old=deepcopy(self.pr)
+        self.pr["draft"]=False
+        def lag(path, method="GET", **body):
+            result=self.github(path,method,**body)
+            if path=="pulls/43" and method=="GET" and self.calls.count((path,method)) in (2,3):
+                return old
+            return result
+        with patch.object(action,"api",side_effect=lag), patch.object(action.time,"sleep") as wait:
+            self.choose()
+        self.assertEqual(wait.call_count,2)
+        self.assertFalse(self.replies)
+        self.assertEqual(self.calls.count(("git/refs/heads/"+self.branch,"PATCH")),1)
+        self.assertEqual(self.calls.count(("pulls/43","PATCH")),1)
+        self.assertNotIn(("graphql","POST"),self.calls)
+
+    def test_expired_sync_and_unrelated_head_do_not_finish_review(self):
+        self.event()
+        old=deepcopy(self.pr)
+        with patch.object(action,"api",return_value=old) as api, patch.object(action.time,"sleep"):
+            with self.assertRaisesRegex(action.ReviewError,"尚未同步"):
+                action.refreshed_pull(old,"1"*40)
+            self.assertEqual(api.call_count,5)
+            self.assertTrue(all(c.args==("pulls/43",) for c in api.call_args_list))
+            api.reset_mock()
+            api.return_value=deepcopy(old)
+            api.return_value["head"]["sha"]="2"*40
+            with self.assertRaisesRegex(action.ReviewError,"其他提交"):
+                action.refreshed_pull(old,"1"*40)
+            api.assert_called_once_with("pulls/43")
+
     def test_denied_pr_and_interrupted_ready_are_recoverable(self):
         self.fail_once=("pulls","POST")
         with self.assertRaises(RuntimeError):
