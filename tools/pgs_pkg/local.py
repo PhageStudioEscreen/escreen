@@ -86,7 +86,7 @@ def trusted(client, name, explicit, verify_only):
     return src
 
 
-def inspect(client, path, key=None, *, embedded_only=False, verify_only=False):
+def inspect(client, path, key=None, *, embedded_only=False, verify_only=False, receipt=False):
     record, digest, size = read_package(path)
     require(not embedded_only or record is not None, "embedded signature required")
     if record is not None:
@@ -129,6 +129,10 @@ def inspect(client, path, key=None, *, embedded_only=False, verify_only=False):
     summary = {"id": info["id"], "name": info["name"]["zh-cn"], "file": path.name, "source": name,
                "sha256": digest, "version": info["version"], "installed": target.active}
     summary.update(target.backup_fields())
+    if receipt:
+        # Preserve the exact verification key, including one-shot --key.
+        # Looking up the source ID later may return a different key.
+        summary["publisher"] = fingerprint(src["public_key"])
     runtime = None
     summary["older"] = bool(target.version and version(info["version"]) < version(target.version))
     if target.matches(info["version"], name, digest):
@@ -166,13 +170,14 @@ def run_local(client, args):
     if args.inbox:
         require(path.name == args.id and not inbox.is_symlink(), "invalid inbox path")
         path = inbox / path
-    summary, entry, lib, runtime = inspect(client, path, args.key)
+    summary, entry, lib, runtime = inspect(client, path, args.key, receipt=True)
     require(not args.expect or summary["sha256"] == args.expect, "package changed after confirmation")
     require(summary["status"] == "ready", summary["status"])
     source = summary["source"]
     client.authorize(source, args, summary["older"])
     src = next((s for s in client.sources if s["id"] == source), {"id": source})
-    origin = {"source": source, "label": label(src) if not args.key else source, "method": "offline"}
+    origin = {"source": source, "label": label(src) if not args.key else source, "method": "offline",
+              "publisher": summary["publisher"]}
     client.packages.install(entry, path, lib, runtime, origin)
     print("Saved release backup" if summary.get("backup_only") else "Installed", summary["id"], summary["version"])
     client.after_commit()

@@ -68,7 +68,10 @@ static void source_detail(const settings_apps_t * s)
 {
     const app_source_t * src = &s->catalog.sources[s->source_index - 1];
     lv_label_set_text(setting_ui.title, "软件源  /  管理");
-    lv_label_set_text(setting_ui.status, s->source_notice ? s->source_notice : src->label);
+    lv_obj_set_style_max_width(setting_ui.status, 270, 0);
+    lv_label_set_text(setting_ui.status, s->source_notice ? s->source_notice : developer_badge(src->developer));
+    if(!s->source_notice)
+        lv_obj_set_style_text_color(setting_ui.status, lv_color_hex(src->developer ? CONNECTED : 0xff928f), 0);
     ui_icon(setting_ui.body, setting_ui.model.home, 63, BODY_H / 2, RADIO_ICON);
     const char * labels[] = {"启用软件源", "重命名", "修改仓库地址", "删除软件源"};
     for(int i = 0; i < SOURCE_ACTIONS; i++) {
@@ -218,7 +221,16 @@ static const char * install_review(const settings_apps_t * s, const app_record_t
                               backup ? plan->backup_source : plan->active_source, from, version);
     else
         lv_label_set_text_fmt(change, "%s v%s", backup ? "首次备份" : "安装", version);
-    provenance(panel, source, plan->digest, other);
+    const developer_t * developer = developer_lookup(plan->publisher);
+    /* Keep the warning still, even if the signed source ID needs to scroll. */
+    lv_obj_t * signer = ui_text_at(panel, developer_badge(developer), base_font_14, developer ? CONNECTED : 0xff928f,
+                                   LV_ALIGN_LEFT_MID, 18, 13);
+    lv_obj_set_style_max_width(signer, 185, 0);
+    lv_label_set_long_mode(signer, LV_LABEL_LONG_SCROLL_CIRCULAR);
+    lv_obj_t * origin = ui_text_at(panel, "", base_font_14, MUTED, LV_ALIGN_RIGHT_MID, -18, 13);
+    lv_obj_set_style_max_width(origin, 278, 0);
+    lv_label_set_long_mode(origin, LV_LABEL_LONG_SCROLL_CIRCULAR);
+    lv_label_set_text_fmt(origin, "%s来源：%s  ·  SHA-256 %.12s…", other ? "非官方" : "", source, plan->digest);
     if(plan->install_runtime) lv_label_set_text(setting_ui.status, "将同时安装配套运行库");
     if(backup) {
         const char * warning = older ? "将降级并替换原备份" : *saved ? "原备份将被替换" : "不切换应用";
@@ -229,9 +241,10 @@ static const char * install_review(const settings_apps_t * s, const app_record_t
     centered(panel,
              plan->replace_previous
                  ? (older ? "降级并覆盖回滚副本，请先备份数据" : "将覆盖上一次回滚副本，保留个人数据")
-             : older ? "降级可能导致数据不兼容，请先备份"
-             : other ? "请确认信任此发布者后再安装"
-                     : "安装后下次启动生效，保留用户配置",
+             : older      ? "降级可能导致数据不兼容，请先备份"
+             : !developer ? "未认证的应用可运行本机代码，仅在信任发布者时安装"
+             : other      ? "开发者身份已核对，非官方软件仍需自行确认安全"
+                          : "安装后下次启动生效，保留用户配置",
              40, other || older || plan->replace_previous ? 0xff928f : MUTED, base_font_14);
     return !*current            ? "确认安装"
            : older              ? "确认降级"

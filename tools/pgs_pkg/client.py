@@ -443,7 +443,8 @@ class Client:
             print("Verified", archive)
             self.snapshot()
             return
-        origin = {"source": src["id"], "label": label(src), "method": "repository"}
+        origin = {"source": src["id"], "label": label(src), "method": "repository",
+                  "publisher": fingerprint(src["public_key"])}
         if src["url"].startswith("https://github.com/"):
             origin["url"] = src["url"].split("?", 1)[0]
         self.packages.install(entry, archive, lib, runtime, origin)

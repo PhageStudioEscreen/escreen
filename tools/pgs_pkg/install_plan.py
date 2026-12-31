@@ -172,7 +172,8 @@ def verify_install(pkg, plan, before):
         need(info["version"] == plan["version"] and pkg.has_runtime(info["dependencies"]["pgs_core"])
              and os.readlink(link) == f"../../../lib/pgs/apps/{app}/{link.name}", "RESULT_UNKNOWN")
     actual = pkg.slot_origin(slot)
-    need(actual["sha256"] == plan["sha256"] and actual["source"] == plan["source"], "RESULT_UNKNOWN")
+    need(actual["sha256"] == plan["sha256"] and actual["source"] == plan["source"]
+         and actual.get("publisher") == plan["publisher"], "RESULT_UNKNOWN")
     return dict(plan, verified="backed_up" if plan["backup_only"] else "installed")
 
 
@@ -195,7 +196,8 @@ def execute(args):
                 client.authorize(src["id"], args, plan["older"])
             except formats.PackageError as exc:
                 raise Refused("CONFIRM_REQUIRED") from exc
-        metadata = dict(source=src["id"], label=label(src), method="offline" if offline_file else "repository")
+        metadata = dict(source=src["id"], label=label(src), publisher=plan["publisher"],
+                        method="offline" if offline_file else "repository")
         if not offline_file:
             if plan["install_runtime"]:
                 runtime = cached(client, src, lib["asset"], args.offline, "MISSING_RUNTIME")

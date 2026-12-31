@@ -135,6 +135,8 @@ runpy.run_path({str(TOOLS/'pgs-pkg')!r}, run_name="__main__")
     assert not installed.exists()
     pkg("install-local", file, good=False)
     pkg("install-local", "--inbox", "--allow-unofficial", "--expect", desc[0]["sha256"], "--", file.name)
+    receipt = installed / ".pgs-origin.json"
+    assert json.loads(receipt.read_text())["publisher"] == preview["fingerprint"]
     assert sha256(installed / "pgs_setting") == sha256(root / "usr/lib/pgs/apps/setting/pgs_setting")
     assert json.loads(pkg("scan-local"))[0]["status"] == "not_newer"
     pkg("install", file, good=False)
@@ -169,7 +171,9 @@ runpy.run_path({str(TOOLS/'pgs-pkg')!r}, run_name="__main__")
     else:
         assert "Installed" in outcome
     assert json.loads((installed / "info.json").read_text())["version"] == "0.2.0"
+    assert json.loads(receipt.read_text())["publisher"] == preview["fingerprint"]
     pkg("rollback", "setting")
+    assert json.loads(receipt.read_text())["publisher"] == preview["fingerprint"]
     assert config.read_text() == '{"keep":1}'
     assert json.loads((installed / "info.json").read_text())["version"] == initial
     print("PASS: single-file upgrade using explicit key, existing runtime, rollback and user data")

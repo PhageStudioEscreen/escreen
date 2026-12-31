@@ -18,7 +18,8 @@ DIGEST = "a" * 64
 
 
 INSTALL_CASES = ("local-old", "local-stale", "local-wrong", "local-lost", "local-token", "local-risk",
-                 "local-untrusted", "local-missing", "local-ok", "source-stale", "source-wrong", "source-ok")
+                 "local-untrusted", "local-missing", "local-ok", "source-stale", "source-wrong", "source-ok",
+                 "local-publisher", "source-publisher")
 
 
 def installation(root, mode, args):
@@ -59,6 +60,8 @@ def installation(root, mode, args):
             (root / "backed-up").touch()
         if mode == "local-lost":
             sys.exit(1)
+        if mode.endswith("-publisher"):
+            result["publisher"] = "f"*64
         result["verified"] = "installed" if mode.endswith("-wrong") else "backed_up"
     print(json.dumps(dict(v=1, ok=True, result=result)))
 

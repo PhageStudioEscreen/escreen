@@ -153,6 +153,7 @@ static void load_sources(app_catalog_t * catalog)
     app_source_t * official = &catalog->sources[0];
     strcpy(official->id, "official");
     strcpy(official->label, "官方软件源");
+    official->developer = developer_registry;
     strcpy(official->project, "PhageStudioEscreen/escreen");
     official->enabled = !cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(config, "official_enabled"));
     const cJSON * item;
@@ -167,6 +168,7 @@ static void load_sources(app_catalog_t * catalog)
         if(!source_id(id) || catalog->source_count >= 16) continue;
         app_source_t * src = &catalog->sources[catalog->source_count++];
         strcpy(src->id, id);
+        src->developer    = developer_source(field(item, "public_key"));
         src->enabled      = enabled;
         const char *label = field(item, "label"), *url = field(item, "url");
         strcpy(src->label, *label && strlen(label) < sizeof(src->label) ? label : id);

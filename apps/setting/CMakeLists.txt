@@ -23,6 +23,9 @@ file(GLOB setting_provider CONFIGURE_DEPENDS "${backend}/*.c")
 if(NOT setting_provider)
     message(FATAL_ERROR "No settings backend in ${backend}")
 endif()
+include("${CMAKE_CURRENT_LIST_DIR}/developer-registry.cmake")
+setting_developer_registry(registry_c)
+list(APPEND setting_provider "${registry_c}")
 if(backend STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/src/backend/device" OR
    backend STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/src/backend/mock")
     file(GLOB setting_common CONFIGURE_DEPENDS "src/backend/common/*.c")
@@ -93,7 +96,7 @@ if(PGS_SETTING_TESTS_ONLY AND NOT DEFINED PGS_CONFIG_INCLUDED)
     target_include_directories(setting_test_support PUBLIC ../../modules/cjson ../../utils)
     add_executable(test_setting_apps ../../sim/tools/test_setting_apps.c ${setting_model} ${setting_provider})
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
-    add_executable(setting_package_driver tests/package_driver.c
+    add_executable(setting_package_driver tests/package_driver.c "${registry_c}"
         src/backend/common/apps.c src/backend/common/storage.c src/backend/common/packages.c
         src/backend/common/deploy.c src/backend/common/install_confirm.c src/backend/common/package_run.c ../../utils/pgs_mount.c)
     target_include_directories(setting_package_driver PRIVATE src ../../modules/settings_client)

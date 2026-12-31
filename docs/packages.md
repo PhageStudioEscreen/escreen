@@ -84,6 +84,14 @@ tools/package-release.sh --app pomodoro --key "$KEY" --source official --repo "$
 
 新系统默认只有 `official`，优先级 200，启用。清单固定为 [PhageStudioEscreen/escreen 最新 Release 的 index.json](https://github.com/PhageStudioEscreen/escreen/releases/latest/download/index.json)。发布前可能返回 404，不会自动信任网上下载的公钥。官方源可以关闭、重新开启，不能被同名自定义源覆盖或删除。升级保留已有自定义源。用户配置在 `/etc/pgs/sources.json`，只保存官方开关和自定义源；应用的「清除数据」不会删除它。
 
+### 开发者身份与软件源信任
+
+进入「设置 → 应用 → 软件源」，选中一项查看开发者身份。新增软件源和安装应用时也会显示身份；软件源与本地包的安装确认依据包管理器预检返回的完整签名公钥指纹，不以作者名、GitHub 仓库名、软件源别名或包的 SHA-256 代替。未收录的签名显示第三方警告，默认仍选取消。官方开发者的个人包不等于官方渠道发布。认证不会自动信任公钥、跳过验签或放宽应用权限。
+
+「设置 → 应用 → 已安装应用 → 详情」使用设备端 `.pgs-origin.json` 中的 `publisher`（安装时实际验签公钥的 DER SHA-256），不是 `sha256`（安装包摘要）。软件源、离线包和 BoardDuet 部署均在写入版本槽时记录该值，备份、恢复和回滚跟随对应版本。已有历史回执不补写、不从当前软件源反推；没有指纹时显示无法核对。系统内置应用和源码预览保留原提示。
+
+[开发者名录与审核流程](../developers/README.md)由维护者通过 PR 更新。Setting 使用随应用构建的本地快照，可离线查询。新增、改级或撤销不会即时推送到旧设备，需安装带有新名录的 Setting。
+
 ### 添加自定义软件源
 
 1. 进入「设置 → 应用 → 软件源 → 添加自定义软件源」，输入公开 GitHub 仓库的 `owner/repo` 或 `https://github.com/owner/repo` 地址，也支持 .git 克隆地址。不是任意有源码的仓库都可以作软件源：最新正式 Release 需包含签名的 `index.json`、`<源 ID>.pub` 和对应的发布资产。

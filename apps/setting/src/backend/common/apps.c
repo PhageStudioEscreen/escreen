@@ -96,6 +96,10 @@ static bool append(app_catalog_t * catalog, const char * share, const char * id,
         const cJSON * label     = cJSON_GetObjectItemCaseSensitive(receipt, "label");
         const cJSON * method    = cJSON_GetObjectItemCaseSensitive(receipt, "method");
         const cJSON * digest    = cJSON_GetObjectItemCaseSensitive(receipt, "sha256");
+        const cJSON * signer    = cJSON_GetObjectItemCaseSensitive(receipt, "publisher");
+        if(!paths->source && nonempty(signer) && strlen(signer->valuestring) == 64 &&
+           strspn(signer->valuestring, "0123456789abcdef") == 64)
+            strcpy(app->signer, signer->valuestring);
         if(nonempty(digest) && strlen(digest->valuestring) == 64) strcpy(app->origin_digest, digest->valuestring);
         if(nonempty(publisher) && strlen(publisher->valuestring) < sizeof(app->origin))
             strcpy(app->origin, publisher->valuestring);

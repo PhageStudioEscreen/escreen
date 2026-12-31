@@ -1,0 +1,40 @@
+name: Developer application
+
+on:
+  issues:
+    types: [opened, edited, reopened]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+concurrency:
+  group: application-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  application:
+    if: >-
+      github.repository == 'PhageStudioEscreen/escreen' &&
+      ((github.event_name == 'issues' && startsWith(github.event.issue.body, 'EScreen 开发者认证申请')) ||
+       (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+        startsWith(github.event.comment.body, '/developer ')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      # Both events use trusted base code. Never check out an applicant's branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          persist-credentials: false
+          sparse-checkout: |
+            developers
+            tools
+      - name: Validate application or apply maintainer decision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B tools/ci/developer_application.py

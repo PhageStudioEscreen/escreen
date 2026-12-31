@@ -2,9 +2,16 @@
 
 | 入口 | 行为 |
 | --- | --- |
+| [Developer application](../.github/workflows/developer-application.yml) | [申请 Issue 与维护者 PR 评论](../developers/README.md#通过-github-actions-审核)驱动认证草稿和名录更新，不合并、不发版。 |
 | [CI Build](../.github/workflows/cibuild.yml) | 分支 push、PR 和手动运行：并行执行应用结构与格式检查、键盘主题解析回归、ARM 构建与安装检查、设置模块静态分析与无屏测试。外部贡献者的 PR 需要维护者批准运行。 |
 | [Release](../.github/workflows/release.yml) → Run workflow | 只演练。构建后在 GitHub 托管环境中使用临时密钥打包、验签及检查 SHA-256，不使用官方私钥，不创建标签或发布。 |
 | 推送新标签 | 自动重建、签名、上传草稿，回读并校验所有下载文件后发布为 Latest。标签不是普通分支 push，不重复执行 CI Build。 |
+
+## 开发者认证工作流
+
+工作流及名录工具需进入官方仓库的默认分支 `master`。仓库预设标签为 `开发者认证申请`。在组织允许的前提下，在仓库 Settings → Actions → General → Workflow permissions 启用 [Allow GitHub Actions to create and approve pull requests](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository#preventing-github-actions-from-creating-or-approving-pull-requests)。保留默认只读，只有这个作业声明 contents、issues 和 pull-requests 的写权限。若组织策略阻止，联系组织管理员，不要把个人令牌写进工作流。
+
+作业仅使用 GitHub 托管机和本次运行的内置令牌，只检出可信主线，不运行申请分支代码。未分类的待审文件会使名录检查失败。建议把名录检查和人工评审设为合并条件。由内置令牌创建或更新 PR 时，[后续检查可能需要人工允许](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow#triggering-a-workflow-from-a-workflow)。批准运行检查、决定级别、合并名录是三项不同操作。
 
 ## 怎样看 PR 检查结果
 

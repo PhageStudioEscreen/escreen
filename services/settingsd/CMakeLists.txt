@@ -63,7 +63,9 @@ if(NOT STAGING_DIR AND CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     target_compile_options(test_proxy PRIVATE -Wall -Wextra -Werror -UNDEBUG)
     file(GLOB_RECURSE controllers CONFIGURE_DEPENDS "${app}/src/menus/page.c" "${app}/src/menus/controller.c")
     file(GLOB common CONFIGURE_DEPENDS "${app}/src/backend/common/*.c")
-    add_executable(test_device tests/test_device.c "${app}/src/settings_model.c"
+    include("${app}/developer-registry.cmake")
+    setting_developer_registry(registry_c)
+    add_executable(test_device tests/test_device.c "${registry_c}" "${app}/src/settings_model.c"
         "${app}/src/core/catalog.c" "${app}/src/core/ipv4.c" "${app}/src/backend/device/device.c" "${app}/src/backend/device/about.c"
         ${common} ${controllers} "${root}/modules/cjson/cJSON.c" "${root}/utils/pgs_paths.c")
     target_include_directories(test_device PRIVATE "${app}/src" "${root}/utils" "${root}/modules/cjson")

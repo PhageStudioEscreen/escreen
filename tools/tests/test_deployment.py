@@ -245,7 +245,9 @@ class Deployment(unittest.TestCase):
         self.assertFalse(record.exists())
 
     def test_dev_only_and_release_handoff(self):
-        self.apply(self.plan(self.package("0.1.0-dev")))
+        plan = self.plan(self.package("0.1.0-dev"))
+        self.apply(plan)
+        self.assertEqual(formats.load(self.apps/"clock/.pgs-origin.json")["publisher"], plan["publisher"])
         self.apply(self.plan(self.package("0.1.1-dev")))
         with self.assertRaisesRegex(deployment.Refused, "NO_ORIGINAL"):
             self.plan("restore:clock")

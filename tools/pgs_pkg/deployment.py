@@ -210,7 +210,8 @@ def plan(client, pick, *, catalog=False, download=False):
                 install.preflight(runtime, lib["asset"], core=lib)
             except errors as exc:
                 raise Refused("MISSING_RUNTIME") from exc
-        payload = (entry, path, lib, runtime, dict(source=source, label=label(src), method="repository" if catalog else "offline"))
+        payload = (entry, path, lib, runtime, dict(source=source, label=label(src), publisher=publisher,
+                                                   method="repository" if catalog else "offline"))
         sha = key
     else:
         app = key
@@ -364,15 +365,22 @@ def execute(root, req):
                 slot, saved = original_for(pkg, app)
                 need(installed["version"] == summary["current"] and saved and saved["version"] == summary["version"]
                      and saved["source"] == summary["source"], "RESULT_UNKNOWN")
-                actual = pkg.slot_origin(slot)["sha256"]
+                receipt = pkg.slot_origin(slot)
+                actual = receipt["sha256"]
                 verified = "backed_up"
             else:
                 formats.check_bundle(live, dict(installed, id=app), legacy_id=app)
                 need(installed["version"] == summary["version"] and pkg.has_runtime(installed["dependencies"]["pgs_core"]),
                      "RESULT_UNKNOWN")
-                actual = pkg.origin(app)["sha256"] if kind == "install" else tree_id(live)
+                if kind == "install":
+                    receipt = pkg.origin(app)
+                    actual = receipt["sha256"]
+                else:
+                    actual = tree_id(live)
                 verified = {"launch": "running", "restore": "restored"}.get(kind, "installed")
             need(actual == summary["sha256"], "RESULT_UNKNOWN")
+            if kind == "install":
+                need(receipt.get("publisher") == summary["publisher"], "RESULT_UNKNOWN")
             if req.get("consume"):
                 # Only clean up the freshly staged, verified copy. A cache
                 # cleanup failure must not turn a confirmed install into a retry.
