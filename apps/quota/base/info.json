@@ -10,7 +10,7 @@
   },
   "index": 7,
   "author": "Egahp",
-  "version": "0.1.0-dev",
+  "version": "0.1.0",
   "package": "com.pgsapp.quota.service",
   "dependencies": {
     "pgs_core": {

@@ -1,4 +1,4 @@
-"""Release selection, not preinstall or the default build, controls official signing."""
+"""All application switches are explicit. Preinstallation cannot extend the release list."""
 import json
 from pathlib import Path
 import tempfile
@@ -14,6 +14,8 @@ class ReleaseSelection(unittest.TestCase):
         self.root = Path(temp.name)
         self.cfg = self.root / "release.json"
         self.cfg.write_text('{"clock":true}')
+        self.pre = self.root / "preinstall.json"
+        self.pre.write_text('{"clock":false}')
         self.info = json.loads((ROOT/"apps/template/base/info.json").read_bytes())
         self.info.update(id="clock", package="com.pgsapp.clock.service", version="1.2.3")
         self.info["paths"]["executable"] = "pgs_clock"
@@ -22,8 +24,7 @@ class ReleaseSelection(unittest.TestCase):
         (self.file.parents[1]/"CMakeLists.txt").touch()
         self.file.write_text(json.dumps(self.info))
 
-    def test_independent_and_exact(self):
-        (self.root/"preinstall.json").write_text('{"clock":false,"menu":true}')
+    def test_release_without_preinstall_and_exact_stage(self):
         chosen = selection(self.root)
         self.assertEqual(set(chosen), {"clock"})
         folder = self.root/"usr/lib/pgs/apps/clock"
@@ -48,6 +49,27 @@ class ReleaseSelection(unittest.TestCase):
         self.cfg.write_text('{"menu":true}')
         with self.assertRaisesRegex(ValueError,"system component"):
             selection(self.root)
+
+    def test_missing_or_inconsistent_checklists(self):
+        for release, pre in [({}, {"clock":False}), ({"clock":True},{}), ({"clock":False},{"clock":True}),
+                             ({"clock":True,"stale":False},{"clock":False}),
+                             ({"clock":True},{"clock":False,"stale":False}),
+                             ({"clock":True},{"clock":1}), ({"clock":True},{"clock":"false"})]:
+            self.cfg.write_text(json.dumps(release))
+            self.pre.write_text(json.dumps(pre))
+            with self.subTest(release=release, pre=pre), self.assertRaisesRegex(ValueError, "release.json|preinstall.json"):
+                selection(self.root,stable=False)
+
+    def test_new_app_requires_both_entries_even_when_disabled(self):
+        import shutil
+        shutil.copytree(self.root/"apps/clock",self.root/"apps/alarm")
+        with self.assertRaisesRegex(ValueError,"release.json.*alarm"):
+            selection(self.root)
+        self.cfg.write_text('{"clock":true,"alarm":false}')
+        with self.assertRaisesRegex(ValueError,"preinstall.json.*alarm"):
+            selection(self.root)
+        self.pre.write_text('{"clock":false,"alarm":false}')
+        self.assertEqual(set(selection(self.root)),{"clock"})
 
     def test_no_development_packages(self):
         for field in (self.info, self.info["dependencies"]["pgs_core"]):

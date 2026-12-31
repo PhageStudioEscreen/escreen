@@ -1,42 +1,20 @@
-# The firmware has one fixed entry point (S32escreen). Other apps, including
-# the settings UI, are independent of the services installed by the SDK.
+# The desktop is firmware infrastructure. It must always be built first,
+# and must never be distributed as an independently installable application.
 function(pgs_preinstall_apps output)
-    set(_file "${CMAKE_CURRENT_SOURCE_DIR}/preinstall.json")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_file}")
-    file(READ "${_file}" _json)
-    string(JSON _type ERROR_VARIABLE _error TYPE "${_json}")
-    if(_error OR NOT _type STREQUAL "OBJECT")
-        message(FATAL_ERROR "preinstall.json: expected an object mapping app IDs to true/false (${_error})")
+    set(root "${CMAKE_CURRENT_SOURCE_DIR}")
+    set(checker "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../tools/ci/release_manifest.py")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${root}/release.json" "${root}/preinstall.json" "${checker}")
+    file(GLOB inputs CONFIGURE_DEPENDS "${root}/apps/*" "${root}/apps/*/base/info.json"
+        "${root}/apps/*/CMakeLists.txt")
+    if(IS_SYMLINK "${root}/apps/menu" OR NOT EXISTS "${root}/apps/menu/CMakeLists.txt"
+       OR NOT EXISTS "${root}/apps/menu/base/info.json")
+        message(FATAL_ERROR "Missing firmware launcher apps/menu")
     endif()
-
-    set(_apps)
-    string(JSON _count LENGTH "${_json}")
-    while(_count GREATER 0)
-        math(EXPR _count "${_count} - 1")
-        string(JSON _id MEMBER "${_json}" ${_count})
-        string(LENGTH "${_id}" _length)
-        if(NOT _id MATCHES "^[a-zA-Z_][a-zA-Z_0-9]*$" OR _length GREATER 100)
-            message(FATAL_ERROR "preinstall.json: invalid app ID '${_id}'")
-        endif()
-        string(JSON _type TYPE "${_json}" "${_id}")
-        if(NOT _type STREQUAL "BOOLEAN")
-            message(FATAL_ERROR "preinstall.json: ${_id} must be a boolean (true or false)")
-        endif()
-        string(JSON _enabled GET "${_json}" "${_id}")
-        if(_enabled)
-            set(_dir "${CMAKE_CURRENT_SOURCE_DIR}/apps/${_id}")
-            if(IS_SYMLINK "${_dir}" OR NOT EXISTS "${_dir}/CMakeLists.txt" OR NOT EXISTS "${_dir}/base/info.json")
-                message(FATAL_ERROR "preinstall.json: missing or invalid application apps/${_id}")
-            endif()
-            list(PREPEND _apps "${_id}")
-        endif()
-    endwhile()
-    if(NOT "menu" IN_LIST _apps)
-        message(FATAL_ERROR "preinstall.json: menu must be true (firmware launcher)")
-    endif()
-    # Build the shared core under the stable launcher target, even when an
-    # alphabetically earlier app is toggled between two incremental builds.
-    list(REMOVE_ITEM _apps menu)
-    list(PREPEND _apps menu)
-    set(${output} "${_apps}" PARENT_SCOPE)
+    execute_process(COMMAND python3 -I -B "${checker}" --preinstall
+        WORKING_DIRECTORY "${root}" OUTPUT_VARIABLE selected OUTPUT_STRIP_TRAILING_WHITESPACE
+        COMMAND_ERROR_IS_FATAL ANY)
+    set(apps menu)
+    list(APPEND apps ${selected})
+    set(${output} "${apps}" PARENT_SCOPE)
 endfunction()
