@@ -127,9 +127,9 @@ Open the printed noVNC URL (default: `http://<host>:6080/vnc.html`) in your loca
 
 ## Apps and runtime
 
-Firmware builds use [preinstall.json](preinstall.json). Set each app ID to `true` or `false`, then run `./build.sh rootfs` or `./build.sh` in the sibling SDK. This selection is independent of the release catalog.
+Firmware builds use [preinstall.json](preinstall.json). Set each app ID to `true` or `false`, then run `./build.sh rootfs` or `./build.sh` in the sibling SDK. Preinstalled applications must be enabled in [release.json](release.json).
 
-Outside firmware builds, the [CMake configuration](CMakeLists.txt) uses `PGS_APPS` to select the default apps: `menu`, `helloworld`, `keyboard`, `setting`, `flappybird`, `sushi` and `nes`. [Pomodoro](apps/pomodoro/README.md), `benchmark` and the [template](apps/template/) are opt-in builds. They are checked alongside the default apps but are not in the default ARM build or release.
+Register every app explicitly in both lists: new apps default to release enabled and preinstallation disabled. The desktop is mandatory firmware infrastructure. The benchmark and template are excluded from distribution, while NES and Sushi are published without preinstallation. The ordinary CMake build selection remains independent.
 
 Run `tools/escreen check --all` with Python 3.10+ and Pillow to validate app structure, manifests, icons, JSON and resource references without an SDK. [Formatting checks](docs/ci.md#本地复测) use clang-format and Prettier separately. Put runtime files under `resources/`; the `assets/` directory is not installed. See [app rules](apps/AGENTS.md) and [creating an app](docs/new-app.md).
 

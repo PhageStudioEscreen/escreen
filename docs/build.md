@@ -148,8 +148,8 @@ pgs PGS_APPS=keyboard build
 
 在 EScreen 根目录的 [preinstall.json](../preinstall.json) 中按应用 ID 设置 JSON 布尔值。
 例如 `"pomodoro": true` 预装番茄钟，改为 `false` 后下一版固件不再预装。不要把
-`true`、`false` 写成字符串。新增应用不会因为目录存在而自动加入，请在清单内显式启用。
-`menu` 是启动入口，必须为 `true`。启动设置服务不依赖是否预装设置界面。
+`true`、`false` 写成字符串。每个普通应用都必须显式登记，新应用默认在 [release.json](../release.json) 写 `true`、在预装清单写 `false`，预装不得超出发布范围。
+`menu` 是固定系统入口，构建时自动排在第一位，不列入两份应用清单。启动设置服务不依赖是否预装设置界面。
 
 从同级 SDK 根目录运行（首次先用 `./build.sh lunch` 选板）：
 
@@ -166,7 +166,7 @@ pgs PGS_APPS=keyboard build
 `./build.sh firmware` 或更改设备上的文件都不能代替重新构建 rootfs。
 
 在 EScreen 根目录可用 `pgs PGS_PREINSTALL=ON PGS_BUILD_SETTINGSD=ON build` 单独复核
-固件选择。普通 `make`、显式 `PGS_APPS`、模拟器和 CI/Release 仍按原有规则选应用，
+固件选择。普通 `make`、显式 `PGS_APPS` 和模拟器仍单独选择应用，
 预装开关不代表上传或发布。新增构建依赖应同时更新 SDK 的
 `buildroot/package/pgs-escreen/{Config.in,pgs-escreen.mk}`。不要并发写同一个 Buildroot 输出。
 

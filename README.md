@@ -128,7 +128,7 @@ python3 sim/tools/test_pgs_install.py "$stage"
 
 固件预装由 [preinstall.json](preinstall.json) 控制。设置 `true` 或 `false`，在同级 SDK 执行 `./build.sh rootfs` 或 `./build.sh` 生效。[预装说明](docs/build.md#固件预装应用)
 
-[普通构建和发布](CMakeLists.txt)包含 `menu`、`helloworld`、`keyboard`、`setting`、`flappybird`、`sushi` 和 `nes`。[番茄钟](apps/pomodoro/README.md)、性能测试和模板需显式选择。应用检查覆盖全部应用，但不会扩大默认构建和发布范围。
+[普通构建](CMakeLists.txt)的 `PGS_APPS` 不控制软件源。每个普通应用必须同时登记到 [release.json](release.json) 和 [preinstall.json](preinstall.json)，新应用默认发布、不预装。预装必须是发布的子集。桌面固定随固件提供，`benchmark` 和 `template` 不发布，`nes` 和 `sushi` 发布但不预装。见[新应用](docs/new-app.md)。
 
 - 应用版本与核心库版本独立维护。[清单](apps/setting/base/info.json)指定精确的 `pgs_core` 版本，运行库按版本和 LVGL 配置分组，详见[架构](docs/architecture.md)。
 - 应用安装在 `/usr/lib/pgs/apps/<id>/`，运行时资源放入 `resources/`，不会复制 `assets/` 目录。配置和存档在 `/userdata/pgs/apps/<id>/`。旧版设备升级前先看[迁移说明](docs/build.md#单应用升级与旧数据迁移)。
