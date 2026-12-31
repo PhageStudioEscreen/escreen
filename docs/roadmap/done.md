@@ -50,7 +50,7 @@
 | A2.3 / A4.1 / A6.3 | 2026-12-28：按[应用规则](../../apps/AGENTS.md)核对 10 个应用的 PC、ARM 构建和暂存树，键盘主题及设置回归、默认 ARM 安装和包测试通过。PGS 只校验内容，[独立排版检查](../../tools/ci/check-format.sh)用 clang-format 和 Prettier，排版反例可被拦截。 | 本地验证；[番茄钟](../../apps/pomodoro/docs/DONE.md)的模拟与实机状态单独记录。 |
 | A2.3 / A4.1 | 2026-12-31：[双清单](../new-app.md#必填登记发布和预装清单)要求所有普通应用显式登记，预装是发布的子集。[校验与测试](../../tools/tests/test_preinstall.py)覆盖漏项、越界和增量构建。隔离 ARM 暂存树核对八个应用包、一份运行库、六个预装应用及固定桌面。 | 本地演练使用临时签名，未刷机；预装变更须重新构建固件才会生效。 |
 | A2.3 | 2026-12-31：[开发者认证名录](../../developers/README.md)按完整公钥识别软件源与应用安装回执。[设置测试记录](../../apps/setting/docs/DONE.md)包含无屏、536×240 和 ARM 验证。 | 未公开提交真实申请，未在实板更新名录或更改任何信任。 |
-| A2.3 | 2026-12-31：[认证申请工作流](../../.github/workflows/developer-application.yml)与[隔离回归](../../tools/tests/test_developer_application.py)覆盖自动标签、草稿去重、维护者选级、拒绝自批和失败恢复。使用临时密钥、本地 Git 对象与模拟 GitHub API。 | 未在 GitHub 上创建真实申请或合并名录，启用条件见 [CI 文档](../ci.md#开发者认证工作流)。 |
+| A2.3 | 2026-12-31：[认证申请工作流](../../.github/workflows/developer-application.yml)与[隔离回归](../../tools/tests/test_developer_application.py)覆盖自动标签、草稿去重、管理员可自批、Maintain 仅能审批他人、Ready 状态补审和失败回复。使用临时密钥、本地 Git 对象与模拟 GitHub API。 | 未在 GitHub 上创建真实申请或合并名录，启用条件见 [CI 文档](../ci.md#开发者认证工作流)。 |
 
 ## 登记规则
 

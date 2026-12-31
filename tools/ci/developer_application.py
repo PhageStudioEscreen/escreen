@@ -26,6 +26,15 @@ class GitHubError(RuntimeError):
     """Only the fixed endpoint family, HTTP method and status may reach logs."""
 
 
+class ReviewError(ValueError):
+    """Only fixed, actionable messages from this module may be posted to a PR."""
+
+
+def require_review(ok, message):
+    if not ok:
+        raise ReviewError(message)
+
+
 def api(path, method="GET", **body):
     # All arguments are fixed endpoints, validated identifiers or JSON on stdin.
     route = "graphql" if path == "graphql" else f"repos/{OFFICIAL_REPO}/{path}"
@@ -66,7 +75,7 @@ def description(number, data, tier=None):
                 f'公钥 SHA-256：`{fingerprint}`\n\n请复核申请原文、贡献和名录差异，等待人工合并。')
     return (f'申请 #{number} · {identity}\n\n已核对账号和公钥持有证明，**尚未认证**。'
             '请核对申请原文、编辑记录、完整指纹和贡献。\n\n'
-            '维护者在本 PR 单独评论以下一条命令（不要修改申请文件）：\n\n'
+            '仓库 Admin 可审核自己的申请，Maintain 只能审核他人。草稿和待审核状态均可操作。请在本 PR 单独评论以下一条命令（不要修改申请文件）：\n\n'
             f'认证开发者：\n\n~~~text\n/developer certified {fingerprint}\n~~~\n\n'
             f'官方开发者：\n\n~~~text\n/developer official {fingerprint}\n~~~\n\n'
             '拒绝请关闭草稿及原 Issue。选择级别后仍须人工复核、合并，不会自动授予设备信任。')
@@ -76,12 +85,13 @@ def snapshot(base, head, path, content, count, diff=None):
     """Reject branch substitution, unrelated files and edits. Never run PR code."""
     diff = diff or api(f"compare/{base}...{head}")
     files = diff["files"]
-    need(diff["ahead_by"] == count and len(files)==1 and files[0]["filename"]==path
-         and files[0]["status"] == ("added" if count==1 else "modified"),
-         "unexpected application branch changes")
+    require_review(diff["ahead_by"] == count and len(files)==1 and files[0]["filename"]==path
+                   and files[0]["status"] == ("added" if count==1 else "modified"),
+                   "申请分支包含非预期变更。请核对 PR 文件和提交，不要手动修改机器人分支。")
     blob = api("git/blobs/"+files[0]["sha"])
-    need(blob["encoding"]=="base64" and base64.b64decode(blob["content"])==content.encode(),
-         "application differs from the reviewed snapshot; submit a new issue")
+    require_review(blob["encoding"]=="base64" and base64.b64decode(blob["content"])==content.encode(),
+                   "申请内容已变化，请关闭旧申请并重新提交。" if count==1 else
+                   "名录与待提交的审批结果不同。请核对现有级别和主线变更，不要重复选级。")
 
 
 def commit(base, tree, path, content, message, parent=None):
@@ -101,8 +111,11 @@ def check_pull(pr, branch):
 
 def application(number):
     issue = api(f"issues/{number}")
-    need(issue["state"]=="open", "application is closed")
-    return registry.review(issue,number)
+    require_review(issue["state"]=="open", "原申请 Issue 已关闭，请先核对申请状态。")
+    try:
+        return registry.review(issue,number)
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise ReviewError("原申请的账号或签名证明核验失败，请核对 Issue 作者和 BoardDuet 生成的原文。") from exc
 
 
 def open_draft(issue, directory, base, tree):
@@ -137,26 +150,49 @@ def open_draft(issue, directory, base, tree):
     print(f'Created draft PR #{pr["number"]} for issue #{number}')
 
 
-def decide(event, command, directory, base, tree):
+def decide(event, directory, base, tree):
     number = event["issue"]["number"]
-    sender = event["sender"]
     pr = api(f"pulls/{number}")
     match = re.fullmatch(BRANCH+r"([1-9][0-9]*)", pr["head"]["ref"])
-    if not match or not pr["draft"]:
+    if not match or pr["state"]!="open":
         return
+    # Verify the destination before replying, including for malformed commands.
     check_pull(pr,match[0])
+    try:
+        apply_decision(event,pr,int(match[1]),directory,base,tree)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, subprocess.SubprocessError) as exc:
+        if isinstance(exc, ReviewError):
+            reason = str(exc)
+        elif isinstance(exc, GitHubError):
+            reason = "GitHub 接口请求失败。请检查 Actions 权限和运行记录，核对分支后重试原命令。"
+        else:
+            reason = "未能核对审批结果，请检查 Actions 运行记录和 PR 差异，再决定是否重试。"
+        api(f"issues/{number}/comments", "POST", body="**开发者审批未完成**："+reason)
+        raise
+
+
+def apply_decision(event, pr, issue, directory, base, tree):
+    number = pr["number"]
+    sender = event["sender"]
     login = sender["login"]
-    need(sender["type"]=="User" and re.fullmatch("[A-Za-z0-9][A-Za-z0-9-]{0,38}",login)
-         and event["comment"]["user"]["id"]==sender["id"],"invalid reviewer")
+    command = COMMAND.fullmatch(event["comment"]["body"].strip())
+    require_review(command, "命令格式不正确。请复制 PR 正文中的一条完整命令，包含 64 位小写公钥指纹。")
+    require_review(sender["type"]=="User" and re.fullmatch("[A-Za-z0-9][A-Za-z0-9-]{0,38}",login)
+                   and event["comment"]["user"]["id"]==sender["id"], "无法确认审批账号，请使用本人账号评论。")
     access = api(f"collaborators/{login}/permission")
-    need(access["user"]["id"]==sender["id"] and access["role_name"] in ("maintain","admin"),
-         "repository maintain or admin role required")
-    issue = int(match[1])
+    role = access.get("role_name")
+    require_review(role in ("maintain","admin") and access["user"]["id"]==sender["id"],
+                   "只有仓库 Admin 或 Maintain 可以审批，请联系维护者。")
     tier, fingerprint = command.groups()
     data = application(issue)
-    need(data["github_id"]!=str(sender["id"]) and data["fingerprint"]==fingerprint,
-         "self-approval or wrong fingerprint")
-    result = registry.approved(directory,issue,data,tier)
+    require_review(role=="admin" or data["github_id"]!=str(sender["id"]),
+                   "Maintain 不能审批自己的申请，请由其他维护者或仓库 Admin 审批。")
+    require_review(data["fingerprint"]==fingerprint,
+                   "公钥指纹与原申请不符，请核对 Issue 和 PR 中的完整指纹后重新评论。")
+    try:
+        result = registry.approved(directory,issue,data,tier)
+    except ValueError as exc:
+        raise ReviewError("申请与开发者名录冲突，请检查公钥、申请编号和 GitHub 账号是否已登记。") from exc
     head = pr["head"]["sha"]
     # A retry after updating the ref may only finish the SAME decision.
     diff = api(f"compare/{base}...{head}")
@@ -164,22 +200,26 @@ def decide(event, command, directory, base, tree):
         snapshot(base,head,pending(issue),encode(data),1,diff)
         sha = commit(base,tree,DIRECTORY,encode(result),
                      f'feat(developers): 登记{TITLES[tier]} @{data["login"]} (#{issue})',head)
-        api("git/refs/heads/"+match[0],"PATCH",sha=sha,force=False)
+        api("git/refs/heads/"+pr["head"]["ref"],"PATCH",sha=sha,force=False)
     else:
         sha = head
     snapshot(base,sha,DIRECTORY,encode(result),2)
     current = api(f"pulls/{number}")
-    check_pull(current,match[0])
-    need(current["draft"] and current["head"]["sha"]==sha and application(issue)==data,
-         "PR or issue changed during review")
+    check_pull(current,pr["head"]["ref"])
+    require_review(current["head"]["sha"]==sha and application(issue)==data,
+                   "审批过程中 PR 或原申请已变化，请重新核对后再操作。")
+    title = f'{TITLES[tier]} · @{data["login"]} (#{issue})'
+    body = description(issue,data,tier)
+    if not current["draft"] and current["title"]==title and current["body"]==body:
+        return
     label(number)
-    api(f"pulls/{number}","PATCH",title=f'{TITLES[tier]} · @{data["login"]} (#{issue})',
-        body=description(issue,data,tier))
-    reply = api("graphql","POST",query="""mutation($id:ID!) {
-      markPullRequestReadyForReview(input:{pullRequestId:$id}) { pullRequest { isDraft } }
-    }""",variables={"id":pr["node_id"]})
-    need(reply["data"]["markPullRequestReadyForReview"]["pullRequest"]["isDraft"] is False,
-         "failed to mark PR ready")
+    api(f"pulls/{number}","PATCH",title=title,body=body)
+    if current["draft"]:
+        reply = api("graphql","POST",query="""mutation($id:ID!) {
+          markPullRequestReadyForReview(input:{pullRequestId:$id}) { pullRequest { isDraft } }
+        }""",variables={"id":pr["node_id"]})
+        require_review(reply["data"]["markPullRequestReadyForReview"]["pullRequest"]["isDraft"] is False,
+                       "名录已写入申请分支，但未能转为待审核状态。请核对差异并重试相同命令。")
     print(f'PR #{number} is ready for human review; not merged')
 
 
@@ -194,9 +234,8 @@ def handle(name, event, directory, base, tree):
             need(event["sender"]["id"]==issue["user"]["id"],"only the applicant may submit an issue")
             open_draft(issue,directory,base,tree)
     elif name=="issue_comment" and event["action"]=="created" and "pull_request" in issue:
-        command = COMMAND.fullmatch(event["comment"]["body"].strip())
-        if command:
-            decide(event,command,directory,base,tree)
+        if event["comment"]["body"].strip().split(maxsplit=1)[:1]==["/developer"]:
+            decide(event,directory,base,tree)
 
 
 if __name__=="__main__":
@@ -204,7 +243,7 @@ if __name__=="__main__":
         head, tree = subprocess.check_output(["git","rev-parse","HEAD","HEAD^{tree}"],text=True).split()
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
         handle(os.environ["GITHUB_EVENT_NAME"],event,formats.load(registry.REGISTRY),head,tree)
-    except GitHubError as exc:
+    except (GitHubError, ReviewError) as exc:
         print(f"::error::{exc}")
         raise SystemExit(1) from None
     except (OSError,ValueError,KeyError,TypeError,AttributeError,RuntimeError,subprocess.SubprocessError):
