@@ -18,7 +18,7 @@ jobs:
       github.repository == 'PhageStudioEscreen/escreen' &&
       ((github.event_name == 'issues' && startsWith(github.event.issue.body, 'EScreen 开发者认证申请')) ||
        (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
-        startsWith(github.event.comment.body, '/developer ')))
+        startsWith(github.event.comment.body, '/developer')))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
