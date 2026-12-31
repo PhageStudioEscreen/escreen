@@ -46,6 +46,7 @@ class Applications(unittest.TestCase):
         self.labels = {42:{"keep"}, 43:set()}
         self.fail_once = None
         self.calls = []
+        self.replies = []
         api = patch.object(action, "api", side_effect=self.github)
         api.start()
         self.addCleanup(api.stop)
@@ -55,6 +56,9 @@ class Applications(unittest.TestCase):
         if self.fail_once==(path,method):
             self.fail_once=None
             raise RuntimeError("simulated temporary denial")
+        if path=="issues/43/comments" and method=="POST":
+            self.replies.append(body["body"])
+            return {}
         if path=="issues/42" and method=="GET":
             return deepcopy(self.issue)
         if method=="POST" and path in ("issues/42/labels","issues/43/labels"):
@@ -76,7 +80,7 @@ class Applications(unittest.TestCase):
                          head=dict(ref=self.branch,sha=self.head,repo=self.repo),base=dict(ref="master",repo=self.repo),
                          title=body["title"],body=body["body"])
             return deepcopy(self.pr)
-        if path=="collaborators/Maintainer/permission":
+        if path=="collaborators/"+self.reviewer["login"]+"/permission":
             return dict(role_name=self.role,user=self.reviewer)
         if path=="git/matching-refs/heads/"+self.branch:
             return [dict(ref=self.ref, object=dict(sha=self.head))] if self.head else []
@@ -147,9 +151,72 @@ class Applications(unittest.TestCase):
         self.assertEqual(self.git("show",self.head+":other"),"unrelated")
         self.assertEqual(json.loads(self.git("show",self.head+":"+action.DIRECTORY))["developers"],
                          [dict(issue=42,tier="certified",application=self.application)])
-        self.choose("official")
+        self.choose()
+        with self.assertRaisesRegex(action.ReviewError,"重复选级"):
+            self.choose("official")
         self.assertEqual(self.calls.count(("graphql","POST")),1)
+        self.assertEqual(self.calls.count(("pulls/43","PATCH")),1)
         self.assertEqual(json.loads(self.git("show","master:"+action.DIRECTORY)),self.directory)
+
+    def test_admin_can_classify_own_ready_pr_without_another_transition(self):
+        self.event()
+        self.pr["draft"]=False
+        self.role="admin"
+        self.reviewer=self.issue["user"]
+        self.choose("official")
+        self.assertIn("官方开发者",self.pr["title"])
+        self.assertEqual(self.pr["state"],"open")
+        self.assertFalse(self.pr["draft"] or self.replies)
+        self.assertNotIn(("graphql","POST"),self.calls)
+        self.assertEqual(self.git("diff","--name-only","master..."+self.head),action.DIRECTORY)
+        entry,=json.loads(self.git("show",self.head+":"+action.DIRECTORY))["developers"]
+        self.assertEqual(entry,dict(issue=42,tier="official",application=self.application))
+        self.assertEqual(json.loads(self.git("show","master:"+action.DIRECTORY)),self.directory)
+
+    def test_admin_self_review_in_draft_still_checks_fingerprint(self):
+        self.event()
+        self.reviewer=self.issue["user"]
+        self.role="admin"
+        with self.assertRaisesRegex(action.ReviewError,"指纹"):
+            self.choose(digest="0"*64)
+        self.assertTrue(self.pr["draft"])
+        self.assertNotIn(("git/refs/heads/"+self.branch,"PATCH"),self.calls)
+        self.choose()
+        self.assertFalse(self.pr["draft"])
+        self.assertEqual(self.calls.count(("graphql","POST")),1)
+
+    def test_ready_maintainer_must_be_independent(self):
+        self.event()
+        self.pr["draft"]=False
+        other=self.reviewer
+        self.reviewer=self.issue["user"]
+        with self.assertRaisesRegex(action.ReviewError,"Maintain"):
+            self.choose()
+        self.reviewer=other
+        self.choose()
+        self.assertIn("认证开发者",self.pr["title"])
+        self.assertNotIn(("graphql","POST"),self.calls)
+
+    def test_bad_command_and_failed_api_never_quote_untrusted_data(self):
+        self.event()
+        self.pr["draft"]=False
+        original=self.head
+        with self.assertRaisesRegex(action.ReviewError,"命令格式"):
+            self.choose(digest="untrusted input")
+        self.assertIn("命令格式",self.replies[-1])
+        self.assertNotIn("untrusted input",self.replies[-1])
+        self.fail_once=("compare/"+self.git("rev-parse","HEAD")+"..."+self.head,"GET")
+        with self.assertRaises(RuntimeError):
+            self.choose()
+        self.assertNotIn("simulated temporary denial",self.replies[-1])
+        self.role="read"
+        with self.assertRaisesRegex(action.ReviewError,"只有仓库"):
+            self.choose()
+        self.assertIn("只有仓库",self.replies[-1])
+        self.pr["head"]["ref"]="unrelated"
+        self.choose()
+        self.assertEqual(len(self.replies),3)
+        self.assertEqual(self.head,original)
 
     def test_denied_pr_and_interrupted_ready_are_recoverable(self):
         self.fail_once=("pulls","POST")
@@ -187,9 +254,12 @@ class Applications(unittest.TestCase):
         self.role="admin"
         with self.assertRaises(ValueError):
             self.choose(digest="0"*64)
+        self.assertIn("指纹",self.replies[-1])
+        self.role="maintain"
         self.reviewer["id"]=self.issue["user"]["id"]
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(action.ReviewError,"Maintain"):
             self.choose()
+        self.assertIn("不能审批自己",self.replies[-1])
         self.reviewer["id"]=99
         self.issue["state"]="closed"
         with self.assertRaises(ValueError):
