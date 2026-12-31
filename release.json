@@ -1,8 +1,8 @@
 {
-  "keyboard": false,
-  "setting": false,
+  "keyboard": true,
+  "setting": true,
   "pomodoro": true,
-  "quota": false,
+  "quota": true,
   "helloworld": true,
   "flappybird": true,
   "sushi": true,

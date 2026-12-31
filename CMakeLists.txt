@@ -28,8 +28,7 @@ if(PGS_BUILD_SETTINGSD)
     add_subdirectory(services/radio)
 endif()
 
-# Firmware selection is independent of the CI/release catalog and of
-# explicit single-app builds. Never cache the resolved manifest contents.
+# Preloads must be released apps. Explicit development builds remain independent.
 option(PGS_PREINSTALL "Build the firmware apps selected by preinstall.json" OFF)
 if(PGS_PREINSTALL)
     include(pgs-preinstall)

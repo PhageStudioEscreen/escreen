@@ -22,7 +22,9 @@ class Preinstall(unittest.TestCase):
             "pgs_preinstall_apps(selected)\n"
             'file(WRITE "${CMAKE_BINARY_DIR}/selected" "${selected}")\n'
         )
-        for name in ("menu", "sample", "alarm", "unlisted"):
+        self.release = self.source / "release.json"
+        self.release.write_text('{"sample":true,"alarm":true}')
+        for name in ("menu", "sample", "alarm"):
             app = self.source / "apps" / name
             (app / "base").mkdir(parents=True)
             (app / "base/info.json").write_text("{}")
@@ -34,31 +36,52 @@ class Preinstall(unittest.TestCase):
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
     def test_reconfigure_same_tree(self):
-        result = self.configure({"menu": True, "sample": True, "alarm": False})
+        result = self.configure({"sample": True, "alarm": False})
         self.assertEqual(result.returncode, 0, result.stdout)
         targets = self.build / "selected"
         self.assertEqual(targets.read_text(), "menu;sample")
-        self.manifest.write_text('{"menu":true,"sample":false,"alarm":true}')
+        self.manifest.write_text('{"sample":false,"alarm":true}')
         subprocess.run(["cmake", "--build", self.build], check=True, stdout=subprocess.PIPE)
         self.assertEqual(targets.read_text(), "menu;alarm")
 
+        self.release.write_text('{"sample":true,"alarm":false}')
+        changed = subprocess.run(["cmake", "--build", self.build], text=True,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertNotEqual(changed.returncode, 0)
+        self.assertIn("alarm is disabled in release.json", changed.stdout)
+
     def test_invalid_firmware(self):
         for selection in ([], {}, {"menu": False}, {"sample": True},
-                          {"menu": True, "alarm": "false"}, {"menu": True, "alarm": 1},
-                          {"menu": True, "../sample": True}, {"menu": True, "missing": True}):
+                          {"sample": True, "alarm": "false"}, {"sample": True, "alarm": 1},
+                          {"sample": True, "../sample": True}, {"sample": True, "alarm": False, "missing": False}):
             with self.subTest(selection=selection):
                 result = self.configure(selection)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertIn("preinstall.json", result.stdout)
 
+    def test_launcher_always_installed(self):
+        result = self.configure({"sample":False, "alarm":False})
+        self.assertEqual(result.returncode,0,result.stdout)
+        self.assertEqual((self.build/"selected").read_text(),"menu")
+        (self.source/"apps/menu/CMakeLists.txt").unlink()
+        self.assertNotEqual(self.configure({"sample":False,"alarm":False}).returncode,0)
+
     def test_repository_checklist(self):
-        # A new application stays opt-in. Never use directory discovery as a
-        # fallback when the manifest is missing or contains a misspelled ID.
+        release = json.loads((ROOT / "release.json").read_text())
         entries = json.loads((ROOT / "preinstall.json").read_text())
-        self.assertIs(entries["menu"], True)
+        apps = {d.name for d in (ROOT/"apps").iterdir() if d.is_dir() and d.name!="menu" and not d.name.startswith(".")}
+        self.assertEqual(set(release), apps)
+        self.assertEqual(set(entries), apps)
         for app, enabled in entries.items():
             self.assertIs(type(enabled), bool)
-            self.assertTrue((ROOT / "apps" / app / "base/info.json").is_file(), app)
+            self.assertIs(type(release[app]), bool)
+            self.assertFalse(enabled and not release[app])
+        for app in ("benchmark", "template"):
+            self.assertFalse(release[app])
+        for app in ("nes", "sushi"):
+            self.assertTrue(release[app])
+            self.assertFalse(entries[app])
+        self.assertTrue(entries["quota"])
 
 
 if __name__ == "__main__":

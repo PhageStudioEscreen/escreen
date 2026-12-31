@@ -82,6 +82,8 @@ tools/package-release.sh --app pomodoro --key "$KEY" --source official --repo "$
 
 ### 官方源
 
+新增应用必须[显式登记两份清单](new-app.md#必填登记发布和预装清单)。新应用默认发布、不预装，预装必须是发布的子集。桌面属于固件，不进入应用软件源。
+
 新系统默认只有 `official`，优先级 200，启用。清单固定为 [PhageStudioEscreen/escreen 最新 Release 的 index.json](https://github.com/PhageStudioEscreen/escreen/releases/latest/download/index.json)。发布前可能返回 404，不会自动信任网上下载的公钥。官方源可以关闭、重新开启，不能被同名自定义源覆盖或删除。升级保留已有自定义源。用户配置在 `/etc/pgs/sources.json`，只保存官方开关和自定义源；应用的「清除数据」不会删除它。
 
 ### 开发者身份与软件源信任

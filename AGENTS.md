@@ -12,7 +12,7 @@
 
 | 任务 | 先读 | 约束 |
 | --- | --- | --- |
-| 应用 / UI | [应用开发编号规则](apps/AGENTS.md)、[新应用](docs/new-app.md)、[架构](docs/architecture.md)、对应应用清单与源码 | 比对实际模板和运行库版本，应用版本与 core 分开；非默认应用显式选中，不自动扩大官方构建或发布集 |
+| 应用 / UI | [应用开发编号规则](apps/AGENTS.md)、[新应用](docs/new-app.md)、[架构](docs/architecture.md)、对应应用清单与源码 | 比对实际模板和运行库版本，应用版本与 core 分开；新增应用必须显式登记 release.json（默认 true）与 preinstall.json（默认 false）；未发布不得预装 |
 | PC 预览 | [模拟器](sim/README.md)、[并行操作](docs/development/agents.md) | 无需 SDK；先用独立测试数据。不要停止用户的 VNC、复用其端口或向其注入按键 |
 | 实板 / 系统服务 | [模块契约](docs/setting-device/contracts.md)、[交接](docs/dev-handoff.md) | 区分模拟、ARM 构建和真机证据；内核、设备树和内核配置改动须先证明必要性，单独告知改动和复测结果 |
 | 构建 / 发布 | [构建](docs/build.md)、[CI](docs/ci.md)、[包管理](docs/packages.md) | 完整 SDK 与项目同级。不得并发写同一 Buildroot 输出；应用包不发布系统服务。推标签会真实发布 |

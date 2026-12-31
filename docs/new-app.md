@@ -36,6 +36,19 @@ apps/myapp/
 └── resources/          # 运行时文件(字体/配置等,原样安装)
 ```
 
+### 必填：登记发布和预装清单
+
+新应用必须在仓库根目录的两份清单中**各有一个同名条目**，与目录名和 `base/info.json` 的 `id` 一致，和应用一起提交。以 `myapp` 为例，把以下条目加入各自现有的 JSON 对象，不要替换其他应用：
+
+| 文件 | 新应用默认写入 | 含义 |
+| --- | --- | --- |
+| [release.json](../release.json) | `"myapp": true` | 默认进入官方应用发布候选 |
+| [preinstall.json](../preinstall.json) | `"myapp": false` | 默认不随固件预装 |
+
+**默认值是新建时要显式填写的值，不是缺省回退。** 预装必须是发布的子集。需要预装时两处均写 `true`；暂不发布时两处均写 `false`。不得省略条目、使用字符串、填数字或重复键。改名或删除应用时同步修改两份清单。桌面 `menu` 是固件固定入口，不参与这两个开关。
+
+执行 `python3 -B tools/ci/release_manifest.py --lint` 检查两份清单。开发期间保留 `-dev`；进入候选不等于已经发布，正式签名前应用和依赖的核心库都必须使用正式版本。
+
 ## 2. 修改构建声明
 
 编辑 `apps/myapp/CMakeLists.txt`——所有规则显式声明:
@@ -125,7 +138,7 @@ source ./env.sh
 pgs PGS_APPS=myapp build
 ```
 
-[Makefile](../Makefile) 的 `APPS` 只提供已登记的简写。不要为了测试改动[默认构建集](../CMakeLists.txt)，它还决定官方 ARM 构建和发布范围。
+[Makefile](../Makefile) 的 `APPS` 只提供已登记的简写。不要为了测试改动[默认构建集](../CMakeLists.txt)。普通构建的 `PGS_APPS` 不代替发布与预装清单。
 
 ## 5. 发布应用
 
