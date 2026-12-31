@@ -23,17 +23,8 @@ file(GLOB setting_provider CONFIGURE_DEPENDS "${backend}/*.c")
 if(NOT setting_provider)
     message(FATAL_ERROR "No settings backend in ${backend}")
 endif()
-# This is a display directory, not a source of package trust. Ship the reviewed
-# snapshot inside Setting; never read identity claims from an app or the network.
-set(registry_root "${CMAKE_CURRENT_SOURCE_DIR}/../..")
-set(registry_c "${CMAKE_CURRENT_BINARY_DIR}/developers.c")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    "${registry_root}/developers/registry.json" "${registry_root}/tools/developer_registry.py"
-    "${registry_root}/tools/pgs_pkg/official.pub" "${registry_root}/tools/pgs_pkg/sources.py"
-    "${registry_root}/tools/pgs_pkg/formats.py")
-execute_process(COMMAND python3 -B "${registry_root}/tools/developer_registry.py" render
-    OUTPUT_VARIABLE registry_source COMMAND_ERROR_IS_FATAL ANY)
-file(GENERATE OUTPUT "${registry_c}" CONTENT "${registry_source}")
+include("${CMAKE_CURRENT_LIST_DIR}/developer-registry.cmake")
+setting_developer_registry(registry_c)
 list(APPEND setting_provider "${registry_c}")
 if(backend STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/src/backend/device" OR
    backend STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/src/backend/mock")
