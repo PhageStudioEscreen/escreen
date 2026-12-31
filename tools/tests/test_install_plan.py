@@ -191,6 +191,7 @@ class InstallPlan(unittest.TestCase):
         self.assertEqual(self.plan(args), plan)
         self.apply(args, plan, None, "--offline")
         self.assertEqual(formats.load(self.live/".pgs-origin.json")["sha256"], plan["sha256"])
+        self.assertEqual(formats.load(self.live/".pgs-origin.json")["publisher"], plan["publisher"])
         self.assertTrue(self.service.is_symlink() and self.library.is_file())
         downgrade = self.publish("1.1.0")
         plan = self.plan(downgrade)
@@ -282,6 +283,7 @@ class InstallPlan(unittest.TestCase):
         self.apply(args, plan, "PLAN_CHANGED")
         self.apply(switch, plan)
         self.assertEqual(formats.load(self.live/".pgs-origin.json")["source"], "studio")
+        self.assertEqual(formats.load(self.live/".pgs-origin.json")["publisher"], plan["publisher"])
 
     def test_selected_package_source_and_runtime_changes(self):
         self.other("0.1.0")
