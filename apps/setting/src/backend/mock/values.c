@@ -358,12 +358,14 @@ static bool poll_mock(settings_data_t * data, uint32_t elapsed)
 }
 
 const settings_backend_t settings_default_backend = {
-    .apps  = &platform_apps_backend,
-    .clock = &mock_clock_backend,
-    .proxy = &mock_proxy_backend,
-    .load  = load,
-    .write = write_value,
-    .wifi  = &mock_wifi_backend,
+    .apps   = &platform_apps_backend,
+    .clock  = &mock_clock_backend,
+    .backup = &backup_provider,
+    .ota    = &ota_provider,
+    .proxy  = &mock_proxy_backend,
+    .load   = load,
+    .write  = write_value,
+    .wifi   = &mock_wifi_backend,
 #ifdef PGS_SETTING_TESTS_ONLY
     .bluetooth = &mock_bluetooth_backend,
 #endif

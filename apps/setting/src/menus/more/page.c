@@ -19,8 +19,10 @@ static void resolve(const settings_model_t * m, settings_item_t * item)
 }
 
 /* Keep the established storage (2) and system (3) IDs. */
-static const settings_item_t proxy_option = {.kind = ITEM_LINK, .target = PAGE_PROXY};
-static const uint8_t order[]              = {0, 1, 4, 2, 3};
+static const settings_item_t proxy_option  = {.kind = ITEM_LINK, .target = PAGE_PROXY};
+static const settings_item_t backup_option = {.kind = ITEM_LINK, .target = PAGE_BACKUP, .options = {"机内备份"}};
+static const settings_item_t ota_option    = {.kind = ITEM_LINK, .target = PAGE_OTA, .options = {"联网检查"}};
+static const uint8_t order[]               = {0, 1, 4, 2, 6, 5, 3};
 
 const settings_page_def_t more_page = {
     .title     = "更多设置",
@@ -29,5 +31,6 @@ const settings_page_def_t more_page = {
     .order     = order,
     .summary   = summary,
     .resolve   = resolve,
-    .items     = {&about_option, &language_option, &storage_option, &system_option, &proxy_option},
+    .items     = {&about_option, &language_option, &storage_option, &system_option, &proxy_option, &backup_option,
+                  &ota_option},
 };

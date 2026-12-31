@@ -1,6 +1,8 @@
 #pragma once
 
 #include "backend/display_config.h"
+#include "backend/backup_backend.h"
+#include "backend/ota_backend.h"
 #include "backend/playback.h"
 #include "backend/clock_info.h"
 #include "backend/clock_backend.h"
@@ -173,6 +175,8 @@ typedef struct
     bool (*poll)(settings_data_t * data, uint32_t elapsed_ms);
     const clock_backend_t * clock;
     const proxy_backend_t * proxy;
+    const backup_backend_t * backup;
+    const ota_backend_t * ota;
     const wifi_backend_t * wifi;
     const bt_backend_t * bluetooth;
     /* A provider owns both the provisional state and the rollback clock.

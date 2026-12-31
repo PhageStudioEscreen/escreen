@@ -56,7 +56,7 @@ PC 默认使用[模拟后端](../apps/setting/src/backend/mock/)，ARM 默认使
 | [麦克风](../apps/setting/src/menus/microphone/) | 输入静音、设备列表、各设备独立增益、内置麦克风 3A |
 | [应用](../apps/setting/src/menus/apps/) | 应用列表、版本与更新提示、存储详情、操作确认与进度 |
 | [电池](../apps/setting/src/menus/battery/) | 共享：估算电量、充电状态；内置：电量、充电状态、可选传感器读数、低电量提醒、省电模式 |
-| [更多设置](../apps/setting/src/menus/more/) | about/本机信息、language/语言和时间、storage/存储空间、system/系统管理 |
+| [更多设置](../apps/setting/src/menus/more/) | about/本机信息、language/语言和时间、proxy/网络代理、storage/存储空间、[backup/备份与恢复](../apps/setting/src/menus/more/backup/)、system/系统管理 |
 
 ## 依赖方向
 
@@ -259,6 +259,12 @@ main.c → pgs_app_setting.c            LVGL 生命周期、分发按键/点击�
 - 设备回调：`read_keyboard` 和 `read_partitions` 分别填充只读快照。[系统管理控制器](../apps/setting/src/menus/more/system/page.c)只在确认后调用 `system_action`。首次调用的任务号为 0；异步操作返回 `SYSTEM_PENDING` 时必须给出正任务号，后续调用用它轮询原请求。任务号无效或缺少回调时按失败处理。
 - 整体替换：新建后端目录，在其顶层 .c 文件中实现并导出唯一的 `settings_default_backend`。配置 CMake 时传入 `-DPGS_SETTING_BACKEND_DIR=/绝对路径/后端目录`。留空按平台选择，不会同时链接两套实现。主机显式选择 device 时仅连接 `PGS_TEST_BUS_ADDRESS` 指向的私有总线。
 - 硬件 I/O 放到后端。回调在应用线程执行，不能等待网络或调用 LVGL。建议后台服务将事件排队，由 `poll` 在主线程发布完整快照。连接中的阶段表、目标 ID 和字符串要在视图使用期间有效。网络等后续硬件操作不可把模拟计时视为真实成功。
+
+## 备份服务边界
+
+[设备客户端](../apps/setting/src/backend/common/backup.c)复用有界异步子进程管道，仅向固定程序发送单行 JSON。设备端请求为 `/usr/bin/pgs-backup request`，模拟和无屏测试只在显式指定隔离的 `PGS_BACKUP_TEST_TOOL` 时运行夹具。旧固件、损坏回执、指纹不完整和复核失败都不降级为直接读写文件。退出时释放任务句柄，已提交的写入不自动重放。
+
+[导航测试](../apps/setting/tests/backup_ui.c)默认通过[协议夹具](../apps/setting/tests/test_backup_ui.py)验证错误回执和逐个公钥确认；在下方无屏构建完成后，给 CTest 设置 `ESCREEN_TEST_HISTORY` 为配套 Buildroot 的 `board/rockchip/rk3506/pgs-overlay/usr/libexec/pgs/history` 绝对路径，运行 `ctest --test-dir build-sim/setting-tests -R test_setting_backup_ui --output-on-failure` 可用同一组按键和临时设备根调用真实备份模块。两者都不重启主机或键盘。
 
 ## 回归验证
 

@@ -16,7 +16,7 @@ typedef enum {
 enum {
     HOME_COLUMNS          = 5,
     TILE_COUNT            = 4,
-    PAGE_ITEM_CAPACITY    = 5,
+    PAGE_ITEM_CAPACITY    = 7,
     CHOICE_LIMIT          = 4,
     SETTINGS_SUMMARY_SIZE = 64,
     HOME_COUNT            = 0
