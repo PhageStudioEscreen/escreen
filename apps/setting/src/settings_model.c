@@ -278,6 +278,7 @@ static void leave_page(settings_model_t * m)
     if(m->page == PAGE_MORE || m->page == PAGE_PROXY) proxy_close(m);
     if(m->page == PAGE_LANGUAGE) clock_close(m);
     if(m->page == PAGE_BACKUP) backup_close(m);
+    if(m->page == PAGE_OTA) ota_close(m);
     settings_flush(m);
     settings_page_t category = settings_home[m->home];
     if(m->page == category)

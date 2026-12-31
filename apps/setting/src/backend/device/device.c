@@ -676,6 +676,7 @@ const settings_backend_t settings_default_backend = {
 #if !defined(PC_SIM) || !PC_SIM
     .clock  = &(const clock_backend_t){.read = pgs_clock_read, .save = pgs_clock_save},
     .backup = &backup_provider,
+    .ota    = &ota_provider,
     .proxy  = &device_proxy_backend,
 #endif
     .prepare_action = prepare_action,

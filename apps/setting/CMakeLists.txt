@@ -114,6 +114,13 @@ if(PGS_SETTING_TESTS_ONLY AND NOT DEFINED PGS_CONFIG_INCLUDED)
     add_test(NAME test_setting_backup_ui COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_backup_ui.py" $<TARGET_FILE:setting_backup_ui>)
     set_tests_properties(test_setting_backup_ui PROPERTIES TIMEOUT 30 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../..")
+    add_executable(setting_ota_ui tests/ota_ui.c ${setting_model} ${setting_provider})
+    target_include_directories(setting_ota_ui PRIVATE src)
+    target_compile_options(setting_ota_ui PRIVATE -std=gnu99 -Wall -Wextra -Werror -UNDEBUG)
+    target_link_libraries(setting_ota_ui PRIVATE setting_test_support setting_proxy_validation m pthread)
+    add_test(NAME test_setting_ota_ui COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ota_ui.py" $<TARGET_FILE:setting_ota_ui>)
+    set_tests_properties(test_setting_ota_ui PROPERTIES TIMEOUT 30 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../..")
     add_executable(setting_package_ui tests/package_ui.c ${setting_model} ${setting_provider})
     target_compile_definitions(setting_package_ui PRIVATE PC_SIM=1)
     target_include_directories(setting_package_ui PRIVATE src)

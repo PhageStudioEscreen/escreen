@@ -42,6 +42,7 @@ static void check_exit(void)
         return;
     }
     backup_close(m);
+    ota_close(m);
     proxy_close(m);
     clock_close(m);
     feedback_close();

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/page.h"
+#include "menus/more/update/update.h"
 #include "menus/more/backup/backup.h"
 #include "menus/more/language/clock.h"
 #include "menus/more/proxy/proxy.h"
@@ -33,6 +34,7 @@ struct settings_model
     clock_page_t clock;
     settings_proxy_t proxy;
     settings_backup_t backup;
+    settings_ota_t ota;
     mic_filter_t mic_filter;
     bool battery_internal;
     settings_apps_t apps;
