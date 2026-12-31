@@ -235,7 +235,13 @@ static void sources_show(const settings_apps_t * s)
     ui_icon(setting_ui.body, setting_ui.model.home, 63, BODY_H / 2, RADIO_ICON);
     lv_label_set_text(setting_ui.status, s->source_notice ? s->source_notice : "");
     int count = s->catalog.source_count;
-    int add   = count + 1;
+    if(!s->source_notice && s->source_index > 0 && s->source_index <= count) {
+        const developer_t * developer = s->catalog.sources[s->source_index - 1].developer;
+        lv_obj_set_style_max_width(setting_ui.status, 250, 0);
+        lv_label_set_text(setting_ui.status, developer_badge(developer));
+        lv_obj_set_style_text_color(setting_ui.status, lv_color_hex(developer ? CONNECTED : 0xff928f), 0);
+    }
+    int add = count + 1;
     lv_label_set_text(setting_ui.hint_enter, s->source_index == add ? "添加"
                                              : s->source_index > 1  ? "管理"
                                              : s->source_index      ? "切换"

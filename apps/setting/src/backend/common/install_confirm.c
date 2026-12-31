@@ -134,6 +134,7 @@ package_error_t install_response(app_catalog_t * catalog, struct deploy_worker *
         return apply ? PKG_ERR_UNKNOWN : PKG_ERR_CHANGED;
     if(apply)
         return !strcmp(text(result, "installed_source"), plan->active_source) &&
+                       !strcmp(text(result, "publisher"), plan->publisher) &&
                        cJSON_IsTrue(get(result, "install_runtime")) == plan->install_runtime &&
                        !strcmp(token, plan->token) &&
                        !strcmp(text(result, "verified"), plan->backup_only ? "backed_up" : "installed")
@@ -170,6 +171,7 @@ package_error_t install_response(app_catalog_t * catalog, struct deploy_worker *
     if(unofficial != plan->unofficial || downgrade != plan->downgrade || replace != (*plan->backup_current != 0))
         return invalid;
     strcpy(plan->active_source, active);
+    strcpy(plan->publisher, text(result, "publisher"));
     plan->install_runtime = cJSON_IsTrue(get(result, "install_runtime"));
     strcpy(plan->token, token);
     catalog->plan = *plan;

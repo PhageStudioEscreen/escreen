@@ -135,6 +135,8 @@ static void check_install(const char * mode)
         }
         assert(s->screen == (local ? APPS_LOCAL_CONFIRM : APPS_CONFIRM));
         assert(s->confirm == APP_CANCEL && *s->catalog.plan.token && s->catalog.plan.backup_only);
+        assert(strlen(s->catalog.plan.publisher) == 64 && !developer_lookup(s->catalog.plan.publisher));
+        assert(strstr(developer_badge(developer_lookup(s->catalog.plan.publisher)), "第三方开发者"));
         if(!i) {
             key(NAV_ENTER);
             assert(!*s->catalog.plan.token && s->screen == (local ? APPS_LOCAL : APPS_VERSIONS));
@@ -155,6 +157,9 @@ static void check_install(const char * mode)
 
 int main(int argc, char ** argv)
 {
+    assert(developer_lookup(developer_registry[0].fingerprint) == developer_registry);
+    assert(strstr(developer_badge(developer_registry), "官方开发者"));
+    assert(!developer_lookup("official") && !developer_source("Egahp") && !developer_source(""));
     assert(argc == 2 && getenv("PGS_PKG_ROOT") && strcmp(getenv("PGS_PKG_ROOT"), "/"));
     assert(packages_version("0.1.10-dev") && packages_version("1.2.3") && !packages_version("1.02.3") &&
            !packages_version("1.2") && !packages_version("1.2.3-dev-dev") && !packages_version("1.2.3333333333"));

@@ -2,6 +2,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "developers.h"
 
 typedef enum { APP_UPDATE, APP_ROLLBACK, APP_RESTORE, APP_UNINSTALL, APP_CLEAR_DATA, APP_ACTION_COUNT } app_action_t;
 typedef enum {
@@ -54,6 +55,7 @@ typedef struct
     bool exit_app, system, unofficial, downgrade;
     bool backup_only, replace_previous, install_runtime;
     char backup_current[33], backup_source[65], active_source[65];
+    char publisher[65];
 } package_plan_t;
 
 typedef enum { LOCAL_INVALID, LOCAL_READY, LOCAL_OLD, LOCAL_MISSING_LIB } local_status_t;
@@ -68,6 +70,7 @@ typedef struct
 typedef struct
 {
     char id[65], label[65], project[256];
+    const developer_t * developer;
     bool enabled;
 } app_source_t;
 
@@ -90,6 +93,7 @@ typedef struct
     app_offer_t *offers, *offer;
     int offer_count;
     char origin[65], origin_label[65], origin_digest[65];
+    char signer[65];
     bool offline, backup_available;
     uint64_t size_kib, data_kib;
     int order;

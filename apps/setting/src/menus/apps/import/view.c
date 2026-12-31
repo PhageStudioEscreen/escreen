@@ -32,10 +32,16 @@ void apps_import_show(const settings_apps_t * s)
                                         : *catalog->replace ? "软件源  /  修改仓库地址"
                                                             : "添加自定义软件源");
     if(s->screen == APPS_TRUST) {
-        lv_label_set_text(setting_ui.status, "请独立核对公钥指纹");
+        const developer_t * developer = developer_lookup(catalog->fingerprint);
+        lv_obj_set_style_max_width(setting_ui.status, 275, 0);
+        lv_label_set_text(setting_ui.status, developer_badge(developer));
+        lv_obj_set_style_text_color(setting_ui.status, lv_color_hex(developer ? CONNECTED : 0xff928f), 0);
         lv_label_set_text_fmt(line(panel, "", base_font_16, WHITE, -43), "%s  ·  %s", catalog->publisher,
                               catalog->project);
-        line(panel, "请通过其他渠道向发布者核对以下完整 SHA-256 指纹", base_font_14, MUTED, -15);
+        line(panel,
+             developer ? "请独立核对以下完整 SHA-256 指纹，认证不代表软件安全"
+                       : "第三方开发者未经认证，请先独立核对以下完整指纹",
+             base_font_14, developer ? MUTED : 0xff928f, -15);
         char first[33];
         lv_memcpy(first, catalog->fingerprint, 32);
         first[32] = 0;

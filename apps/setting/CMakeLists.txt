@@ -23,6 +23,18 @@ file(GLOB setting_provider CONFIGURE_DEPENDS "${backend}/*.c")
 if(NOT setting_provider)
     message(FATAL_ERROR "No settings backend in ${backend}")
 endif()
+# This is a display directory, not a source of package trust. Ship the reviewed
+# snapshot inside Setting; never read identity claims from an app or the network.
+set(registry_root "${CMAKE_CURRENT_SOURCE_DIR}/../..")
+set(registry_c "${CMAKE_CURRENT_BINARY_DIR}/developers.c")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${registry_root}/developers/registry.json" "${registry_root}/tools/developer_registry.py"
+    "${registry_root}/tools/pgs_pkg/official.pub" "${registry_root}/tools/pgs_pkg/sources.py"
+    "${registry_root}/tools/pgs_pkg/formats.py")
+execute_process(COMMAND python3 -B "${registry_root}/tools/developer_registry.py" render
+    OUTPUT_VARIABLE registry_source COMMAND_ERROR_IS_FATAL ANY)
+file(GENERATE OUTPUT "${registry_c}" CONTENT "${registry_source}")
+list(APPEND setting_provider "${registry_c}")
 if(backend STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/src/backend/device" OR
    backend STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/src/backend/mock")
     file(GLOB setting_common CONFIGURE_DEPENDS "src/backend/common/*.c")
@@ -93,7 +105,7 @@ if(PGS_SETTING_TESTS_ONLY AND NOT DEFINED PGS_CONFIG_INCLUDED)
     target_include_directories(setting_test_support PUBLIC ../../modules/cjson ../../utils)
     add_executable(test_setting_apps ../../sim/tools/test_setting_apps.c ${setting_model} ${setting_provider})
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
-    add_executable(setting_package_driver tests/package_driver.c
+    add_executable(setting_package_driver tests/package_driver.c "${registry_c}"
         src/backend/common/apps.c src/backend/common/storage.c src/backend/common/packages.c
         src/backend/common/deploy.c src/backend/common/install_confirm.c src/backend/common/package_run.c ../../utils/pgs_mount.c)
     target_include_directories(setting_package_driver PRIVATE src ../../modules/settings_client)

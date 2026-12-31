@@ -130,7 +130,13 @@ void apps_detail_show(void)
         lv_label_set_text_fmt(setting_ui.status, "%s失败，请重试", app_operations[s->failed_action].name);
     } else {
         const char * origin = apps_record_source(&s->catalog, app);
-        lv_label_set_text_fmt(setting_ui.status, "来源：%s%s", origin, app->offline ? " · 本地安装" : "");
+        if(*app->origin && !app->source) {
+            const developer_t * developer = developer_lookup(app->signer);
+            const char * badge = *app->signer ? developer_badge(developer) : "旧记录 · 无法核对签名";
+            lv_label_set_text_fmt(setting_ui.status, "%s · %s%s", badge, origin, app->offline ? " · 本地安装" : "");
+            lv_obj_set_style_text_color(setting_ui.status, lv_color_hex(developer ? CONNECTED : 0xff928f), 0);
+        } else
+            lv_label_set_text_fmt(setting_ui.status, "来源：%s%s", origin, app->offline ? " · 本地安装" : "");
     }
     storage(s, app);
     bool restore     = apps_action_enabled(m, APP_RESTORE);
