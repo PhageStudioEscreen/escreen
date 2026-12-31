@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import developer_registry as registry
@@ -171,6 +172,21 @@ def decide(event, directory, base, tree):
         raise
 
 
+def refreshed_pull(pr, expected):
+    # The pull endpoint can lag behind a successful ref update. Retry GET
+    # only while the exact pre-write head is visible, never retry a write.
+    for delay in (0, 0.5, 1, 2, 4):
+        if delay:
+            time.sleep(delay)
+        current = api(f"pulls/{pr['number']}")
+        check_pull(current, pr["head"]["ref"])
+        if current["head"]["sha"] == expected:
+            return current
+        require_review(current["head"]["sha"] == pr["head"]["sha"],
+                       "审批期间分支出现其他提交，请核对 PR 差异后再操作。")
+    raise ReviewError("名录已写入申请分支，但 GitHub 尚未同步 PR。请稍后核对差异并重跑原审批任务。")
+
+
 def apply_decision(event, pr, issue, directory, base, tree):
     number = pr["number"]
     sender = event["sender"]
@@ -204,10 +220,8 @@ def apply_decision(event, pr, issue, directory, base, tree):
     else:
         sha = head
     snapshot(base,sha,DIRECTORY,encode(result),2)
-    current = api(f"pulls/{number}")
-    check_pull(current,pr["head"]["ref"])
-    require_review(current["head"]["sha"]==sha and application(issue)==data,
-                   "审批过程中 PR 或原申请已变化，请重新核对后再操作。")
+    current = refreshed_pull(pr,sha)
+    require_review(application(issue)==data, "审批过程中原申请已变化，请重新核对后再操作。")
     title = f'{TITLES[tier]} · @{data["login"]} (#{issue})'
     body = description(issue,data,tier)
     if not current["draft"] and current["title"]==title and current["body"]==body:
