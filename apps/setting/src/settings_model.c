@@ -277,6 +277,7 @@ static void leave_page(settings_model_t * m)
 {
     if(m->page == PAGE_MORE || m->page == PAGE_PROXY) proxy_close(m);
     if(m->page == PAGE_LANGUAGE) clock_close(m);
+    if(m->page == PAGE_BACKUP) backup_close(m);
     settings_flush(m);
     settings_page_t category = settings_home[m->home];
     if(m->page == category)
@@ -363,6 +364,11 @@ static navigation_t navigation(const settings_model_t * m)
             n.subpanel                 = a->pcm_detail || a->diagnostics;
             break;
         }
+        case PAGE_BACKUP:
+            n.focus  = m->backup.focus;
+            n.panel  = m->backup.panel;
+            n.action = m->backup.grant;
+            break;
         case PAGE_PROXY:
             n.tile     = m->proxy.draft.enabled;
             n.panel    = m->proxy.panel;

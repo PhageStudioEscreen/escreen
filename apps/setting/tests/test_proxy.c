@@ -59,9 +59,9 @@ static void check_navigation(void)
     while(home < HOME_COUNT && settings_home[home] != PAGE_MORE) home++;
     tap(home);
     assert(m.page == PAGE_MORE && TILE_COUNT == 4 && HOME_COUNT == 10);
-    assert(!settings_select(&m, 5) && !settings_item(&m, 5).label);
-    const settings_page_t expected[] = {PAGE_ABOUT, PAGE_LANGUAGE, PAGE_PROXY, PAGE_STORAGE, PAGE_SYSTEM};
-    for(int i = 0; i < 5; i++) {
+    assert(!settings_select(&m, 6) && !settings_item(&m, 6).label);
+    const settings_page_t expected[] = {PAGE_ABOUT, PAGE_LANGUAGE, PAGE_PROXY, PAGE_STORAGE, PAGE_BACKUP, PAGE_SYSTEM};
+    for(int i = 0; i < 6; i++) {
         assert(settings_item(&m, m.tile).target == expected[i]);
         if(i == 2) proxy_id = m.tile;
         key(NAV_DOWN);

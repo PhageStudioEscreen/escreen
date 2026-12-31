@@ -41,6 +41,7 @@ static void check_exit(void)
         lv_label_set_text(setting_ui.status, "结果待确认 · 返回核对或再选 MENU 退出");
         return;
     }
+    backup_close(m);
     proxy_close(m);
     clock_close(m);
     feedback_close();
