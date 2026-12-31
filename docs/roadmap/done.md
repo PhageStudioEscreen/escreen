@@ -48,6 +48,8 @@
 | A5.1 / A5.4 | 2026-12-28：[启动页](../../utils/pgs_startup.c)自图标首帧起至少 1 秒，准备时间计入；[启动回归](../../sim/tools/test_startup.c)和独立模拟通过。1.91 测试板已更新六个普通应用并校验文件。 | 未逐一重启验证最终时长；桌面不等待。 |
 | A5.1 / A5.4 | 2026-12-28：[实时预览](../../utils/pgs_preview.c)复用 JPEG 编码器、跳过重复重绘。主机及 ARM [离屏测试](../../sim/tools/test_preview.c)验证图像和前台交接；另测按下、拖动、释放。1.91 经浏览器预览游戏约 30 FPS。 | 应用取帧不等于面板刷新率。 |
 | A2.3 / A4.1 / A6.3 | 2026-12-28：按[应用规则](../../apps/AGENTS.md)核对 10 个应用的 PC、ARM 构建和暂存树，键盘主题及设置回归、默认 ARM 安装和包测试通过。PGS 只校验内容，[独立排版检查](../../tools/ci/check-format.sh)用 clang-format 和 Prettier，排版反例可被拦截。 | 本地验证；[番茄钟](../../apps/pomodoro/docs/DONE.md)的模拟与实机状态单独记录。 |
+| A2.3 | 2026-12-31：[开发者认证名录](../../developers/README.md)按完整公钥识别软件源与应用安装回执。[设置测试记录](../../apps/setting/docs/DONE.md)包含无屏、536×240 和 ARM 验证。 | 未公开提交真实申请，未在实板更新名录或更改任何信任。 |
+| A2.3 | 2026-12-31：[认证申请工作流](../../.github/workflows/developer-application.yml)与[隔离回归](../../tools/tests/test_developer_application.py)覆盖自动标签、草稿去重、维护者选级、拒绝自批和失败恢复。使用临时密钥、本地 Git 对象与模拟 GitHub API。 | 未在 GitHub 上创建真实申请或合并名录，启用条件见 [CI 文档](../ci.md#开发者认证工作流)。 |
 
 ## 登记规则
 
