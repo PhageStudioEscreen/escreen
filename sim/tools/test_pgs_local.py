@@ -33,9 +33,9 @@ def test(root, tmp):
     env = dict(os.environ, NO_PROXY="localhost", no_proxy="localhost", SSL_CERT_FILE=str(cert))
 
     shim = tmp / "client.py"
-    def pkg(*args, good=True):
+    def pkg(*args, good=True, device=target):
         cmd = [sys.executable, shim] if shim.exists() else [TOOLS / "pgs-pkg"]
-        proc = subprocess.run([*cmd, "--root", target, *args], capture_output=True, text=True,
+        proc = subprocess.run([*cmd, "--root", device, *args], capture_output=True, text=True,
                               env=env, timeout=15)
         assert (proc.returncode == 0) == good, (args, proc.stdout, proc.stderr)
         assert "Traceback" not in proc.stderr, proc.stderr
@@ -58,6 +58,8 @@ def test(root, tmp):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert, tmp / "server.key")
 
+    interrupted, resumed = set(), set()
+
     class Handler(SimpleHTTPRequestHandler):
         def do_GET(self):
             self.path = self.path.replace("/group/moved/", "/group/project/")
@@ -65,6 +67,27 @@ def test(root, tmp):
                 self.send_response(302)
                 self.send_header("Location", self.path.replace("/latest/download/", "/download/v1/"))
                 self.end_headers()
+            elif self.path.endswith((".pgsapp", ".pgslib")):
+                data = Path(self.translate_path(self.path)).read_bytes()
+                tag = '"' + hashlib.sha256(data).hexdigest() + '"'
+                offset = len(data) // 2
+                if self.path not in interrupted:
+                    interrupted.add(self.path)
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(data)))
+                    data = data[:offset]
+                    self.close_connection = True
+                else:
+                    assert self.headers.get("Range") == f"bytes={offset}-"
+                    assert self.headers.get("If-Range") == tag
+                    resumed.add(self.path)
+                    self.send_response(206)
+                    self.send_header("Content-Range", f"bytes {offset}-{len(data)-1}/{len(data)}")
+                    data = data[offset:]
+                    self.send_header("Content-Length", str(len(data)))
+                self.send_header("ETag", tag)
+                self.end_headers()
+                self.wfile.write(data)
             else:
                 super().do_GET()
 
@@ -80,8 +103,12 @@ def test(root, tmp):
         shim.write_text(f"""import sys, runpy
 sys.path.insert(0, {str(TOOLS)!r})
 import pgs_pkg.client as client
-fetch = client.fetch
-client.fetch = lambda url, *a: fetch(url.replace("https://github.com", "https://localhost:{server.server_port}"), *a)
+https = client.https
+def local_https(url):
+    approved = https(url).replace("https://github.com/", "https://localhost:{server.server_port}/")
+    assert approved.startswith("https://localhost:{server.server_port}/")
+    return approved
+client.https = local_https
 runpy.run_path({str(TOOLS/'pgs-pkg')!r}, run_name="__main__")
 """)
         subprocess.run([sys.executable, TOOLS / "pgs_pack.py", "--root", root, "--app", "setting",
@@ -107,6 +134,12 @@ runpy.run_path({str(TOOLS/'pgs-pkg')!r}, run_name="__main__")
         assert github_assets("group/moved") + "index.json" in sources and "My source" in sources
         pkg("refresh")
         assert json.loads(pkg("list"))[0]["source"] == "lab"
+        # Use a separate root so the offline missing-library case stays uncached.
+        download = shutil.copytree(target, tmp / "download")
+        assert "Verified" in pkg("download", "setting", "--source", "lab", device=download)
+        assert resumed == interrupted and len(resumed) == 2
+        assert not (download / "usr/lib/pgs/apps/setting").exists()
+        print("PASS: interrupted HTTPS application and runtime downloads resumed without installing")
         server.shutdown()
 
     print("PASS: factory GitHub, GitHub URL, HTTPS redirects, explicit trust, duplicate rejection")

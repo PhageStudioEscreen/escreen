@@ -46,12 +46,13 @@ def exercise(stage, app, tmp):
     shim.write_text(f'''import sys, runpy
 sys.path.insert(0,{str(TOOLS)!r})
 from pgs_pkg import client
-reader=client.reader
-def local(url, asset=None):
-    address = asset["url"] if asset else url
-    assert address.startswith("https://github.com/{repo}/")
-    return reader(address.replace("https://github.com","https://localhost:{server.server_port}",1))
-client.reader=local
+# Remap only the final validated URL. Exercise the real range/timeout logic.
+https=client.https
+def local(url):
+    address=https(url).replace("https://github.com/", "https://localhost:{server.server_port}/", 1)
+    assert address.startswith("https://localhost:{server.server_port}/{repo}/")
+    return address
+client.https=local
 runpy.run_path({str(TOOLS/"pgs-pkg")!r},run_name="__main__")
 ''')
     def pkg(*args, ok=True):

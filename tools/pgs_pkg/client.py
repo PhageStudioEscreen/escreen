@@ -1,15 +1,19 @@
 """Pinned software sources, verified local snapshots and content-addressed package cache."""
 import contextlib
+import errno
 import fcntl
 import http.client
 import json
 import os
+import re
 import shutil
+import socket
 import ssl
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -47,7 +51,7 @@ class SecureRedirect(urllib.request.HTTPRedirectHandler):
 
 
 @contextlib.contextmanager
-def reader(location, asset=None):
+def reader(location, asset=None, *, offset=0, etag="", timeout=15):
     # Only a locally configured directory may supply local paths. The signed
     # catalog cannot request arbitrary files from a device.
     if location.startswith("/"):
@@ -60,14 +64,74 @@ def reader(location, asset=None):
                 yield f
             return
     url = urllib.parse.urljoin(location, asset["url"]) if asset else location
-    request = urllib.request.Request(https(url), headers={"User-Agent": "EScreen-PGS/1"})
+    headers = {"User-Agent": "EScreen-PGS/1", "Accept-Encoding": "identity"}
+    if offset:
+        headers.update({"Range": f"bytes={offset}-", "If-Range": etag})
+    request = urllib.request.Request(https(url), headers=headers)
     opener = urllib.request.build_opener(SecureRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
-    with opener.open(request, timeout=15) as response:
-        require(response.status == 200, "unexpected HTTP response")
+    with opener.open(request, timeout=timeout) as response:
+        require(response.headers.get("Content-Encoding", "identity") == "identity", "unexpected encoding")
+        if offset and response.status == 206:
+            total = asset["bytes"]
+            require(response.headers.get("ETag") == etag
+                    and response.headers.get("Content-Range") == f"bytes {offset}-{total - 1}/{total}"
+                    and response.headers.get("Content-Length") == str(total - offset),
+                    "mismatched download range")
+        else:
+            require(response.status == 200 and "Content-Range" not in response.headers,
+                    "unexpected HTTP response")
         yield response
 
 
+def transient(exc):
+    if isinstance(exc, urllib.error.HTTPError):
+        return False
+    if isinstance(exc, urllib.error.URLError):
+        exc = exc.reason
+    return (isinstance(exc, (TimeoutError, ConnectionError, socket.gaierror, http.client.IncompleteRead))
+            or getattr(exc, "errno", None) in (errno.ENETDOWN, errno.ENETUNREACH, errno.EHOSTUNREACH))
+
+
+def fetch_asset(location, asset, output):
+    # Only retry the GET into this request's private .part file. The caller
+    # still verifies the signed digest before publishing anything to cache.
+    limit = asset["bytes"]
+    deadline = time.monotonic() + 180
+    waits = iter((2, 5, 10, 20, 30))
+    etag = ""
+    while True:
+        offset = output.tell() if etag else 0
+        remaining = deadline - time.monotonic()
+        require(remaining > 0, "download timeout")
+        try:
+            with reader(location, asset, offset=offset, etag=etag, timeout=min(15, remaining)) as fp:
+                if fp.status == 200:
+                    output.seek(0)
+                    output.truncate()
+                    tag = fp.headers.get("ETag", "")
+                    etag = tag if re.fullmatch(r'"[!#-~]{1,160}"', tag) else ""
+                while True:
+                    data = fp.read(BLOCK)
+                    require(time.monotonic() <= deadline, "download timeout")
+                    if not data:
+                        if output.tell() == limit:
+                            return
+                        raise http.client.IncompleteRead(b"", limit - output.tell())
+                    require(output.tell() + len(data) <= limit, "response larger than expected")
+                    output.write(data)
+        except (OSError, http.client.IncompleteRead) as exc:
+            delay = next(waits, None)
+            if not transient(exc) or not delay or time.monotonic() + delay >= deadline:
+                raise
+            if output.tell() == limit:
+                etag = ""
+            time.sleep(delay)
+
+
 def fetch(location, asset=None, output=None):
+    if asset and output and not (location.startswith("/") and asset["url"] == asset["file"]):
+        fetch_asset(location, asset, output)
+        return bytearray()
     limit = asset["bytes"] if asset else INDEX_LIMIT
     total = 0
     body = bytearray()
