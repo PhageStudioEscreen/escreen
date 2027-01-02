@@ -13,15 +13,17 @@ typedef enum {
     OTA_REBOOTING,
     OTA_ERROR
 } ota_phase_t;
-typedef enum { OTA_STATUS, OTA_CHECK, OTA_DOWNLOAD, OTA_INSTALL } ota_op_t;
+typedef enum { OTA_STATUS, OTA_CHECK, OTA_DOWNLOAD, OTA_INSTALL, OTA_RELEASE } ota_op_t;
 
 typedef struct
 {
     struct package_log * job;
     ota_phase_t phase;
     char current[24], version[24], notes[641], token[65];
+    char previous[24], cleanup_token[65];
     uint32_t total, done, speed;
-    bool boot, installable;
+    uint32_t free_mib, required_mib, missing_mib, reclaim_mib, retry_after;
+    bool boot, installable, cleaned;
     const char * error;
 } ota_data_t;
 typedef struct

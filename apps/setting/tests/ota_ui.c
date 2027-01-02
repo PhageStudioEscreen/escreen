@@ -33,6 +33,24 @@ int main(void)
     key(NAV_ENTER);
     key(NAV_ENTER);
     settle(OTA_AVAILABLE);
+    assert(model.ota.data.missing_mib == 1244 && model.ota.data.free_mib == 420);
+    key(NAV_ENTER); /* No download while the device reports insufficient space. */
+    settle(OTA_VERIFIED);
+    assert(!model.ota.data.installable);
+    key(NAV_LEFT);
+    key(NAV_ENTER);
+    assert(model.ota.cleanup && model.ota.confirm && !model.ota.proceed);
+    key(NAV_BACK);
+    assert(!model.ota.confirm && !model.ota.data.job);
+    assert(settings_select(&model, 1));
+    key(NAV_ENTER);
+    assert(model.ota.cleanup && !model.ota.proceed);
+    key(NAV_RIGHT);
+    key(NAV_ENTER);
+    settle(OTA_IDLE);
+    assert(model.ota.data.cleaned && !model.ota.cleanup);
+    key(NAV_ENTER);
+    settle(OTA_AVAILABLE);
     assert(!strcmp(model.ota.data.version, "0.9.3") && model.ota.data.total == 1024);
     key(NAV_ENTER);
     settle(OTA_CHECKING);

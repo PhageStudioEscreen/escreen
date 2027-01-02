@@ -16,11 +16,18 @@ def fixture():
     token = "a" * 64
     if op == "install":
         assert req == {"op": "install", "token": token, "confirm": "0.9.3"}
+    elif op == "release":
+        assert req == {"op": "release", "token": "b" * 64}
     else:
         assert req == ({"op": op, "token": token} if op == "download" else {"op": op})
     row = dict(version="0.9.3", total=1024, notes="安全与稳定性改进", token=token)
+    low = dict(missing_mib=1244, required_mib=1664, free_mib=420, reclaim_mib=1593,
+               cleanup_token="b" * 64, previous_version="0.9.1")
     script = [
         ("status", dict(phase="idle")),
+        ("check", dict(phase="available", **row, **low)),
+        ("check", dict(phase="verified", done=1024, installable=True, **row, **low)),
+        ("release", dict(phase="idle", cleaned=True)),
         ("check", dict(phase="available", **row)),
         ("download", dict(phase="checking")),
         ("status", dict(phase="downloading", part="boot", done=512, speed=128, **row)),
@@ -49,4 +56,4 @@ if __name__ == "__main__":
                 env=dict(os.environ, PGS_OTA_TEST_TOOL=str(tool), OTA_CALLS=str(calls)),
                 check=True,
             )
-            assert len(calls.read_text().splitlines()) == 7
+            assert len(calls.read_text().splitlines()) == 10
