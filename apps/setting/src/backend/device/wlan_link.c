@@ -105,10 +105,11 @@ bool wlan_background_dhcp(const wlan_link_t * link)
 }
 #endif
 
-static bool stop_lease(void)
+static bool stop_lease(int expected_pid)
 {
     int pid = owner("udhcpc");
     if(pid <= 0) return pid == 0;
+    if(expected_pid && pid != expected_pid) return false;
     int fd = syscall(SYS_pidfd_open, pid, 0);
     if(fd < 0) return false;
     struct pollfd p = {.fd = fd, .events = POLLIN};
@@ -117,6 +118,17 @@ static bool stop_lease(void)
     close(fd);
     return ok;
 }
+
+#ifdef PGS_RADIO_DAEMON
+bool wlan_stop_stale_dhcp(const wlan_link_t * link, int expected_pid)
+{
+    ipv4_values_t values;
+    wlan_link_read(link, values);
+    /* Only retire the previous process. Never flush addresses, DNS or routes
+     * on the replacement interface just because its name is the same. */
+    return expected_pid > 0 && !*values[IP_ADDRESS] && wlan_link_present(link) && stop_lease(expected_pid);
+}
+#endif
 
 bool wlan_link_power(const wlan_link_t * link, bool enable, bool start)
 {
@@ -271,7 +283,7 @@ static void cidr(const ipv4_values_t v, char address[24])
 
 bool wlan_link_clear(const wlan_link_t * link)
 {
-    if(!wlan_link_present(link) || !claim_address() || !stop_lease()) return false;
+    if(!wlan_link_present(link) || !claim_address() || !stop_lease(0)) return false;
     ipv4_values_t old;
     wlan_link_read(link, old);
     if(*old[IP_ROUTER] &&
@@ -322,7 +334,13 @@ const char * wlan_link_configure(const wlan_link_t * link, const wifi_ip_config_
                 wlan_link_clear(link);
                 return "IP 地址与其他接口冲突";
             }
-            if(!ip->manual || ipv4_values_equal(ip->value, now)) return NULL;
+            if(!ip->manual) return NULL;
+            if(ipv4_values_equal(ip->value, now)) {
+                /* Static links write DNS directly, without the DHCP resolver hook. */
+                if(!access("/usr/libexec/pgs/ntp-online", X_OK))
+                    run(link, (char *[]){"/usr/libexec/pgs/ntp-online", NULL}, true);
+                return NULL;
+            }
         }
         g_usleep(150000);
     } while(g_get_monotonic_time() < until);
