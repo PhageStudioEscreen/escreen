@@ -33,18 +33,21 @@ fi
 # ---- 定位 buildroot output(优先 output/latest 软链,否则扫描含工具链的目录)---
 _escreen_br_out=""
 _escreen_br_output="$_escreen_sdk_home/buildroot/output"
-if [ -e "$_escreen_br_output/latest" ]; then
-    _escreen_br_out="$(readlink -f "$_escreen_br_output/latest")"
-fi
-if [ -z "$_escreen_br_out" ] || [ ! -d "$_escreen_br_out" ]; then
-    for _d in "$_escreen_br_output"/*/; do
-        _gcc="$_d/host/bin/arm-buildroot-linux-gnueabihf-gcc"
-        if [ -x "$_gcc" ]; then
-            _escreen_br_out="$(cd "$_d" && pwd)"
-            break
-        fi
-    done
-fi
+# A host-only Buildroot invocation also moves latest. Prefer a complete
+# toolchain, then the board's canonical output, without rewriting the link.
+for _d in "$_escreen_br_output/latest" "$_escreen_br_output/rockchip_rk3506_pgs" "$_escreen_br_output"/*/; do
+    [ -d "$_d" ] || continue
+    _gcc="$_d/host/bin/arm-buildroot-linux-gnueabihf-gcc"
+    if [ -x "$_gcc" ] && [ -x "$_d/host/bin/cmake" ] &&
+       [ -d "$_d/staging/usr/include" ] && [ -d "$_d/staging/usr/lib" ]; then
+        _escreen_br_out="$(cd "$_d" && pwd -P)"
+        break
+    fi
+    # Keep partial builds discoverable for doctor and non-build CLI actions.
+    if [ -z "$_escreen_br_out" ] && { [ -x "$_gcc" ] || [ "$_d" = "$_escreen_br_output/latest" ]; }; then
+        _escreen_br_out="$(cd "$_d" && pwd -P)"
+    fi
+done
 
 if [ -z "$_escreen_br_out" ]; then
     echo "env.sh: 错误 - $_escreen_br_output 下没有可用的构建输出(工具链)。" >&2
