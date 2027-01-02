@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+import tempfile
 
 root = Path(__file__).resolve().parents[2]
 os.chdir(root)
@@ -14,7 +15,7 @@ from escreen_cli.appcheck import check_staged
 from pgs_pkg import formats
 
 work = Path(os.environ["RUNNER_TEMP"]) / "escreen"
-build, stage = work / "build", work / "stage"
+stage = work / "stage"
 sdk = Path(os.environ["ESCREEN_BR_OUTPUT"]).resolve(strict=True)
 tools = sdk / "host/bin"
 cc = tools / "arm-buildroot-linux-gnueabihf-gcc"
@@ -32,7 +33,7 @@ def run(*args, **kwargs):
     subprocess.run(args, check=True, **kwargs)
 
 
-def configure(selected):
+def configure(selected, build):
     # Ask CMake for the resolved targets, including all distinct core profiles.
     # Normal CI still takes its defaults from CMake, never the release catalog.
     work.mkdir()
@@ -65,7 +66,7 @@ def configure(selected):
     return libs, apps, services
 
 
-def compile_all(targets):
+def compile_all(targets, build):
     failures = []
     report("\n| Target | Result | Seconds | Bytes |\n|---|---|---:|---:|")
     for target in targets:
@@ -114,17 +115,30 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--release", action="store_true", help="build the independent release.json selection")
     args = parser.parse_args()
+    if not args.release:
+        return build_and_check(work / "build", False)
+    # CMake rewrites the build RPATH on install but leaves its allocated
+    # bytes in .dynstr. Preserve the original ARM release directory width
+    # across runners, without sharing a path or editing a linked binary.
+    with tempfile.TemporaryDirectory(prefix="pgs-ci", dir="/tmp") as scratch:
+        build = Path(scratch).resolve() / "escreen/build"
+        if len(os.fsencode(build)) != 33:
+            sys.exit("Unexpected ARM release build path width; check /tmp and the runner")
+        build_and_check(build, True)
+
+
+def build_and_check(build, release):
     selected = {}
-    if args.release:
+    if release:
         from release_manifest import selection, check_stage
         selected = selection()
         report("Release selection: " + ", ".join(selected))
-    libs, apps, services = configure(selected)
+    libs, apps, services = configure(selected, build)
     report("### RK3506 Linux ARMHF")
     report("Buildroot config SHA-256: " + os.getenv("ESCREEN_BR_CONFIG_SHA256", "unavailable"))
-    compile_all(libs + apps + services)
+    compile_all(libs + apps + services, build)
     run(cmake, "--install", build, "--strip", env=dict(os.environ, DESTDIR=str(stage)))
-    if args.release:
+    if release:
         check_stage(stage, selected)
     daemons = [stage / "usr/sbin" / t["name"] for t in services]
     for path in ("etc/pgs/defaults.json", "etc/pgs/hardware.json", "etc/dbus-1/system.d/com.pgs.Settings1.conf",
@@ -163,7 +177,7 @@ def main():
         except (OSError, ValueError, KeyError, TypeError) as exc:
             sys.exit(f"APP-11: {name}: {exc}")
     check_display_readers(names)
-    if args.release:
+    if release:
         run(sys.executable, "sim/tools/test_pgs_publish.py", stage, next(iter(selected)))
     if "setting" in names:  # the package-manager fixtures use the installed settings bundle
         for test in ("packages", "local", "versions"):

@@ -126,6 +126,32 @@ class HostCommands(unittest.TestCase):
         self.assertFalse(self.calls())
         self.assertEqual(self.run_cli("device", "status", *TARGET, cli=other/"escreen")["result"]["system"], "win32")
 
+    def test_host_only_latest_does_not_hide_the_arm_sdk(self):
+        project = self.folder/"escreen"
+        project.mkdir()
+        shutil.copy2(ROOT/"env.sh", project)
+        output = self.folder/"sdk/buildroot/output"
+        incomplete = output/"host-only"
+        (incomplete/"host/bin").mkdir(parents=True)
+        latest = output/"latest"
+        latest.symlink_to(incomplete)
+        full = output/"rockchip_rk3506_pgs"
+        for tree in (full, output/"another"):
+            tools = tree/"host/bin"
+            tools.mkdir(parents=True)
+            (tools/"arm-buildroot-linux-gnueabihf-gcc").symlink_to("/bin/true")
+            (tools/"cmake").symlink_to("/bin/true")
+            (tree/"staging/usr/include").mkdir(parents=True)
+            (tree/"staging/usr/lib").mkdir()
+        def selected():
+            return subprocess.check_output(["bash", "-c", 'source "$0" >/dev/null && echo "$ESCREEN_BR_OUTPUT"',
+                                            project/"env.sh"], text=True).strip()
+        self.assertEqual(selected(), str(full))
+        self.assertTrue(latest.samefile(incomplete))
+        latest.unlink()
+        latest.symlink_to(output/"another")
+        self.assertEqual(selected(), str(output/"another"))
+
     def test_pgs_function_preserves_existing_make_commands(self):
         project = self.folder/"escreen"
         tools = self.folder/"sdk/buildroot/output/latest/host/bin"

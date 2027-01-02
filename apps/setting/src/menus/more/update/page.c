@@ -32,7 +32,10 @@ static bool select_row(settings_model_t * m, int index)
         m->ota.proceed = index == 1;
         return true;
     }
-    return index == 0 && !m->ota.data.job && !ota_busy(&m->ota.data);
+    if(m->ota.data.job || ota_busy(&m->ota.data)) return false;
+    if(index != 0 && !(index == 1 && *m->ota.data.cleanup_token)) return false;
+    m->ota.cleanup = index == 1;
+    return true;
 }
 static bool input(settings_model_t * m, settings_key_t key)
 {
@@ -42,22 +45,31 @@ static bool input(settings_model_t * m, settings_key_t key)
         if(key == NAV_BACK || key == NAV_ENTER) {
             o->confirm = false;
             if(key == NAV_ENTER && o->proceed) {
-                start(m, OTA_INSTALL);
+                start(m, o->cleanup ? OTA_RELEASE : OTA_INSTALL);
                 o->installing = o->data.job != NULL;
             }
             o->proceed = false;
+            if(!o->installing) o->cleanup = false;
         } else if(key != NAV_SCAN)
             o->proceed = key == NAV_RIGHT || key == NAV_DOWN;
         return true;
     }
     if(key == NAV_BACK) return false;
-    if(!select_row(m, 0)) return true;
-    if(key == NAV_SCAN) start(m, OTA_STATUS);
-    if(key == NAV_ENTER && o->data.installable) {
+    if(o->data.job || ota_busy(&o->data)) return true;
+    if(key == NAV_SCAN) {
+        o->cleanup = false;
+        start(m, OTA_STATUS);
+        return true;
+    }
+    if(key == NAV_LEFT || key == NAV_UP || key == NAV_RIGHT || key == NAV_DOWN) {
+        if(*o->data.cleanup_token) o->cleanup = !o->cleanup;
+        return true;
+    }
+    if(key == NAV_ENTER && (o->cleanup || o->data.installable)) {
         o->confirm = true;
         return true;
     }
-    if(key == NAV_ENTER) start(m, m->ota.data.phase == OTA_AVAILABLE ? OTA_DOWNLOAD : OTA_CHECK);
+    if(key == NAV_ENTER) start(m, o->data.phase == OTA_AVAILABLE && !o->data.missing_mib ? OTA_DOWNLOAD : OTA_CHECK);
     return true;
 }
 static bool tick(settings_model_t * m, uint32_t elapsed)
@@ -65,7 +77,10 @@ static bool tick(settings_model_t * m, uint32_t elapsed)
     ota_data_t * s = &m->ota.data;
     if(s->job) {
         bool done = m->backend->ota->poll(s);
-        if(done) m->ota.installing = false;
+        if(done) {
+            m->ota.installing = false;
+            m->ota.cleanup    = false;
+        }
         return done;
     }
     if(s->phase == OTA_REBOOTING) return false;

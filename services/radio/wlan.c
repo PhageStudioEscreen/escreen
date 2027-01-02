@@ -18,6 +18,7 @@ typedef struct
 {
     unsigned index;
     int id;
+    int dhcp_pid;
     bool tracking;
     char address[16];
     struct timespec manual;
@@ -64,7 +65,6 @@ static void reconcile(lease_t * lease, const wlan_link_t * link, const char * st
               strcmp(state, "SCANNING"))
         return;
 
-    if(lease->index != link->index) lease->tracking = false;
     int owner = wlan_lease_owner();
     if(owner < 0) {
         lease->tracking = false;
@@ -72,6 +72,16 @@ static void reconcile(lease_t * lease, const wlan_link_t * link, const char * st
     }
     ipv4_values_t actual;
     wlan_link_read(link, actual);
+    if(lease->tracking && lease->index != link->index) {
+        /* USB re-enumeration can leave udhcpc bound to the vanished ifindex.
+         * Never clear an address or a new owner's lease on its replacement. */
+        if(owner > 0 && owner == lease->dhcp_pid && !*actual[IP_ADDRESS]) {
+            if(!wlan_stop_stale_dhcp(link, owner)) return;
+            wlan_link_read(link, actual);
+            owner = wlan_lease_owner();
+        }
+        lease->tracking = false;
+    }
     if(lease->tracking && lease->id != id) {
         /* Only release a known lease or our exact previous static address. */
         if((owner || (*lease->address && !strcmp(lease->address, actual[IP_ADDRESS]))) && !wlan_link_clear(link))
@@ -88,12 +98,15 @@ static void reconcile(lease_t * lease, const wlan_link_t * link, const char * st
     if(!owner && !*actual[IP_ADDRESS]) {
         if(ip.manual) {
             if(wlan_link_configure(link, &ip)) return;
-        } else if(!wlan_background_dhcp(link))
-            return;
+        } else {
+            if(!wlan_background_dhcp(link)) return;
+            owner = wlan_lease_owner();
+        }
     }
     lease->tracking = true;
     lease->index    = link->index;
     lease->id       = id;
+    lease->dhcp_pid = ip.manual ? 0 : owner;
     g_strlcpy(lease->address, ip.manual ? ip.value[IP_ADDRESS] : actual[IP_ADDRESS], sizeof(lease->address));
 }
 

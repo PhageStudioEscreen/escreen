@@ -17,6 +17,8 @@ static const char * failure(const char * code)
     if(!strcmp(code, "PROXY")) return "请检查代理服务器和端口";
     if(!strcmp(code, "NETWORK") || !strcmp(code, "TIMEOUT")) return "连接失败，请检查网络后重试";
     if(!strcmp(code, "NO_SPACE")) return "用户存储空间不足，请释放空间";
+    if(!strcmp(code, "NO_PREVIOUS")) return "没有可清理的上版系统副本";
+    if(!strcmp(code, "BAD_BOOT")) return "启动状态未确认，已保留回退副本";
     if(!strcmp(code, "LAYOUT") || !strcmp(code, "WRONG_DEVICE")) return "设备或分区不匹配，请使用电脑核对";
     if(!strcmp(code, "BUSY")) return "更新任务正在进行，请重新查看";
     if(!strcmp(code, "INTERRUPTED")) return "下载已中断，重新检查后可继续";
@@ -69,7 +71,25 @@ static bool parse(ota_data_t * s, const cJSON * v)
             if(!s->boot && strcmp(text(v, "part"), "rootfs")) return false;
         }
     }
-    s->installable = i == OTA_VERIFIED && *current && cJSON_IsTrue(get(v, "installable"));
+    if(get(v, "missing_mib")) {
+        if(!number(get(v, "missing_mib")) || !number(get(v, "free_mib")) || !number(get(v, "required_mib")))
+            return false;
+        s->missing_mib  = get(v, "missing_mib")->valueint;
+        s->free_mib     = get(v, "free_mib")->valueint;
+        s->required_mib = get(v, "required_mib")->valueint;
+    }
+    if(get(v, "cleanup_token")) {
+        const char * previous = text(v, "previous_version");
+        if(!sha(text(v, "cleanup_token")) || !number(get(v, "reclaim_mib")) ||
+           strlen(previous) >= sizeof(s->previous) || !packages_version(previous))
+            return false;
+        strcpy(s->cleanup_token, text(v, "cleanup_token"));
+        strcpy(s->previous, previous);
+        s->reclaim_mib = get(v, "reclaim_mib")->valueint;
+    }
+    if(number(get(v, "retry_after"))) s->retry_after = get(v, "retry_after")->valueint;
+    s->cleaned     = cJSON_IsTrue(get(v, "cleaned"));
+    s->installable = !s->missing_mib && i == OTA_VERIFIED && *current && cJSON_IsTrue(get(v, "installable"));
     s->phase       = (ota_phase_t)i;
     return true;
 }
@@ -84,11 +104,14 @@ static bool start(ota_data_t * s, ota_op_t op)
 #endif
     char * argv[] = {tool, "request", NULL};
     char req[192];
-    if(op == OTA_INSTALL) {
+    if(op == OTA_RELEASE) {
+        if(!sha(s->cleanup_token)) return false;
+        snprintf(req, sizeof(req), "{\"op\":\"release\",\"token\":\"%s\"}\n", s->cleanup_token);
+    } else if(op == OTA_INSTALL) {
         if(!s->installable || !sha(s->token) || !packages_version(s->version)) return false;
         snprintf(req, sizeof(req), "{\"op\":\"install\",\"token\":\"%s\",\"confirm\":\"%s\"}\n", s->token, s->version);
     } else if(op == OTA_DOWNLOAD) {
-        if(!sha(s->token)) return false;
+        if(s->missing_mib || !sha(s->token)) return false;
         snprintf(req, sizeof(req), "{\"op\":\"download\",\"token\":\"%s\"}\n", s->token);
     } else
         snprintf(req, sizeof(req), "{\"op\":\"%s\"}\n", op == OTA_CHECK ? "check" : "status");

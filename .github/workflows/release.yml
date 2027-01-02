@@ -52,9 +52,22 @@ jobs:
         with:
           name: arm-bundles
           path: ${{ runner.temp }}/root/usr/lib/pgs
+      - name: Download the previous official packages for an immutable-version check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          count=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq length)
+          if [[ "$count" == 0 ]]; then exit 0; fi
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$previous" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]]
+          gh release download "$previous" --pattern index.json --pattern '*.pgsapp' --dir "$RUNNER_TEMP/previous"
+          echo "COMPARE_PREVIOUS=1" >> "$GITHUB_ENV"
       - name: Sign with a disposable test key and verify every package
         run: |
-          python3 tools/ci/release.py "$RUNNER_TEMP/root" "$RUNNER_TEMP/release" --tag "preview-$GITHUB_RUN_ID"
+          args=()
+          if [[ "$COMPARE_PREVIOUS" == 1 ]]; then args+=(--compare "$RUNNER_TEMP/previous"); fi
+          python3 tools/ci/release.py "$RUNNER_TEMP/root" "$RUNNER_TEMP/release" \
+            --tag "preview-$GITHUB_RUN_ID" "${args[@]}"
           cd "$RUNNER_TEMP/release"
           sha256sum -c SHA256SUMS
 

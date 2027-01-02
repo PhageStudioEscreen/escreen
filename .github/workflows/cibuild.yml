@@ -34,7 +34,7 @@ jobs:
           python3 -B tools/developer_registry.py check
           python3 -B -m unittest tools.tests.test_release_manifest tools.tests.test_preinstall tools.tests.test_personal_release tools.tests.test_developer_registry tools.tests.test_developer_application
       - name: Check CLI diagnostics and invalid fixtures
-        run: /usr/bin/python3 -B -m unittest -v tools.tests.test_appcheck tools.tests.test_escreen_cli tools.tests.test_development tools.tests.test_deployment tools.tests.test_install_plan
+        run: /usr/bin/python3 -B -m unittest -v tools.tests.test_appcheck tools.tests.test_escreen_cli tools.tests.test_development tools.tests.test_deployment tools.tests.test_install_plan tools.tests.test_package_download tools.tests.test_rehearsal
 
   app-format:
     name: Apps · clang-format and Prettier

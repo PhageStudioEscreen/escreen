@@ -71,8 +71,11 @@ def main():
     parser.add_argument("--tag", required=True)
     parser.add_argument("--previous-tag")
     parser.add_argument("--previous", type=Path)
+    parser.add_argument("--compare", type=Path, help="previous official release directory (rehearsal only)")
     parser.add_argument("--official", action="store_true")
     args = parser.parse_args()
+    if args.compare and (args.official or args.previous):
+        parser.error("--compare is for disposable rehearsals only")
     # The signing runner independently rechecks the uploaded build artifact.
     check_stage(args.root, selection())
     source = "official" if args.official else "preview"
@@ -93,6 +96,12 @@ def main():
         subprocess.run(cmd, check=True)
     index, libs = validate(args.root, args.out, source, args.tag, public)
     body = notes(index, libs, args.tag, args.previous_tag)
+    if args.compare:
+        from rehearsal import compare
+        changes = compare(args.compare, args.out, public)
+        report = "Verified against signed official release: " + (", ".join(changes) or "no changes")
+        print(report)
+        body = report + "\n\n" + body
     (args.out.parent / "notes.md").write_text(body)
     if "GITHUB_STEP_SUMMARY" in os.environ:
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as fp:

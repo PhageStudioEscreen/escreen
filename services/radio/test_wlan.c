@@ -2,7 +2,7 @@
 #include "wlan.c"
 #include <assert.h>
 
-static int dhcp, clears, configured, owner;
+static int dhcp, clears, configured, owner, retired;
 static ipv4_values_t current;
 int wlan_lease_owner(void)
 {
@@ -21,9 +21,16 @@ bool wlan_link_clear(const wlan_link_t * link)
     clears++;
     return true;
 }
+bool wlan_stop_stale_dhcp(const wlan_link_t * link, int expected_pid)
+{
+    assert(link->index == 8 && owner == expected_pid && owner > 0 && !*current[IP_ADDRESS]);
+    owner = 0;
+    retired++;
+    return true;
+}
 bool wlan_background_dhcp(const wlan_link_t * link)
 {
-    assert(!owner && link->index == 7);
+    assert(!owner && (link->index == 7 || link->index == 8));
     owner = 10;
     dhcp++;
     return true;
@@ -69,5 +76,24 @@ int main(void)
     reconcile(&lease, &link, fixed);
     reconcile(&lease, &link, "wpa_state=DISCONNECTED\n");
     assert(clears == 3 && configured == 1);
+
+    /* Same SSID and profile, but a USB replug replaced the network interface.
+     * The old DHCP process is alive and cannot serve the new ifindex. */
+    memset(current, 0, sizeof(current));
+    reconcile(&lease, &link, saved);
+    reconcile(&lease, &link, saved);
+    link.index = 8;
+    reconcile(&lease, &link, saved);
+    reconcile(&lease, &link, saved);
+    assert(clears == 3 && retired == 1 && dhcp == 4);
+
+    /* A replacement client or a configured address belongs to the new link. */
+    owner = 11;
+    link.index = 7;
+    reconcile(&lease, &link, saved);
+    link.index = 8;
+    strcpy(current[IP_ADDRESS], "192.0.2.8");
+    reconcile(&lease, &link, saved);
+    assert(clears == 3 && retired == 1 && dhcp == 4 && owner == 11);
     return 0;
 }

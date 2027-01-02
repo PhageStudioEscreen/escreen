@@ -52,6 +52,7 @@
 | A2.3 | 2026-12-31：[开发者认证名录](../../developers/README.md)按完整公钥识别软件源与应用安装回执。[设置测试记录](../../apps/setting/docs/DONE.md)包含无屏、536×240 和 ARM 验证。 | 未公开提交真实申请，未在实板更新名录或更改任何信任。 |
 | A2.3 | 2026-12-31：[认证申请工作流](../../.github/workflows/developer-application.yml)与[隔离回归](../../tools/tests/test_developer_application.py)覆盖自动标签、草稿去重、管理员可自批、Maintain 仅能审批他人、Ready 状态补审和失败回复。使用临时密钥、本地 Git 对象与模拟 GitHub API。 | 未在 GitHub 上创建真实申请或合并名录，启用条件见 [CI 文档](../ci.md#开发者认证工作流)。 |
 | B0 / B1 | 2026-12-31：[设置机内备份界面](../settings.md#机内备份与恢复) 已接入设备端历史与计划，[隔离回归和 ARM 暂存证据](../../apps/setting/docs/DONE.md)。 | 配套服务随固件提供，未验证实机掉电、自动运行或恢复。 |
+| O2 | 2027-01-02：[连续升级空间确认](../../apps/setting/docs/DONE.md)，Setting 0.1.6 提示容量差额，单独确认释放上版副本。 | 通过隔离按键、内存检查及 ARM 构建；未实机清理或发布。 |
 
 ## 登记规则
 

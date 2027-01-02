@@ -90,6 +90,10 @@ python3 tools/ci/release.py "$RUNNER_TEMP/escreen/stage" "$RUNNER_TEMP/preview" 
 (cd "$RUNNER_TEMP/preview" && sha256sum --check --strict SHA256SUMS)
 ```
 
+[应用构建脚本](../tools/ci/build.py)在 Linux 下为每次发布构建使用独立的定长临时目录，结束即清除，安装树仍写入 RUNNER_TEMP。原因是 CMake 替换 RPATH 后动态字符串表仍受链接目录长度影响；改变长度会让未修改的 ARM 可执行文件产生不同字节。不要仅为构建路径差异给所有应用升版。
+
+有正式版后，手动演练会自动下载 Latest 的签名目录和应用包。本地可在上述打包命令后添加 `--compare <上一版目录>`。[核对工具](../tools/ci/rehearsal.py)先验证正式与演练目录，检查版本不得倒退、同名运行库不可变；同版本应用核对各自签名、完整包摘要以及签名记录中的 ZIP 内容摘要和运行库，只忽略两种发布身份及签名本身。正式发布仍按完整包摘要校验，不允许绕过。
+
 预览包由临时发布者签名，清单指向示例标签，不能作为线上可用或 GitHub 写入成功的证据。正式发版前核对授权分发的应用和资源、历史清单、签名环境以及目标设备版本。
 
 ## 发布检查
